@@ -16,6 +16,8 @@ from pathlib import Path
 DELIMITERS = (",", ";", "\t", "|")
 # A file is a table when most rows have as many cells as the header.
 TABLE_MIN_SHARE = 0.9
+# Key for cells beyond the header: '_extra_1', '_extra_2', ...
+EXTRA_PREFIX = "_extra_"
 
 
 @dataclass
@@ -76,7 +78,7 @@ def column_names(header: list[str]) -> list[str]:
 def row_data(names: list[str], cells: list[str]) -> dict:
     data = dict(zip(names, cells))
     for i, extra in enumerate(cells[len(names):], start=1):
-        data[f"_extra_{i}"] = extra  # more cells than headers: kept, not dropped
+        data[f"{EXTRA_PREFIX}{i}"] = extra  # more cells than headers: kept, not dropped
     return data
 
 

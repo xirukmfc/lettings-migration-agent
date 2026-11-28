@@ -244,3 +244,23 @@ def test_parse_failure_stops_run_and_writes_nothing(tmp_path, monkeypatch):
     assert con.execute("SELECT status FROM runs").fetchone()[0] == "stopped"
     assert con.execute("SELECT COUNT(*) FROM field_map").fetchone()[0] == 0
     assert con.execute("SELECT COUNT(*) FROM raw_rows").fetchone()[0] == 1  # intake stays
+
+
+def test_short_row_is_reported_and_its_record_kept(tmp_path):
+    lines = ["Ref,Date,Tenancy,Amount"] + [f"E{i},01/05/2026,T-001,250.00" for i in range(1, 11)]
+    lines.insert(5, "Orange cat hit me")
+    con, res = run_with(tmp_path, {"l.csv": "\n".join(lines) + "\n"}, {"l.csv": {
+        "file_kind": "ledger", "mappings": [
+            m("Ref", "ledger.id"), m("Date", "ledger.entry_date", "date_dmy"),
+            m("Tenancy", "ledger.tenancy_id"), m("Amount", "ledger.amount", "pounds_to_pence")]}})
+    rec = con.execute("SELECT id, entry_date, amount, source_row FROM norm_ledger WHERE source_row = 5").fetchone()
+    assert tuple(rec) == ("Orange cat hit me", None, None, 5)
+    assert [(p.row_no, p.error) for p in res.parse.problems] == [(5, "row has 1 cells, header has 4")]
+    assert con.execute("SELECT COUNT(*) FROM norm_ledger").fetchone()[0] == 11
+
+
+def test_long_row_is_reported(tmp_path):
+    lines = ["a,b"] + [f"TN{i},Ann" for i in range(10)] + ["TN10,Bob,5"]
+    _, res = run_with(tmp_path, {"t.csv": "\n".join(lines) + "\n"}, {"t.csv": {
+        "file_kind": "tenants", "mappings": [m("a", "tenants.id"), m("b", "tenants.full_name")]}})
+    assert [(p.row_no, p.error) for p in res.parse.problems] == [(11, "row has 3 cells, header has 2")]

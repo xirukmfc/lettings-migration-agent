@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from . import schema
+from .intake import EXTRA_PREFIX
 from .transforms import NOT_YET, TRANSFORMS, clean, per_month, to_type
 
 # Mapper call: (file name, headers, sample rows) -> response in the SPEC §6 Mapper format.
@@ -92,7 +93,19 @@ def derive(table: str, rec: dict) -> None:
             rec["rent_monthly"] = per_month(rec["rent_amount"], rec["rent_frequency"])
 
 
-def normalise_file(con: sqlite3.Connection, run_id: str, file_id: str,
+def check_shape(file_id: str, row_no: int, headers: list[str], data: dict) -> Problem | None:
+    """A row with fewer or more cells than the header is reported. Its record is still
+    made (nothing is dropped), but the missing cells are not silently read as blank."""
+    have = sum(1 for h in headers if h in data)
+    extra = sum(1 for k in data if k.startswith(EXTRA_PREFIX))
+    if have == len(headers) and not extra:
+        return None
+    cells = list(data.values())
+    return Problem(file_id, row_no, None, json.dumps(cells, ensure_ascii=False),
+                   f"row has {have + extra} cells, header has {len(headers)}")
+
+
+def normalise_file(con: sqlite3.Connection, run_id: str, file_id: str, headers: list[str],
                    mappings: list[Mapping]) -> tuple[dict[str, int], list[Problem]]:
     by_table: dict[str, list[Mapping]] = defaultdict(list)
     for m in mappings:
@@ -107,6 +120,8 @@ def normalise_file(con: sqlite3.Connection, run_id: str, file_id: str,
 
     for row_no, data in rows:
         data = json.loads(data)
+        if (bad := check_shape(file_id, row_no, headers, data)) is not None:
+            problems.append(bad)
         for table, ms in by_table.items():
             types = schema.TABLES[table]
             rec: dict = {}
@@ -163,14 +178,14 @@ def run(con: sqlite3.Connection, run_id: str, mapper: MapperFn) -> ParseResult:
             "SELECT data FROM raw_rows WHERE run_id = ? AND file_id = ? ORDER BY row_no LIMIT ?",
             (run_id, file_id, SAMPLE_ROWS),
         )]
-        headers = list(dict.fromkeys(k for row in sample for k in row))
+        headers = list(dict.fromkeys(k for row in sample for k in row if not k.startswith(EXTRA_PREFIX)))
         response = mapper(name, headers, sample)
         if not response or response.get("file_kind") == "unknown":
             problems.append(Problem(file_id, None, None, name, "file not mapped"))
             continue
         mappings, p = store_field_map(con, run_id, file_id, headers, response)
         problems += p
-        c, p = normalise_file(con, run_id, file_id, mappings)
+        c, p = normalise_file(con, run_id, file_id, headers, mappings)
         problems += p
         for t, n in c.items():
             counts[t] += n
