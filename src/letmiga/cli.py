@@ -124,7 +124,8 @@ def main(argv: list[str] | None = None) -> int:
         signal.signal(signal.SIGINT, signal.default_int_handler)
         try:
             watch.watch(con, args.inbox, mapper, report, interval=args.interval, settle=args.settle, llm=client,
-                        reader=make_reader(client), target=target, killed=killed, registry=reg)
+                        reader=make_reader(client), target=target, killed=killed, registry=reg,
+                        identity=make_identity(client), progress=say)
         except KeyboardInterrupt:
             print("stopped watching")
         return 0
@@ -134,7 +135,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"STOPPED before start: kill switch is on ({killed.path}); release it with: uv run letmiga kill --off")
         return 1
     res = orchestrator.run_folder(con, args.folder, watch.utc_now(), mapper, llm=client, reader=make_reader(client),
-                                  target=target, killed=killed, registry=reg)
+                                  target=target, killed=killed, registry=reg, identity=make_identity(client),
+                                  progress=say)
     print(f"db {args.db}")
     return report(res)
 
@@ -148,6 +150,19 @@ def make_mapper(field_map: Path | None, session: str | None = None):
     client = llm.LLMClient()
     client.session = session
     return LLMMapper(client), client
+
+
+def say(line: str) -> None:
+    """Progress as the run goes, so a long run is never silent."""
+    print(line, flush=True)
+
+
+def make_identity(client):
+    """The Identity agent, made per run: none when the run is offline (--field-map)."""
+    if client is None:
+        return None
+    from .agents.identity import LLMIdentity
+    return lambda con, run_id, registry: LLMIdentity(client, con, run_id, registry)
 
 
 def make_reader(client):

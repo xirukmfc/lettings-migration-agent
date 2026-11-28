@@ -61,14 +61,17 @@ def save_calls(con: sqlite3.Connection, run_id: str, calls) -> None:
 
 def run_folder(con: sqlite3.Connection, folder: Path, now: str,
                mapper: normalize.MapperFn | None = None, llm=None, reader=None,
-               target: handover.Target | None = None, killed=lambda: False, registry=None) -> RunResult:
-    """Process one handover folder; see `_run_folder`. SPEC §8 kill switch: looked at before
+               target: handover.Target | None = None, killed=lambda: False, registry=None,
+               identity=None, progress=None) -> RunResult:
+    """Process one handover folder; see `_run_folder`. `progress(line)`, if given, hears each
+    phase as it starts and each model call as it ends, so a person sees the run move. `identity(con, run_id, registry)` makes the
+    Identity agent for the run; without it the code stand-in proposes. SPEC §8 kill switch: looked at before
     every phase and every write, and inside every model call; when it is on, the run stops
     where it is, the open write is rolled back, and nothing more is written."""
     if llm is not None:
         llm.killed = killed
     try:
-        res = _run_folder(con, folder, now, mapper, llm, reader, target, killed, registry)
+        res = _run_folder(con, folder, now, mapper, llm, reader, target, killed, registry, identity, progress)
     except Killed as e:
         row = con.execute("SELECT run_id FROM runs ORDER BY run_id DESC LIMIT 1").fetchone()
         if row is None:
@@ -109,7 +112,8 @@ def read_docs(con: sqlite3.Connection, run_id: str, reader) -> facts.ReadResult:
 
 def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
                 mapper: normalize.MapperFn | None = None, llm=None, reader=None,
-                target: handover.Target | None = None, killed=lambda: False, registry=None) -> RunResult:
+                target: handover.Target | None = None, killed=lambda: False, registry=None,
+                identity=None, progress=None) -> RunResult:
     """Process one handover folder. `now` is passed in (CLAUDE.md rule 17).
 
     Without a mapper the run stops after intake: it is never 'done' without the money gate."""
@@ -126,6 +130,8 @@ def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
         if run_ref:
             with con:
                 con.execute("UPDATE runs SET phase = ? WHERE run_id = ?", (where, run_ref["id"]))
+            if progress:
+                progress(f"{run_ref['id']}: {where}")
 
     check("the run started")
 
@@ -137,7 +143,12 @@ def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
         )
     run_ref["id"] = run_id
     if llm is not None:  # each model task is recorded the moment it ends: live tool calls and cost
-        llm.on_call = lambda c: save_calls(con, run_id, [c])
+        def on_call(c):
+            save_calls(con, run_id, [c])
+            if progress:
+                progress(f"  {c.role:<8} {c.model:<16} {'ok' if c.ok else 'FAILED: ' + str(c.error)[:80]}"
+                         f"  ({c.steps} steps, {len(c.tool_calls)} tool calls, ${c.cost_nanos / 1e9:.4f})")
+        llm.on_call = on_call
 
     check("intake")
     try:
@@ -188,7 +199,9 @@ def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
     try:
         with con:
             cases = open_cases(con, run_id, checks.run(con, run_id, registry))
-            proposals = propose(con, run_id, cases)
+        asked = ask_proposals(con, run_id, cases, identity(con, run_id, registry) if identity else None)
+        with con:
+            proposals = propose(con, run_id, asked)
     except Killed:
         raise
     except Exception as e:
@@ -301,21 +314,57 @@ def open_cases(con: sqlite3.Connection, run_id: str, findings: list[checks.Findi
     return out
 
 
-def propose(con: sqlite3.Connection, run_id: str, cases: list[OpenCase]) -> list[Proposal]:
-    """Phase 4: one proposal per case. The proposer only returns data; this writes it."""
+# Register cases state a register's answer; there is nothing for the investigator to weigh.
+NOT_FOR_IDENTITY = {"company_not_active", "company_not_found", "epc_expired", "registry_silent"}
+
+
+@dataclass
+class Asked:
+    case: OpenCase
+    body: dict
+    problems: list[str]
+    agent: str
+    model: str | None
+
+
+def ask_proposals(con: sqlite3.Connection, run_id: str, cases: list[OpenCase], identity=None) -> list[Asked]:
+    """Phase 4, first half: one proposal per case, from the Identity agent when there is one,
+    else from the code stand-in. Reads only: no write is open while the model works."""
+    from .llm import LLMError
     out = []
     links: dict[str, dict[str, int]] = {}
-    for i, c in enumerate(cases, start=1):
-        table = c.finding.records[0].split(":", 1)[0]
+    for c in cases:
+        f = c.finding
+        if identity is not None and f.case_type not in NOT_FOR_IDENTITY:
+            model = ":".join(identity.client.model_for("identity"))
+            try:
+                body, seen = identity.propose(f)
+            except LLMError as e:  # SPEC §5: no usable answer after the one retry -> the case is flagged
+                body = {"action": "flag", "records": f.records, "survivor": None, "changes": [],
+                        "rationale": f"the Identity agent gave no usable answer: {e}", "evidence": [],
+                        "confidence": "low", "missing": None}
+                out.append(Asked(c, body, [], "identity", model))
+                continue
+            out.append(Asked(c, body, rules.identity_problems(body, f, known=seen), "identity", model))
+            continue
+        table = f.records[0].split(":", 1)[0]
         if table not in links:
             links[table] = journal.link_counts(con, run_id, table)
-        body = investigate.rules_identity(c.finding, links[table])
-        problems = rules.identity_problems(body, c.finding)
+        body = investigate.rules_identity(f, links[table])
+        out.append(Asked(c, body, rules.identity_problems(body, f), "rules", None))
+    return out
+
+
+def propose(con: sqlite3.Connection, run_id: str, asked: list[Asked]) -> list[Proposal]:
+    """Phase 4, second half: write the proposals. Caller owns the transaction."""
+    out = []
+    for i, a in enumerate(asked, start=1):
+        c, body, problems = a.case, a.body, a.problems
         pid = f"P-{i:04d}"
         con.execute(
             """INSERT INTO proposals (run_id, proposal_id, case_id, agent, model, action, payload, rationale)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (run_id, pid, c.case_id, "rules", None, body["action"], json.dumps(body), body["rationale"]),
+            (run_id, pid, c.case_id, a.agent, a.model, body["action"], json.dumps(body), body["rationale"]),
         )
         con.execute("UPDATE cases SET status = 'proposed' WHERE run_id = ? AND case_id = ?", (run_id, c.case_id))
         out.append(Proposal(pid, c, body, problems))
@@ -335,10 +384,19 @@ def decide(con: sqlite3.Connection, run_id: str, proposals: list[Proposal], now:
             d = rules.split(f.details.get("cell", ""), into)
         elif body["action"] == "set_field":
             d = rules.set_field(body.get("changes", []), [e.kind for e in f.evidence])
+            if d.apply:  # the value it starts from must be the one in the record (SPEC §6 code check)
+                wrong = rules.set_field_mismatch(con, run_id, body["records"][0], body.get("changes", []))
+                if wrong:
+                    d = rules.Decision(False, "SPEC §6 code checks", wrong)
         elif body["action"] == "flag":
             d = rules.Decision(False, "SPEC §6 Identity flag", body["rationale"])
         else:
             d = rules.Decision(False, "SPEC §7", f"action {body['action']!r} has no rule yet")
+        doubts = f.details.get("needs_person") or []
+        if doubts and body["action"] != "flag":
+            # SPEC §7: text that conflicts with the data, or a choice the export cannot make, goes to
+            # a person whatever the investigator proposed
+            d = rules.Decision(False, "SPEC §7 Text only / §11 #4", "a person must decide: " + "; ".join(doubts))
         if d.rule == "SPEC §7 Money":  # always flagged, with the recommendation and its basis
             d = rules.Decision(False, d.rule, f"{d.reason}; recommendation: {body['rationale']}")
         if p.problems:  # a failed code check always flags; the reason keeps what the check found

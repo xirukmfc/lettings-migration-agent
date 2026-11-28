@@ -34,7 +34,7 @@ TRACE_DIR = ROOT / "traces"   # real run traces only (rule 25); tests point this
 
 RETRY_STATUS = {429, 500, 502, 503, 504}
 NETWORK_TRIES = 3
-TIMEOUT_S = 90
+TIMEOUT_S = 45  # per try; with 3 tries a dead provider costs at most ~2.5 minutes
 
 
 class LLMError(Exception):

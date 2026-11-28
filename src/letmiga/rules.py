@@ -77,11 +77,29 @@ def set_field(changes: list[dict], evidence_kinds: list[str]) -> Decision:
                     "; ".join(f"{c['field']} {c.get('from')!r} -> {c.get('to')!r}" for c in changes))
 
 
-def identity_problems(body: dict, finding) -> list[str]:
+def set_field_mismatch(con, run_id: str, record: str, changes: list[dict]) -> str | None:
+    """A set_field must start from the value the record really has, in a field that exists."""
+    from . import schema
+    table, _, rid = record.partition(":")
+    if table not in schema.TABLES:
+        return f"no table {table!r}"
+    row = con.execute(f"SELECT * FROM norm_{table} WHERE run_id = ? AND id = ?", (run_id, rid)).fetchone()
+    if row is None:
+        return f"no record {record}"
+    for c in changes:
+        if c.get("field") not in schema.TABLES[table] or c.get("field") == "id":
+            return f"{table} has no field {c.get('field')!r} to set"
+        if row[c["field"]] != c.get("from"):
+            return f"{record}.{c['field']} is {row[c['field']]!r}, the proposal says {c.get('from')!r}"
+    return None
+
+
+def identity_problems(body: dict, finding, known: set[str] | None = None) -> list[str]:
     """SPEC §6 Identity code checks that do not depend on the action's rule.
-    Every evidence ref must be one the case really has; low confidence becomes a flag."""
+    Every evidence ref must be one the case gave or a tool returned in this case;
+    low confidence becomes a flag."""
     problems = []
-    known = {e.ref for e in finding.evidence}
+    known = {e.ref for e in finding.evidence} | set(finding.records) | (known or set())
     unknown = [e["ref"] for e in body.get("evidence", []) if e.get("ref") not in known]
     if unknown:
         problems.append(f"evidence not in the case: {', '.join(unknown)}")

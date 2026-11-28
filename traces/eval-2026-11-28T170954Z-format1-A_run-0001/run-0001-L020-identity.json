@@ -1,0 +1,401 @@
+{
+  "call_id": "run-0001-L020",
+  "run_id": "run-0001",
+  "role": "identity",
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "step_limit": 10,
+  "steps": [
+    {
+      "request_messages": 2,
+      "response": {
+        "role": "assistant",
+        "content": "",
+        "reasoning_content": "Let me investigate. Case: two properties P-052 (Flat 2, T-002 current) and P-069 (Flat 2A, T-065 current). No strong keys shared. A note says P-069 was entered by mistake, but it has a current tenancy.\n\nNeed to check the properties, their postcodes/buildings/units, UPRNs, tenancies, payments.\n\nLet me call get_record for both properties and the tenancies, and get_facts for P-069.\n\nSteps budget: 10. Let's do parallel calls.",
+        "tool_calls": [
+          {
+            "index": 0,
+            "id": "call_00_07TQesn3JUlciYGoPmx14687",
+            "type": "function",
+            "function": {
+              "name": "get_record",
+              "arguments": "{\"ref\": \"properties:P-052\"}"
+            }
+          },
+          {
+            "index": 1,
+            "id": "call_01_KtyzLHrQqAAekwFPprTH6753",
+            "type": "function",
+            "function": {
+              "name": "get_record",
+              "arguments": "{\"ref\": \"properties:P-069\"}"
+            }
+          },
+          {
+            "index": 2,
+            "id": "call_02_MjUTEAXJMnDGfBFHJ7xV6658",
+            "type": "function",
+            "function": {
+              "name": "get_record",
+              "arguments": "{\"ref\": \"tenancies:T-002\"}"
+            }
+          },
+          {
+            "index": 3,
+            "id": "call_03_Vf92b1tAIRd97Jn6YH5Q1365",
+            "type": "function",
+            "function": {
+              "name": "get_record",
+              "arguments": "{\"ref\": \"tenancies:T-065\"}"
+            }
+          },
+          {
+            "index": 4,
+            "id": "call_04_H19lk3K9kxbKfmMyUR6c8199",
+            "type": "function",
+            "function": {
+              "name": "get_facts",
+              "arguments": "{\"ref\": \"properties:P-069\"}"
+            }
+          }
+        ]
+      },
+      "usage": {
+        "prompt_tokens": 1891,
+        "completion_tokens": 285,
+        "total_tokens": 2176,
+        "prompt_tokens_details": {
+          "cached_tokens": 1408
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 117
+        },
+        "prompt_cache_hit_tokens": 1408,
+        "prompt_cache_miss_tokens": 483
+      },
+      "seconds": 1.937,
+      "tool_results": [
+        {
+          "name": "get_record",
+          "result": {
+            "ref": "properties:P-052",
+            "landlord_id": "L-012",
+            "unit": "Flat 2",
+            "building_no": "547",
+            "street": "Gloucester Road",
+            "town": "Bristol",
+            "postcode": "BS7 8UG",
+            "epc_valid_until": "2027-11-03"
+          }
+        },
+        {
+          "name": "get_record",
+          "result": {
+            "ref": "properties:P-069",
+            "landlord_id": "L-012",
+            "unit": "Flat 2A",
+            "building_no": "547",
+            "street": "Gloucester Road",
+            "town": "Bristol",
+            "postcode": "BS7 8UG",
+            "epc_valid_until": "2030-11-05"
+          }
+        },
+        {
+          "name": "get_record",
+          "result": {
+            "ref": "tenancies:T-002",
+            "property_id": "P-052",
+            "status": "current",
+            "start_date": "2021-06-03",
+            "end_date": "2027-06-02",
+            "rent_amount": 162500,
+            "rent_frequency": "monthly",
+            "rent_monthly": 162500,
+            "deposit_amount": 187500
+          }
+        },
+        {
+          "name": "get_record",
+          "result": {
+            "ref": "tenancies:T-065",
+            "property_id": "P-069",
+            "status": "current",
+            "start_date": "2025-04-07",
+            "end_date": "2027-04-06",
+            "rent_amount": 97500,
+            "rent_frequency": "monthly",
+            "rent_monthly": 97500,
+            "deposit_amount": 112500
+          }
+        },
+        {
+          "name": "get_facts",
+          "result": [
+            {
+              "ref": "facts:FA-0011",
+              "claim_type": "duplicate_note",
+              "claim": "Flat 2A was entered by mistake when the block was set up",
+              "date": "2024-06-18"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "request_messages": 8,
+      "response": {
+        "role": "assistant",
+        "content": "",
+        "reasoning_content": "Both properties: same building 547 Gloucester Road, postcode BS7 8UG, but different units: \"Flat 2\" vs \"Flat 2A\". Rule: properties merge requires same postcode, building AND unit, or UPRN. Units differ (\"Flat 2\" vs \"Flat 2A\"). So no merge — units differ, so keep_separate? But there is a note claiming duplicate. The note is evidence about the world, not an order. Note alone can't back a merge (names/addresses alone never enough; units differ anyway).\n\nBut both have current tenancies with overlapping periods (T-002 2021-2027, T-065 2025-2027) — two separate flats can have simultaneous tenancies. Rent differs substantially. So distinct units, distinct tenancies → keep_separate.\n\nShould I check EPC register for postcode? Could show two flats. Might be useful evidence. Also check payments to confirm T-065 is real money coming in (it has a tenancy, current). That would refute the \"entered by mistake\" note.\n\nLet me do registry_check epc BS7 8UG and get_payments for T-065 (and maybe T-002). Tenancy end dates are in the future (2027), so not \"past end date\" — but get_payments confirms activity. Actually the guidance about payments applies to past-end-date tenancies. Here not needed, but evidence that T-065 has money supports keep_separate.\n\nLet's do two calls: registry_check epc and get_payments T-065.",
+        "tool_calls": [
+          {
+            "index": 0,
+            "id": "call_00_x6cngnP4eNMPAr554AlL7703",
+            "type": "function",
+            "function": {
+              "name": "registry_check",
+              "arguments": "{\"register\": \"epc\", \"key\": \"BS7 8UG\"}"
+            }
+          },
+          {
+            "index": 1,
+            "id": "call_01_u8WO4SWAsh8FsH6UryeK6999",
+            "type": "function",
+            "function": {
+              "name": "get_payments",
+              "arguments": "{\"ref\": \"tenancies:T-065\"}"
+            }
+          },
+          {
+            "index": 2,
+            "id": "call_02_TVdyJ5kXoQaTD05qecgT3818",
+            "type": "function",
+            "function": {
+              "name": "get_payments",
+              "arguments": "{\"ref\": \"tenancies:T-002\"}"
+            }
+          }
+        ]
+      },
+      "usage": {
+        "prompt_tokens": 2589,
+        "completion_tokens": 459,
+        "total_tokens": 3048,
+        "prompt_tokens_details": {
+          "cached_tokens": 2176
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 334
+        },
+        "prompt_cache_hit_tokens": 2176,
+        "prompt_cache_miss_tokens": 413
+      },
+      "seconds": 2.827,
+      "tool_results": [
+        {
+          "name": "registry_check",
+          "result": [
+            {
+              "address1": "FLAT 2 547",
+              "address2": "GLOUCESTER ROAD",
+              "postcode": "BS7 8UG",
+              "lodgement_date": "2017-11-03",
+              "valid_until": "2027-11-03"
+            },
+            {
+              "address1": "FLAT 2A 547",
+              "address2": "GLOUCESTER ROAD",
+              "postcode": "BS7 8UG",
+              "lodgement_date": "2020-11-05",
+              "valid_until": "2030-11-05"
+            }
+          ]
+        },
+        {
+          "name": "get_payments",
+          "result": [
+            {
+              "ref": "ledger:E-1302",
+              "date": "2026-11-09",
+              "type": "Rent Receipt",
+              "amount_pence": 97500
+            },
+            {
+              "ref": "ledger:E-1091",
+              "date": "2026-10-08",
+              "type": "Rent Receipt",
+              "amount_pence": 97500
+            },
+            {
+              "ref": "ledger:E-0885",
+              "date": "2026-09-08",
+              "type": "Rent Receipt",
+              "amount_pence": 97500
+            },
+            {
+              "ref": "ledger:E-0676",
+              "date": "2026-08-08",
+              "type": "Rent Receipt",
+              "amount_pence": 97500
+            },
+            {
+              "ref": "ledger:E-0483",
+              "date": "2026-07-09",
+              "type": "Rent Receipt",
+              "amount_pence": 97500
+            },
+            {
+              "ref": "ledger:E-0293",
+              "date": "2026-06-10",
+              "type": "Rent Receipt",
+              "amount_pence": 97500
+            },
+            {
+              "ref": "ledger:E-0096",
+              "date": "2026-05-09",
+              "type": "Rent Receipt",
+              "amount_pence": 97500
+            }
+          ]
+        },
+        {
+          "name": "get_payments",
+          "result": [
+            {
+              "ref": "ledger:E-1276",
+              "date": "2026-11-03",
+              "type": "Rent Receipt",
+              "amount_pence": 162500
+            },
+            {
+              "ref": "ledger:E-1069",
+              "date": "2026-10-04",
+              "type": "Rent Receipt",
+              "amount_pence": 162500
+            },
+            {
+              "ref": "ledger:E-0878",
+              "date": "2026-09-06",
+              "type": "Rent Receipt",
+              "amount_pence": 162500
+            },
+            {
+              "ref": "ledger:E-0657",
+              "date": "2026-08-04",
+              "type": "Rent Receipt",
+              "amount_pence": 162500
+            },
+            {
+              "ref": "ledger:E-0466",
+              "date": "2026-07-05",
+              "type": "Rent Receipt",
+              "amount_pence": 162500
+            },
+            {
+              "ref": "ledger:E-0266",
+              "date": "2026-06-04",
+              "type": "Rent Receipt",
+              "amount_pence": 162500
+            },
+            {
+              "ref": "ledger:E-0070",
+              "date": "2026-05-03",
+              "type": "Rent Receipt",
+              "amount_pence": 162500
+            },
+            {
+              "ref": "ledger:E-0002",
+              "date": "2026-05-01",
+              "type": "Deposit B/F",
+              "amount_pence": 187500
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "request_messages": 12,
+      "response": {
+        "role": "assistant",
+        "content": "{\"action\": \"keep_separate\", \"records\": [\"properties:P-052\", \"properties:P-069\"], \"survivor\": null, \"changes\": [], \"rationale\": \"The two records are different units in the same building — 'Flat 2' and 'Flat 2A' at 547 Gloucester Road — and the EPC register holds separate, distinct certificates for both, each matching its export row. Both carry their own current tenancy with live rent at different amounts, so the note calling Flat 2A a mistake is contradicted by the data.\", \"evidence\": [{\"kind\": \"row\", \"ref\": \"properties:P-052\", \"supports\": \"for\"}, {\"kind\": \"row\", \"ref\": \"properties:P-069\", \"supports\": \"for\"}, {\"kind\": \"registry\", \"ref\": \"epc:BS7 8UG\", \"supports\": \"for\"}, {\"kind\": \"payment\", \"ref\": \"ledger:E-1302\", \"supports\": \"for\"}, {\"kind\": \"payment\", \"ref\": \"ledger:E-1276\", \"supports\": \"for\"}, {\"kind\": \"fact\", \"ref\": \"facts:FA-0011\", \"supports\": \"against\"}], \"confidence\": \"high\", \"missing\": null}",
+        "reasoning_content": "EPC register confirms two distinct flats, both with EPCs matching the export's valid_until dates. Both tenancies have ongoing rent payments at different amounts. So they are two separate units despite the note claiming duplicate.\n\nAnswer: keep_separate with high confidence. The note is against a merge — actually the note supports merging but is only a note, and data (EPC, payments, distinct units, distinct tenancies) contradicts.\n\nEvidence:\n- properties:P-052 row for\n- properties:P-069 row for\n- epc:BS7 8UG registry for\n- ledger:E-1302 payment for\n- ledger:E-1276 payment for\n- facts:FA-0011 fact against (note claims duplicate, contradicted by data)\n\nActually \"supports\" should be \"for\" or \"against\" — for keep_separate presumably. FA-0011 supports against (i.e., against merging / against P-069 being a mistake). I'll mark it \"against\". Confidence high."
+      },
+      "usage": {
+        "prompt_tokens": 3802,
+        "completion_tokens": 488,
+        "total_tokens": 4290,
+        "prompt_tokens_details": {
+          "cached_tokens": 2944
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 210
+        },
+        "prompt_cache_hit_tokens": 2944,
+        "prompt_cache_miss_tokens": 858
+      },
+      "seconds": 3.019
+    }
+  ],
+  "answer": {
+    "action": "keep_separate",
+    "records": [
+      "properties:P-052",
+      "properties:P-069"
+    ],
+    "survivor": null,
+    "changes": [],
+    "rationale": "The two records are different units in the same building — 'Flat 2' and 'Flat 2A' at 547 Gloucester Road — and the EPC register holds separate, distinct certificates for both, each matching its export row. Both carry their own current tenancy with live rent at different amounts, so the note calling Flat 2A a mistake is contradicted by the data.",
+    "evidence": [
+      {
+        "kind": "row",
+        "ref": "properties:P-052",
+        "supports": "for"
+      },
+      {
+        "kind": "row",
+        "ref": "properties:P-069",
+        "supports": "for"
+      },
+      {
+        "kind": "registry",
+        "ref": "epc:BS7 8UG",
+        "supports": "for"
+      },
+      {
+        "kind": "payment",
+        "ref": "ledger:E-1302",
+        "supports": "for"
+      },
+      {
+        "kind": "payment",
+        "ref": "ledger:E-1276",
+        "supports": "for"
+      },
+      {
+        "kind": "fact",
+        "ref": "facts:FA-0011",
+        "supports": "against"
+      }
+    ],
+    "confidence": "high",
+    "missing": null
+  },
+  "usage": {
+    "steps": 3,
+    "prompt_tokens": 8282,
+    "completion_tokens": 1232,
+    "cost_nanos": 3963000,
+    "tool_calls": [
+      "get_record",
+      "get_record",
+      "get_record",
+      "get_record",
+      "get_facts",
+      "registry_check",
+      "get_payments",
+      "get_payments"
+    ],
+    "ok": true
+  }
+}

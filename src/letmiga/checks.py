@@ -242,8 +242,10 @@ def unit_variants(properties: list[dict], tenancies: list[dict], facts: Facts | 
                         evidence.append(fact_evidence(f))
                         if lets.get(r["id"]):  # SPEC §11 #4 trap: the text conflicts with the data
                             conflicts.append(f"a note says {r['id']} was entered by mistake, but it has a tenancy")
+                # These doubts are for a person: no proposal, however sure, settles them (SPEC §11 #4)
                 findings.append(Finding("unit_variant", [f"properties:{a['id']}", f"properties:{b['id']}"],
-                                        evidence, strong_keys=[], conflicts=conflicts))
+                                        evidence, strong_keys=[], conflicts=conflicts,
+                                        details={"needs_person": list(conflicts)}))
     return findings
 
 
