@@ -79,3 +79,11 @@ tables that point at it (`tenancy_tenants` for a tenant row). Otherwise `split_b
 
 A weekly rent column: map it to `tenancies.rent_amount` with `pounds_to_pence` and to
 `tenancies.rent_monthly` with `weekly_to_monthly`.
+
+Money in and money out in two columns (paid in / paid out, credit / debit, receipts /
+payments): map both to the same amount field, the money-in column with `pounds_to_pence`
+and the money-out column with `negative_pounds_to_pence`. Code adds them into one signed
+amount. A TOTAL line at the end of a file is skipped by code; you need not map it.
+
+`client_balances.*` is a report of what the old system holds for each landlord (client id,
+date, balance), not the bank balance.
