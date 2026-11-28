@@ -4,6 +4,8 @@ One line per decision that changes behaviour or numbers. Newest first.
 
 | Date | Decision | Why |
 |---|---|---|
+| 2026-11-28 | Duplicate properties (#3): same postcode, building and unit compared in parts after spelling clean-up (case, punctuation, Rd/Road style abbreviations, Flat/Apartment words), or same UPRN, form one case; these count as strong keys for the Merge rule. Flat 2 and Flat 2A are different units | SPEC §11 #3, §4 "compared in parts" |
+| 2026-11-28 | A property merge is flagged when the records differ on UPRN, street, landlord (landlords in one clean duplicate case count as one), EPC expiry, or when more than one has a live tenancy | Same property cannot have two owners or two live tenancies; a doubt goes to a human |
 | 2026-11-28 | False duplicates (#2): two people (not companies) with the same surname and postcode, sharing no strong key, form a `similar_landlords` case decided keep_separate (case `no_action`, no journal row, records clean). Keeping apart records that do share a strong key is flagged | A look-alike pair gets a logged decision instead of silence; SPEC §7 Merge needs a strong key |
 | 2026-11-28 | Duplicate landlords (#1): landlords sharing a canonical strong key (bank key, email, phone, company number) form one case. Name and address are never keys | SPEC §7 Merge; keeps father and son with one address apart |
 | 2026-11-28 | Merge rule flags instead of merging when records differ on bank key or company number, when one is a person and one a company, or when 3+ records share keys | A shared phone or email is weaker than a different account; false merges are a guardrail |

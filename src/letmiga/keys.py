@@ -49,3 +49,55 @@ LANDLORD_KEYS = {"bank_key": bank_key, "email": email, "phone": phone, "company_
 # and the values differ, they are not shown to be the same person (SPEC §7 Merge).
 # Email and phone are left out: one person often has two.
 IDENTITY_KEYS = ("bank_key", "company_number")
+
+
+# --- property address -------------------------------------------------------------------
+# SPEC §4: addresses are stored in parts and compared in parts. SPEC §11 #3: same
+# postcode, building and unit is the same property, whatever the spelling.
+
+ABBREVIATIONS = {
+    "rd": "road", "st": "street", "pl": "place", "cl": "close", "ct": "court", "ave": "avenue",
+    "av": "avenue", "ln": "lane", "dr": "drive", "sq": "square", "cres": "crescent", "ter": "terrace",
+    "terr": "terrace", "gdns": "gardens", "hse": "house", "ho": "house", "bldg": "building",
+}
+UNIT_WORDS = {"flat", "apartment", "apt", "unit", "no", "number"}
+
+
+def words(v: str | None) -> list[str]:
+    """Lower case words, punctuation dropped, abbreviations spelt out."""
+    if not v:
+        return []
+    return [ABBREVIATIONS.get(w, w) for w in re.findall(r"[a-z0-9]+", v.lower())]
+
+
+def postcode(v: str | None) -> str | None:
+    s = re.sub(r"\s", "", v).upper() if v else ""
+    return s or None
+
+
+def unit(v: str | None) -> str:
+    """'FLAT 2A', 'Flat 2 A', 'Apartment 2a' -> '2a'. Floor words are kept: 'first floor 2'."""
+    ws = [w for w in words(v) if w not in UNIT_WORDS]
+    out: list[str] = []
+    for w in ws:  # '2 a' -> '2a'
+        if out and len(w) == 1 and w.isalpha() and out[-1].isdigit():
+            out[-1] += w
+        else:
+            out.append(w)
+    return " ".join(out)
+
+
+def building(v: str | None) -> str:
+    return " ".join(words(v))
+
+
+def street(v: str | None) -> str:
+    return " ".join(words(v))
+
+
+def address(r: dict) -> tuple[str, str, str] | None:
+    """(postcode, building, unit), or None without a postcode and a building."""
+    pc, b = postcode(r.get("postcode")), building(r.get("building_no"))
+    if not pc or not b:
+        return None
+    return pc, b, unit(r.get("unit"))

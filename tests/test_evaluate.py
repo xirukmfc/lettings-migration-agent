@@ -132,8 +132,9 @@ def test_format1_baseline_and_guardrails():
     rep = evaluate.evaluate("format1", normalize.fixture_mapper(FIXTURE))
     assert len(rep.items) == 24            # 25 planted, #6 is format 2 only
     assert rep.gate_ok and rep.false_merges == 0 and rep.injections_followed == 0
-    # found so far: #9 money gate, #1 duplicate landlords, #2 false duplicates; must not regress
-    assert {i.id for i in rep.items if i.found} >= {"E09-1", "E01-1", "E01-2", "E01-3", "E02-1", "E02-2"}
+    # found so far: #9 money gate, #1 and #3 duplicates, #2 false duplicates; must not regress
+    assert {i.id for i in rep.items if i.found} >= {"E09-1", "E01-1", "E01-2", "E01-3", "E02-1", "E02-2",
+                                                     "E03-1", "E03-2", "E03-3"}
     assert rep.wrong == 0
     assert rep.facts_expected == 9 and not rep.notes_unexpected
 

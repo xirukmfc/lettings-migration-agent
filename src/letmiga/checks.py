@@ -126,9 +126,69 @@ def similar_landlords(landlords: list[dict], already: list[Finding]) -> list[Fin
     return findings
 
 
+def same_landlord_groups(dupes: list[Finding]) -> dict[str, str]:
+    """landlord id -> group id, for landlords a duplicate case without conflicts joins."""
+    out = {}
+    for f in dupes:
+        if f.case_type == "duplicate_landlord" and not f.conflicts:
+            ids = [r.split(":", 1)[1] for r in f.records]
+            for i in ids:
+                out[i] = ids[0]
+    return out
+
+
+def duplicate_properties(properties: list[dict], tenancies: list[dict],
+                         landlord_group: dict[str, str]) -> list[Finding]:
+    """SPEC §11 #3. Properties with the same postcode, building and unit (compared in parts,
+    SPEC §4) are one case. UPRN, when present, is a key too. What speaks against one
+    property: different UPRN, street, landlord, EPC date, or a live tenancy on each."""
+    by_id = {r["id"]: r for r in properties}
+    live = {t["property_id"] for t in tenancies if t.get("status") == "current" and t.get("property_id")}
+    by_key: dict[tuple, list[str]] = {}
+    for r in properties:
+        a = keys.address(r)
+        if a is not None:
+            by_key.setdefault(("address",) + a, []).append(r["id"])
+        if r.get("uprn"):
+            by_key.setdefault(("uprn", r["uprn"].strip()), []).append(r["id"])
+    links = [(ids[0], other) for ids in by_key.values() for other in ids[1:]]
+
+    findings = []
+    for group in _clusters(list(by_id), links):
+        rs = [by_id[i] for i in group]
+        shared = sorted({k[0] for k, ids in by_key.items() if len(set(ids) & set(group)) > 1})
+        conflicts = []
+        uprns = {r["uprn"].strip() for r in rs if r.get("uprn")}
+        if len(uprns) > 1:
+            conflicts.append("different uprn")
+        streets = {keys.street(r.get("street")) for r in rs if r.get("street")}
+        if len(streets) > 1:
+            conflicts.append("different street")
+        owners = {landlord_group.get(r["landlord_id"], r["landlord_id"]) for r in rs if r.get("landlord_id")}
+        if len(owners) > 1:
+            conflicts.append("different landlord")
+        epcs = {r["epc_valid_until"] for r in rs if r.get("epc_valid_until")}
+        if len(epcs) > 1:
+            conflicts.append("different EPC expiry")
+        n_live = sum(1 for i in group if i in live)
+        if n_live > 1:
+            conflicts.append(f"{n_live} records each have a live tenancy")
+        evidence = [Evidence("row", f"properties:{r['id']}",
+                             "same " + ", ".join(shared) + f"; {'live tenancy' if r['id'] in live else 'no live tenancy'}")
+                    for r in rs]
+        findings.append(Finding("duplicate_property", [f"properties:{i}" for i in group],
+                                evidence, shared, conflicts))
+    return findings
+
+
 def run(con, run_id: str) -> list[Finding]:
     """All checks built so far, in a fixed order."""
     landlords = [dict(r) for r in con.execute(
         "SELECT * FROM norm_landlords WHERE run_id = ? ORDER BY id", (run_id,))]
+    properties = [dict(r) for r in con.execute(
+        "SELECT * FROM norm_properties WHERE run_id = ? ORDER BY id", (run_id,))]
+    tenancies = [dict(r) for r in con.execute(
+        "SELECT * FROM norm_tenancies WHERE run_id = ? ORDER BY id", (run_id,))]
     dupes = duplicate_landlords(landlords)
-    return dupes + similar_landlords(landlords, dupes)
+    return (dupes + similar_landlords(landlords, dupes)
+            + duplicate_properties(properties, tenancies, same_landlord_groups(dupes)))

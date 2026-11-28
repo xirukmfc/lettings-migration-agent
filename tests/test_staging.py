@@ -65,7 +65,7 @@ def test_package_a_is_staged_whole_and_conserved(generated):
     (raw,) = con.execute("SELECT SUM(row_count) FROM raw_files WHERE kind = 'table'").fetchone()
     assert c.ok and c.records_in == raw == c.moved + c.merged + c.flagged
     (n_merge,) = con.execute("SELECT COUNT(*) FROM journal WHERE op = 'merge'").fetchone()
-    assert c.merged == res.staged.merged["landlords"] == n_merge
+    assert c.merged == sum(res.staged.merged.values()) == n_merge
 
 
 def test_package_a_staged_values_are_norm_plus_journal(generated):

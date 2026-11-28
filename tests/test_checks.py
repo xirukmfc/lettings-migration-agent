@@ -291,3 +291,98 @@ def test_keep_separate_end_to_end_changes_nothing(tmp_path):
     assert con.execute("SELECT COUNT(*) FROM journal").fetchone()[0] == 0
     assert [tuple(r) for r in con.execute("SELECT id, review_status FROM stg_landlords ORDER BY id")] \
         == [("L1", "clean"), ("L2", "clean")]
+
+
+# --- SPEC §11 #3: one property, two spellings ------------------------------------------
+
+from letmiga.checks import duplicate_properties  # noqa: E402
+
+
+@pytest.mark.parametrize("a,b", [
+    ("FLAT 15", "Flat 15"), ("Apartment 2003", "2003"), ("Flat 2 A", "flat 2a"), ("Apt. 7", "Unit 7"),
+])
+def test_same_unit_in_different_spelling(a, b):
+    assert keys.unit(a) == keys.unit(b)
+
+
+@pytest.mark.parametrize("a,b", [("Flat 2", "Flat 2A"), ("Flat 2", "First Floor Flat 2"), ("Flat 12", "Flat 1")])
+def test_different_units_stay_different(a, b):
+    assert keys.unit(a) != keys.unit(b)
+
+
+def test_building_and_street_spelling():
+    assert keys.building("FELIX COURT, 23A") == keys.building("Felix Ct 23a")
+    assert keys.street("Norfolk Pl") == keys.street("NORFOLK PLACE")
+    assert keys.address({"postcode": "bs3 4ae", "building_no": "The Robinson Building", "unit": "Apartment 2003"}) \
+        == keys.address({"postcode": "BS34AE", "building_no": "the robinson bldg", "unit": "2003"}) \
+        == ("BS34AE", "the robinson building", "2003")
+    assert keys.address({"postcode": None, "building_no": "1", "unit": None}) is None
+
+
+def P(i, **kw):
+    base = {"id": i, "landlord_id": "L-1", "unit": None, "building_no": "19", "street": "Brigstocke Road",
+            "town": "Bristol", "postcode": "BS2 8UF", "uprn": None, "epc_valid_until": None}
+    return base | kw
+
+
+def T(i, prop, status="current"):
+    return {"id": i, "property_id": prop, "status": status}
+
+
+def test_same_property_spelt_twice_is_one_case():
+    [f] = duplicate_properties([P("P-1", unit="FLAT 15", street="DOWNEND RD"),
+                                P("P-2", unit="Flat 15", street="Downend Road"), P("P-3", unit="Flat 16")],
+                               [T("T-1", "P-1")], {})
+    assert f.records == ["properties:P-1", "properties:P-2"] and f.strong_keys == ["address"]
+    assert f.conflicts == []
+
+
+def test_flat_2_and_flat_2a_are_not_a_duplicate_case():
+    assert duplicate_properties([P("P-1", unit="Flat 2"), P("P-2", unit="Flat 2A")], [], {}) == []
+
+
+@pytest.mark.parametrize("b,tenancies,why", [
+    (P("P-2", unit="Flat 1", landlord_id="L-9"), [], "different landlord"),
+    (P("P-2", unit="Flat 1", street="Other Road"), [], "different street"),
+    (P("P-2", unit="Flat 1", uprn="222"), [], "different uprn"),
+    (P("P-2", unit="Flat 1", epc_valid_until="2030-01-01"), [], "different EPC expiry"),
+    (P("P-2", unit="Flat 1"), [T("T-1", "P-1"), T("T-2", "P-2")], "each have a live tenancy"),
+])
+def test_what_speaks_against_one_property(b, tenancies, why):
+    a = P("P-1", unit="Flat 1", uprn="111", epc_valid_until="2029-01-01")
+    [f] = duplicate_properties([a, b], tenancies, {})
+    assert any(why in c for c in f.conflicts)
+    assert not rules.merge(f.records, f.strong_keys, f.conflicts).apply
+
+
+def test_landlords_merged_as_duplicates_count_as_one_owner():
+    a, b = P("P-1", unit="Flat 1", landlord_id="L-6"), P("P-2", unit="Flat 1", landlord_id="L-33")
+    [f] = duplicate_properties([a, b], [], {"L-6": "L-6", "L-33": "L-6"})
+    assert f.conflicts == []
+
+
+def test_ended_tenancy_on_both_is_not_a_conflict():
+    [f] = duplicate_properties([P("P-1", unit="Flat 1"), P("P-2", unit="Flat 1")],
+                               [T("T-1", "P-1"), T("T-2", "P-2", status="ended")], {})
+    assert f.conflicts == []
+
+
+def test_property_merge_repoints_tenancies(tmp_path):
+    maps = {
+        "p.csv": {"file_kind": "properties", "mappings": [
+            M("Ref", "properties.id"), M("Unit", "properties.unit"), M("No", "properties.building_no"),
+            M("Postcode", "properties.postcode")]},
+        "t.csv": {"file_kind": "tenancies", "mappings": [M("Ref", "tenancies.id"), M("Prop", "tenancies.property_id"),
+                                                         M("Status", "tenancies.status")]},
+    } | {k: MAPS[k] for k in ("e.csv", "b.csv")}
+    files = {"p.csv": "Ref,Unit,No,Postcode\nP1,FLAT 15,19,BS2 8UF\nP2,Flat 15,19,bs28uf\n",
+             "t.csv": "Ref,Prop,Status\nT1,P1,Ended\nT2,P2,Current\nT3,P2,Ended\n",
+             "e.csv": "Ref,Date,Owner,Amount\nE1,01/05/2026,,1.00\n", "b.csv": "Date,Balance\n01/05/2026,1.00\n"}
+    for n, t in files.items():
+        (tmp_path / n).write_text(t)
+    con = db.connect(":memory:")
+    res = orchestrator.run_folder(con, tmp_path, NOW, lambda name, h, s: maps.get(name))
+    assert res.cases == [("C-0001", "duplicate_property", "applied")]
+    assert [r[0] for r in con.execute("SELECT id FROM stg_properties")] == ["P2"]  # 2 links beat 1
+    assert dict(con.execute("SELECT id, property_id FROM stg_tenancies")) == {"T1": "P2", "T2": "P2", "T3": "P2"}
+    assert res.conservation.ok and res.conservation.merged == 1

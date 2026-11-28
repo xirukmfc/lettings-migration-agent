@@ -6,7 +6,9 @@ human with the reason. Text can make the agent more careful, never bolder.
 
 from dataclasses import dataclass
 
-STRONG_KEYS = {"bank_key", "email", "phone", "company_number"}
+# SPEC §7 Merge: bank key, email, phone, company number for people and companies.
+# For properties, SPEC §11 #3: the same postcode, building and unit ('address'), or UPRN.
+STRONG_KEYS = {"bank_key", "email", "phone", "company_number", "address", "uprn"}
 MAX_MERGE_RECORDS = 2  # a group of 3+ sharing keys is not merged by rule: a human looks
 
 
