@@ -44,6 +44,26 @@ def runs(con) -> list[dict]:
                      "ORDER BY run_id DESC")
 
 
+def flagged_clients(con, run_id: str, three: dict | None) -> dict:
+    """SPEC §7 Client balance / Three-way: for each landlord the money check names, who it is and
+    the figures behind it, so the screen can say it in words."""
+    if not three:
+        return {}
+    from .checks import client_ledgers
+    ids = sorted(set(three.get("negative_clients", [])) | set(three.get("report_differs", [])))
+    if not ids:
+        return {}
+    ledger = rows(con, "SELECT entry_date, tenancy_id, landlord_id, entry_type, amount, description FROM norm_ledger "
+                       "WHERE run_id = ?", (run_id,))
+    held, _, _ = client_ledgers(ledger, three.get("as_of"))
+    report = dict(con.execute("SELECT client_id, balance FROM norm_client_balances WHERE run_id = ?", (run_id,)).fetchall())
+    out = {}
+    for i in ids:
+        r = one(con, "SELECT full_name FROM norm_landlords WHERE run_id = ? AND id = ?", (run_id, i))
+        out[i] = {"name": r["full_name"] if r else None, "ledger_pence": held.get(i), "report_pence": report.get(i)}
+    return out
+
+
 def run_state(con, run_id: str) -> dict | None:
     run = one(con, "SELECT * FROM runs WHERE run_id = ?", (run_id,))
     if run is None:
@@ -58,6 +78,7 @@ def run_state(con, run_id: str) -> dict | None:
     gate = one(con, "SELECT * FROM money_gate WHERE run_id = ?", (run_id,))
     if gate:
         gate["details"] = json.loads(gate["details"])
+        gate["clients"] = flagged_clients(con, run_id, gate["details"].get("three_way"))
     staged = {}
     for t in schema.TABLES:
         for status, n in con.execute(f"SELECT review_status, COUNT(*) FROM stg_{t} WHERE run_id = ? GROUP BY 1",

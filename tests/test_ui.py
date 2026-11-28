@@ -257,3 +257,10 @@ def test_screen_shows_our_data_apart_from_the_problems(tmp_path, generated):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_money_names_the_flagged_clients_with_their_figures(screen):
+    url, _ = screen
+    c = get(url + "/api/run/run-0001")["gate"]["clients"]
+    assert c["L-001"]["name"] and c["L-001"]["ledger_pence"] < 0            # overdrawn
+    assert c["L-002"]["report_pence"] != c["L-002"]["ledger_pence"]         # old report differs

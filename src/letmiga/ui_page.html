@@ -421,13 +421,18 @@ function notes(s) {
       : "Verifier undid " + v.reverted.length + " of " + v.checked.length + " changes (" + v.reverted.join(", ") + "); they wait for a person.") : null];
 }
 
+const who = (g, i) => ((g.clients || {})[i] || {}).name ? g.clients[i].name + " (" + i + ")" : i;
+
 function moneyStrip(g) {
   if (!g) return h("p", {class: "empty"}, "Money gate has not run yet.");
   const d = g.difference_pence, t = g.details && g.details.three_way, m = g.details && g.details.money_agent;
   const why = [g.verdict === "blocked" ? "Cannot reconcile: " + g.details.blocked_by.join("; ") : null,
     m && m.answer ? m.answer.explanation + (m.check && m.check.explains_all ? " (sum checked by code)" : "") : null,
-    t && t.negative_clients.length ? "Overdrawn: " + t.negative_clients.join(", ") : null,
-    t && t.report_differs.length ? "Old client report differs: " + t.report_differs.join(", ") : null].filter(Boolean);
+    ...(t ? t.negative_clients : []).map(i => [h("b", {}, who(g, i)), " is overdrawn: " + pounds((g.clients[i] || {}).ledger_pence)
+      + ". More was paid out for this landlord than came in, so other clients' money covered the gap."]),
+    ...(t ? t.report_differs : []).map(i => [h("b", {}, who(g, i)), ": the old system's client report says "
+      + pounds((g.clients[i] || {}).report_pence) + ", the ledger gives " + pounds((g.clients[i] || {}).ledger_pence) + "."])]
+    .filter(Boolean);
   return h("div", {class: "kpis", style: "grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 2fr)"},
     kpi("Ledger" + (g.as_of ? " · " + g.as_of : ""), pounds(g.ledger_pence)),
     kpi("Bank", pounds(g.bank_pence)),
