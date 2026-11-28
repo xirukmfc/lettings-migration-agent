@@ -297,6 +297,14 @@ const nf = (n) => (n ?? 0).toLocaleString("en-GB");
 const total = (o) => Object.values(o || {}).reduce((a, v) => a + v, 0);
 function show(v, type) { if (v === null || v === undefined) return "—"; return type === "pence" && typeof v === "number" ? pounds(v) : v; }
 const cap = (x) => x ? x[0].toUpperCase() + x.slice(1) : x;
+// Field names as people say them; the data keeps its own names (kind, bank_key...)
+const FIELD_LABEL = {kind: "Type", bank_key: "Bank details", tenancy_id: "Tenancy", tenant_id: "Tenant",
+  landlord_id: "Landlord", property_id: "Property", client_id: "Client", is_lead: "Lead tenant",
+  building_no: "Building", rent_monthly: "Rent per month", rent_amount: "Rent", rent_frequency: "Rent paid",
+  epc_valid_until: "EPC valid until", uprn: "UPRN", registration_no: "Scheme registration", held_by: "Held by",
+  entry_type: "Type", entry_date: "Date", closing_balance: "Closing balance", statement_date: "Statement date",
+  deposit_amount: "Deposit", company_number: "Company number", full_name: "Full name", id: "ID"};
+const fieldName = (f) => FIELD_LABEL[f] || cap(String(f).replaceAll("_", " "));
 const pill = (cls, text) => h("span", {class: "pill " + String(cls).replace(/[^a-z0-9]+/gi, "_")}, cap(String(text).replaceAll("_", " ")));
 function when(iso) {
   const d = new Date(iso); if (isNaN(d)) return iso || "";
@@ -361,7 +369,7 @@ const LABEL = {
   ours_duplicate: "Matches two of our records", maybe_in_ours: "May already be in our database",
 };
 const TABLE_LABEL = {landlords: "Landlords", properties: "Properties", tenants: "Tenants", tenancies: "Tenancies",
-  tenancy_tenants: "Tenancy links", deposits: "Deposits", ledger: "Ledger", balances: "Bank", client_balances: "Client report"};
+  tenancy_tenants: "Tenants on tenancies", deposits: "Deposits", ledger: "Ledger", balances: "Bank", client_balances: "Client report"};
 const STATE_LABEL = {clean: "ready", review: "needs review", merged: "merged", created: "new"};
 const IMPORT_LABEL = {sent: "Imported", blocked: "Import blocked", failed: "Import failed"};
 // What a run's status means to a person: a finished run is ready to import, imported, or partly
@@ -699,7 +707,7 @@ const fileState = (st) => { const [l, tip] = FILE_STATE[st] || [st, null];
 function drawMapping(s, d) {
   const run = s.run.run_id;
   const close = () => { location.hash = link(run, "files"); };
-  const field = (t) => { const [tb, f] = t.split("."); return (TABLE_LABEL[tb] || tb) + " · " + (f || "").replaceAll("_", " "); };
+  const field = (t) => { const [tb, f] = t.split("."); return (TABLE_LABEL[tb] || tb) + " · " + fieldName(f || "").toLowerCase(); };
   put($("drawer"), h("aside", {class: "drawer", role: "dialog", "aria-label": "Mapping of " + d.name},
     h("header", {}, icon("records"), h("h2", {}, "Mapping · " + d.name),
       h("span", {class: "grow"}),
@@ -821,7 +829,7 @@ function drawRecords(s, o, table, status, q, data) {
       h("span", {class: "grow"}),
       h("label", {class: "search"}, icon("search"), h("input", {type: "search", placeholder: "Search",
         value: q || "", "aria-label": "Search this table", onkeydown: (e) => { if (e.key === "Enter") go(table, status, e.target.value); }}))),
-    data.records.length ? grid(["State", ...shown.map(f => cap(f.replaceAll("_", " "))), "Why"],
+    data.records.length ? grid(["State", ...shown.map(fieldName), "Why"],
       data.records.map(r => clickRow(() => { location.hash = link(run, "record", table, r.id); },
         h("td", {}, pill(r.state, STATE_LABEL[r.state] || r.state), r.changed ? h("div", {class: "muted", style: "margin-top:3px"}, "changed") : null,
           r.our_id ? h("div", {class: "muted mono", style: "margin-top:3px;font-weight:500", title: "already in our database"}, "→ " + r.our_id) : null),
@@ -835,7 +843,7 @@ function compareTable(r, afterTitle) {
   const fields = r.fields.filter(f => (r.before && r.before[f] !== null) || (r.after && r.after[f] !== null));
   return h("div", {class: "compare"}, grid(["Field", "In the export", afterTitle], [
     fields.map(f => { const b = r.before ? r.before[f] : null, a = r.after ? r.after[f] : null;
-      return h("tr", {}, h("td", {class: "muted"}, cap(f.replaceAll("_", " "))), h("td", {}, show(b, r.types[f])),
+      return h("tr", {}, h("td", {class: "muted"}, fieldName(f)), h("td", {}, show(b, r.types[f])),
         r.after ? h("td", {class: String(a) !== String(b) ? "changed" : ""}, show(a, r.types[f]))
           : h("td", {class: "gone"}, f === "id" ? "merged into " + (r.target_id || "?") : "")); })]));
 }
@@ -895,7 +903,7 @@ function drawCase(s, d) {
         h("a", {href: link(run, "record", ...r.ref.split(":")), class: "mono", style: "text-decoration:none"}, r.ref),
         r.source ? h("span", {class: "muted"}, r.source) : null),
       compareTable(r, "To import")]),
-    d.evidence.length ? [sec("Evidence"), grid(["Kind", "Reference", "Summary"], d.evidence.map(e => h("tr", {},
+    d.evidence.length ? [sec("Evidence"), grid(["Type", "Reference", "Summary"], d.evidence.map(e => h("tr", {},
       h("td", {}, e.kind), h("td", {class: "id"}, e.ref), h("td", {}, e.summary || "", e.source ? h("div", {class: "muted"}, e.source) : null))))] : null,
     sec("Changes"), d.changes.length ? grid(["Change", "Op", "Record", "Field", "From", "To", "Rule"], changeRows(d.changes, run, true))
       : h("p", {class: "empty"}, c.status === "flagged" ? "Waits for a person." : "No changes."));
@@ -914,7 +922,7 @@ function drawMoney(s, m) {
     sec("Opening balances"),
     ob.length ? [h("div", {style: "margin-bottom:14px"}, kpis(4, [["landlord", "Landlords"], ["deposit", "Deposits"], ["unallocated", "Unallocated"]]
         .map(([k, l]) => kpi(l, pounds(sumOf(ob.filter(o => o.kind === k))))), kpi("Total", pounds(sumOf(ob))))),
-      grid(["Kind", "Client", ["Balance", "r"]], ob.map(o => h("tr", {}, h("td", {}, o.kind),
+      grid(["Type", "Client", ["Balance", "r"]], ob.map(o => h("tr", {}, h("td", {}, o.kind),
         h("td", {class: "id"}, o.client_id || o.tenancy_id || "—"),
         h("td", {class: "r" + (o.balance_pence < 0 ? " changed" : "")}, pounds(o.balance_pence)))))]
       : h("p", {class: "empty"}, "Not staged."));
