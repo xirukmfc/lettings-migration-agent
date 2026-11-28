@@ -245,11 +245,11 @@ def test_parse_failure_stops_run_and_writes_nothing(tmp_path, monkeypatch):
     (tmp_path / "a.csv").write_text("x,y\n1,2\n")
     con = db.connect(":memory:")
 
-    def boom(con_, run_id, mapper):
+    def boom(con_, run_id, answers):
         con_.execute("INSERT INTO field_map (run_id, file_id, status) VALUES (?, 'F-001', 'accepted')", (run_id,))
         raise RuntimeError("mapper down")
 
-    monkeypatch.setattr(orchestrator.normalize, "run", boom)
+    monkeypatch.setattr(orchestrator.normalize, "write", boom)
     with pytest.raises(RuntimeError):
         orchestrator.run_folder(con, tmp_path, NOW, lambda *a: None)
     assert con.execute("SELECT status FROM runs").fetchone()[0] == "stopped"

@@ -44,12 +44,15 @@ def stop(con: sqlite3.Connection, run_id: str, reason: str) -> None:
 
 def save_llm_calls(con: sqlite3.Connection, run_id: str, llm) -> None:
     """The client keeps usage in memory; only the orchestrator writes it (rule 6)."""
-    if llm is None:
-        return
+    if llm is not None:
+        save_calls(con, run_id, llm.drain())
+
+
+def save_calls(con: sqlite3.Connection, run_id: str, calls) -> None:
     with con:
-        for c in llm.drain():
+        for c in calls:
             con.execute(
-                """INSERT INTO llm_calls (run_id, call_id, role, provider, model, steps, prompt_tokens,
+                """INSERT OR REPLACE INTO llm_calls (run_id, call_id, role, provider, model, steps, prompt_tokens,
                    completion_tokens, cost_nanos, ok, error, trace, tool_calls)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (run_id, c.call_id, c.role, c.provider, c.model, c.steps, c.prompt_tokens, c.completion_tokens,
@@ -89,8 +92,8 @@ def read_docs(con: sqlite3.Connection, run_id: str, reader) -> facts.ReadResult:
     records = facts.load_records(con, run_id)
     docs = con.execute("SELECT f.file_id, f.name, d.text FROM raw_docs d JOIN raw_files f USING (run_id, file_id) "
                        "WHERE d.run_id = ? ORDER BY f.file_id", (run_id,)).fetchall()
-    for file_id, name, text in docs:
-        answer = reader(name, text)
+    answers = [(file_id, name, text, reader(name, text)) for file_id, name, text in docs]  # no write open
+    for file_id, name, text, answer in answers:
         if answer is None:
             con.execute("INSERT INTO parse_problems (run_id, file_id, row_no, source_field, value, error) "
                         "VALUES (?, ?, NULL, NULL, ?, 'document not read')", (run_id, file_id, name))
@@ -114,18 +117,27 @@ def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
     if not folder.is_dir():
         raise NotADirectoryError(folder)
 
+    run_ref: dict = {}
+
     def check(where: str) -> None:
+        """SPEC §8: the switch is looked at before each phase; the run screen shows the phase."""
         if killed():
             raise Killed(f"stopped before {where}")
+        if run_ref:
+            with con:
+                con.execute("UPDATE runs SET phase = ? WHERE run_id = ?", (where, run_ref["id"]))
 
     check("the run started")
 
     run_id = new_run_id(con)
     with con:
         con.execute(
-            "INSERT INTO runs (run_id, source_folder, started_at, status) VALUES (?, ?, ?, 'running')",
+            "INSERT INTO runs (run_id, source_folder, started_at, status, phase) VALUES (?, ?, ?, 'running', 'start')",
             (run_id, str(folder), now),
         )
+    run_ref["id"] = run_id
+    if llm is not None:  # each model task is recorded the moment it ends: live tool calls and cost
+        llm.on_call = lambda c: save_calls(con, run_id, [c])
 
     check("intake")
     try:
@@ -147,8 +159,9 @@ def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
         llm.begin_run(run_id)
     check("parse")
     try:
+        answers = normalize.ask_mapper(con, run_id, mapper)   # model calls: no write is open
         with con:  # SPEC §3 phase 2 writes field_map and norm_* together
-            parsed = normalize.run(con, run_id, mapper)
+            parsed = normalize.write(con, run_id, answers)
     except Killed:
         raise
     except Exception as e:

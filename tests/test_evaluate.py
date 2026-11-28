@@ -13,7 +13,8 @@ NOW = "2026-11-28T12:00:00+00:00"
 def fake_run(cases: list[tuple[str, str, list[str], list[tuple[str, str]]]]):
     """cases: (case_id, status, records, [(action, outcome)])"""
     con = db.connect(":memory:")
-    con.execute("INSERT INTO runs VALUES ('run-0001', 'x', ?, 'done', NULL)", (NOW,))
+    con.execute("INSERT INTO runs (run_id, source_folder, started_at, status) VALUES ('run-0001', 'x', ?, 'done')",
+                (NOW,))
     for i, (cid, status, records, proposals) in enumerate(cases):
         con.execute("INSERT INTO cases VALUES ('run-0001', ?, 'test', ?, 'code')", (cid, status))
         for r in records:

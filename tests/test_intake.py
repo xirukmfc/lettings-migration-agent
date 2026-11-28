@@ -205,3 +205,25 @@ def test_ragged_row_keeps_extra_cells(con, tmp_path):
     write(tmp_path, "a.csv", "\n".join(lines) + "\n")
     res = orchestrator.run_folder(con, tmp_path, NOW)
     assert rows_of(con, res.run_id, "a.csv")[-1] == {"a": "3", "b": "4", "_extra_1": "5"}
+
+
+def test_an_older_database_gets_the_new_columns(tmp_path):
+    import sqlite3
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.execute("CREATE TABLE runs (run_id TEXT PRIMARY KEY, source_folder TEXT NOT NULL, started_at TEXT NOT NULL, "
+                "status TEXT NOT NULL, stop_reason TEXT)")
+    old.execute("INSERT INTO runs VALUES ('run-0001', 'x', 't', 'done', NULL)")
+    old.commit()
+    old.close()
+    con = db.connect(path)
+    cols = {r[1] for r in con.execute("PRAGMA table_info(runs)")}
+    assert "phase" in cols
+    assert con.execute("SELECT run_id, status FROM runs").fetchone()[:] == ("run-0001", "done")
+
+
+def test_run_records_its_phase(tmp_path):
+    write(tmp_path, "a.csv", "x,y\n1,2\n")
+    con = db.connect(":memory:")
+    orchestrator.run_folder(con, tmp_path, NOW)
+    assert con.execute("SELECT phase FROM runs").fetchone()[0] == "intake"

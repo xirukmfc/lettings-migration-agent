@@ -197,14 +197,13 @@ class ParseResult:
     problems: list[Problem]
 
 
-def run(con: sqlite3.Connection, run_id: str, mapper: MapperFn) -> ParseResult:
-    """Map and normalise every table file of the run. Caller owns the transaction."""
-    counts: dict[str, int] = defaultdict(int)
-    problems: list[Problem] = []
+def ask_mapper(con: sqlite3.Connection, run_id: str, mapper: MapperFn) -> list[tuple]:
+    """Phase 2, first half: ask the Mapper about every table file. Reads only, so no write
+    transaction is open while the model works (the run screen sees each call as it ends)."""
     files = con.execute(
         "SELECT file_id, name FROM raw_files WHERE run_id = ? AND kind = 'table' ORDER BY file_id", (run_id,)
     ).fetchall()
-
+    answers = []
     for file_id, name in files:
         sample = [json.loads(d) for (d,) in con.execute(
             "SELECT data FROM raw_rows WHERE run_id = ? AND file_id = ? ORDER BY row_no LIMIT ?",
@@ -215,7 +214,20 @@ def run(con: sqlite3.Connection, run_id: str, mapper: MapperFn) -> ParseResult:
             mapper.set_rows(lambda offset, limit, f=file_id: [json.loads(d) for (d,) in con.execute(
                 "SELECT data FROM raw_rows WHERE run_id = ? AND file_id = ? ORDER BY row_no LIMIT ? OFFSET ?",
                 (run_id, f, limit, offset))])
-        response = mapper(name, headers, sample)
+        answers.append((file_id, name, headers, mapper(name, headers, sample)))
+    return answers
+
+
+def run(con: sqlite3.Connection, run_id: str, mapper: MapperFn) -> ParseResult:
+    """Map and normalise every table file of the run. Caller owns the transaction."""
+    return write(con, run_id, ask_mapper(con, run_id, mapper))
+
+
+def write(con: sqlite3.Connection, run_id: str, answers: list[tuple]) -> ParseResult:
+    """Phase 2, second half: check and store each answer, normalise. Caller owns the transaction."""
+    counts: dict[str, int] = defaultdict(int)
+    problems: list[Problem] = []
+    for file_id, name, headers, response in answers:
         if not response or response.get("file_kind") == "unknown":
             problems.append(Problem(file_id, None, None, name, "file not mapped"))
             continue

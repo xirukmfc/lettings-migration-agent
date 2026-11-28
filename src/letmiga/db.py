@@ -16,7 +16,8 @@ CREATE TABLE IF NOT EXISTS runs (
     source_folder TEXT NOT NULL,
     started_at    TEXT NOT NULL,
     status        TEXT NOT NULL CHECK (status IN ('running', 'stopped', 'done', 'reverted')),
-    stop_reason   TEXT
+    stop_reason   TEXT,
+    phase         TEXT          -- added 2026-11-28: the phase now running, for the run screen (SPEC §8)
 );
 
 -- SPEC §4 Raw layer. kind: 'table' (rows), 'doc' (text) or 'unknown' (kept, not parsed)
@@ -226,4 +227,24 @@ def connect(path: Path | str) -> sqlite3.Connection:
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
     con.executescript(SCHEMA + norm_table_sql() + stg_table_sql() + _read_only_triggers())
+    migrate(con)
     return con
+
+
+# Columns added after a database may already exist: (table, column, SQL type).
+ADDED_COLUMNS = [
+    ("runs", "phase", "TEXT"),
+    ("norm_balances", "statement_date", "TEXT"),
+    ("stg_balances", "statement_date", "TEXT"),
+    ("norm_tenancies", "deposit_amount", "INTEGER"),
+    ("stg_tenancies", "deposit_amount", "INTEGER"),
+]
+
+
+def migrate(con: sqlite3.Connection) -> None:
+    """An older run database gets the columns added since; nothing is dropped or changed."""
+    for table, col, sql_type in ADDED_COLUMNS:
+        have = {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
+        if col not in have:
+            con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {sql_type}")
+    con.commit()

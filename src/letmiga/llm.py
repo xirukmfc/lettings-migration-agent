@@ -142,6 +142,7 @@ class LLMClient:
         self.run_id = "no-run"
         self.session: str | None = None   # trace folder prefix, so runs never overwrite each other
         self.killed: Callable[[], bool] = lambda: False   # SPEC §8 kill switch, set by the caller
+        self.on_call: Callable[[Call], None] | None = None  # the orchestrator records each task as it ends
         self._calls: list[Call] = []
         self._n = 0
         self._secrets = secret_values(self.env)
@@ -244,6 +245,8 @@ class LLMClient:
                               "completion_tokens": call.completion_tokens, "cost_nanos": call.cost_nanos,
                               "tool_calls": call.tool_calls, "ok": call.ok}
             call.trace = self._write_trace(call, trace)
+            if self.on_call is not None:
+                self.on_call(call)
 
     # helpers
     def _post(self, provider: str, body: dict) -> dict:
