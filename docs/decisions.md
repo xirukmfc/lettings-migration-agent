@@ -4,6 +4,7 @@ One line per decision that changes behaviour or numbers. Newest first.
 
 | Date | Decision | Why |
 |---|---|---|
+| 2026-11-28 | Watcher takes a folder when it has files and has not changed for 3 s; a folder is known by a fingerprint of its files' sha256 (from `raw_files`). Same content is never run twice by the watcher; changed content under the same name is a new run | A half-copied folder must not be read; a fixed and re-dropped package must not be skipped because of its name |
 | 2026-11-28 | Conservation counts source rows: in = raw rows of table files; moved = rows whose staged records are all clean; flagged = rows with any flagged record; rejected = rows of files with no accepted mapping; plus norm count = stg count per table. Any lost or extra record reverts the run | One raw row can feed several tables (tenants + tenancy_tenants); counting rows keeps "in" equal to what the seller sent |
 | 2026-11-28 | Table `parse_problems` added; staging flags every record of a row with a problem, with the problem as reason | Problems were only printed; they must reach the human as review tasks |
 | 2026-11-28 | Staging build refuses to run while the journal has rows, until journal replay exists | Building without the journal would silently drop decisions |

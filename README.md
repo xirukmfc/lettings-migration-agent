@@ -13,9 +13,25 @@ cp .env.example .env   # fill in one LLM key
 
 ## Run
 
+Generate the test packages, then start the watcher and drop a folder into `inbox/`:
+
 ```
 uv run python -m letmiga.generator --format format1 --out generated
+uv run letmiga watch --field-map tests/fixtures/format1_field_map.json
+cp -r generated/format1/handover_A inbox/     # in another terminal
+```
+
+The watcher takes a folder once it has stopped changing for 3 seconds. Same content
+again is skipped; changed content is a new run. Stop it with Ctrl+C.
+
+One folder without the watcher:
+
+```
 uv run letmiga run generated/format1/handover_A --field-map tests/fixtures/format1_field_map.json
 ```
 
+The last line is `DONE`, `STOPPED` or `REVERTED` with the reason; the exit code is 1
+unless the run is done. Package A is done; package B stops at the money gate.
 The run database is `state/letmiga.db`.
+
+`--field-map` holds saved Mapper answers for format 1 until the Mapper exists.

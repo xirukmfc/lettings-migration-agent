@@ -1,12 +1,15 @@
-"""letmiga run <folder>  — process one handover folder. Exit code 1 when the run stopped."""
+"""letmiga run <folder>  — process one handover folder. Exit code 1 when the run stopped.
+letmiga watch          — wait for new folders in inbox/ and process each one (SPEC §3 trigger)."""
 
 import argparse
-from datetime import datetime, timezone
+import signal
+import sys
 from pathlib import Path
 
-from . import db, normalize, orchestrator
+from . import db, normalize, orchestrator, watch
 
 DEFAULT_DB = Path("state/letmiga.db")
+DEFAULT_INBOX = Path("inbox")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -14,18 +17,37 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     run = sub.add_parser("run", help="process one handover folder")
     run.add_argument("folder", type=Path)
-    run.add_argument("--db", type=Path, default=DEFAULT_DB)
-    run.add_argument("--field-map", type=Path,
-                     help="saved Mapper responses (JSON); stand-in until the Mapper exists")
+    w = sub.add_parser("watch", help="wait for new folders in the inbox and process each one")
+    w.add_argument("--inbox", type=Path, default=DEFAULT_INBOX)
+    w.add_argument("--interval", type=float, default=2.0, help="seconds between looks")
+    w.add_argument("--settle", type=float, default=3.0, help="seconds a folder must stay unchanged")
+    for p in (run, w):
+        p.add_argument("--db", type=Path, default=DEFAULT_DB)
+        p.add_argument("--field-map", type=Path,
+                       help="saved Mapper responses (JSON); stand-in until the Mapper exists")
     args = ap.parse_args(argv)
 
     con = db.connect(args.db)
-    # Wall-clock time is read here, at the edge, and passed in (CLAUDE.md rule 17).
-    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     mapper = normalize.fixture_mapper(args.field_map) if args.field_map else None
-    res = orchestrator.run_folder(con, args.folder, now, mapper)
+    if args.cmd == "watch":
+        # Lines reach a log file at once, and a plain `kill` stops the watcher like Ctrl+C.
+        sys.stdout.reconfigure(line_buffering=True)
+        signal.signal(signal.SIGTERM, signal.default_int_handler)
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+        try:
+            watch.watch(con, args.inbox, mapper, report, interval=args.interval, settle=args.settle)
+        except KeyboardInterrupt:
+            print("stopped watching")
+        return 0
 
-    print(f"{res.run_id}, {len(res.files)} files, db {args.db}")
+    # Wall-clock time is read here, at the edge, and passed in (CLAUDE.md rule 17).
+    res = orchestrator.run_folder(con, args.folder, watch.utc_now(), mapper)
+    print(f"db {args.db}")
+    return report(res)
+
+
+def report(res: orchestrator.RunResult) -> int:
+    print(f"{res.run_id}, {len(res.files)} files")
     for f in res.files:
         rows = f"{f.row_count} rows" if f.kind == "table" else f.kind
         print(f"  {f.file_id}  {f.name:<32} {rows}")
