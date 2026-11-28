@@ -4,6 +4,9 @@ One line per decision that changes behaviour or numbers. Newest first.
 
 | Date | Decision | Why |
 |---|---|---|
+| 2026-11-28 | Conservation counts source rows: in = raw rows of table files; moved = rows whose staged records are all clean; flagged = rows with any flagged record; rejected = rows of files with no accepted mapping; plus norm count = stg count per table. Any lost or extra record reverts the run | One raw row can feed several tables (tenants + tenancy_tenants); counting rows keeps "in" equal to what the seller sent |
+| 2026-11-28 | Table `parse_problems` added; staging flags every record of a row with a problem, with the problem as reason | Problems were only printed; they must reach the human as review tasks |
+| 2026-11-28 | Staging build refuses to run while the journal has rows, until journal replay exists | Building without the journal would silently drop decisions |
 | 2026-11-28 | Money gate compares a comparable period: ledger entries up to each statement date against the closing balance on that date (accounts on one date are added up). Any difference on any date stops. Undated balance: whole ledger. Unreadable amount or date, or no balance: blocked, stop | Owner's call. A plain ledger-vs-bank sum gives false stops when the export runs past the statement date |
 | 2026-11-28 | Ledger entries after the last statement date do not break the gate; they are listed as unconfirmed and will be flagged in staging (phase 5) | The bank cannot confirm them yet; they must not pass silently |
 | 2026-11-28 | Schema additions: `norm_balances.statement_date`; table `money_gate` (verdict, coverage, as_of, ledger, bank, difference, unconfirmed) | Needed for the period rule and for the report and run screen |

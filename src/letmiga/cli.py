@@ -47,10 +47,17 @@ def main(argv: list[str] | None = None) -> int:
                   f"not confirmed by the bank")
         for b in g.blocked_by:
             print(f"  blocked: {b}")
-    # The result goes last, where it is seen. Exit code 1 when the run stopped.
+    if res.staged:
+        print("staging (clean / flagged):")
+        for t in res.staged.clean:
+            print(f"  stg_{t:<16} {res.staged.clean[t]:>5} / {res.staged.flagged[t]}")
+    if res.conservation:
+        c = res.conservation
+        print(f"conservation: {c.line()} -> {'ok' if c.ok else 'FAILED'}")
+    # The result goes last, where it is seen. Exit code 1 when the run did not finish.
     print()
-    if res.status == "stopped":
-        print(f"STOPPED {res.run_id}: {res.stop_reason}")
+    if res.status in ("stopped", "reverted"):
+        print(f"{res.status.upper()} {res.run_id}: {res.stop_reason}")
         return 1
     print(f"DONE {res.run_id}")
     return 0

@@ -1,8 +1,8 @@
 """The orchestrator. SPEC §3: plain code that owns the order of the phases.
 
 Phases so far: 1 Intake, 2 Parse (tables only; the Reader for documents comes later),
-then the money gate. SPEC §3 puts the gate after phase 4; it moves there when phases 3
-and 4 exist.
+then the money gate, then phase 5 staging with the conservation check. SPEC §3 puts the
+gate after phase 4; it moves there when phases 3 and 4 exist.
 """
 
 import json
@@ -10,7 +10,7 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import intake, money_gate, normalize
+from . import intake, money_gate, normalize, staging
 
 
 @dataclass
@@ -21,6 +21,8 @@ class RunResult:
     parse: normalize.ParseResult | None = None
     gate: money_gate.GateResult | None = None
     stop_reason: str | None = None
+    staged: staging.StageResult | None = None
+    conservation: staging.Conservation | None = None
 
 
 def new_run_id(con: sqlite3.Connection) -> str:
@@ -73,14 +75,29 @@ def run_folder(con: sqlite3.Connection, folder: Path, now: str,
     gate = money_gate.decide(*money_gate.load(con, run_id))
     with con:
         save_gate(con, run_id, gate)
-        if gate.passed:
-            con.execute("UPDATE runs SET status = 'done' WHERE run_id = ?", (run_id,))
-        else:
-            con.execute("UPDATE runs SET status = 'stopped', stop_reason = ? WHERE run_id = ?",
-                        (gate.reason(), run_id))
     if not gate.passed:
+        stop(con, run_id, gate.reason())
         return RunResult(run_id, "stopped", files, parsed, gate, gate.reason())
-    return RunResult(run_id, "done", files, parsed, gate)
+
+    # SPEC §3 phase 5: staging, then the conservation check. If it fails, the run is reverted.
+    try:
+        with con:
+            staged = staging.build(con, run_id, gate.unconfirmed)
+            cons = staging.conservation(con, run_id)
+    except Exception as e:
+        stop(con, run_id, f"staging failed: {type(e).__name__}: {e}")
+        raise
+    if not cons.ok:
+        reason = f"conservation check failed: {cons.line()}, lost {len(cons.lost)} rows, " \
+                 f"table mismatch {cons.table_mismatch}"
+        with con:
+            staging.clear(con, run_id)
+            con.execute("UPDATE runs SET status = 'reverted', stop_reason = ? WHERE run_id = ?", (reason, run_id))
+        return RunResult(run_id, "reverted", files, parsed, gate, reason, staged, cons)
+
+    with con:
+        con.execute("UPDATE runs SET status = 'done' WHERE run_id = ?", (run_id,))
+    return RunResult(run_id, "done", files, parsed, gate, None, staged, cons)
 
 
 def save_gate(con: sqlite3.Connection, run_id: str, g: money_gate.GateResult) -> None:

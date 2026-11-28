@@ -1,13 +1,13 @@
 """SQLite storage. SPEC §4.
 
-Run, raw, mapping and normalised layers so far. Later layers are added with the
+Run, raw, mapping, normalised, journal and staging layers so far. Later layers are added with the
 steps that write them.
 """
 
 import sqlite3
 from pathlib import Path
 
-from .schema import norm_table_sql
+from .schema import norm_table_sql, stg_table_sql
 
 SCHEMA = """
 -- SPEC §4 Run
@@ -61,6 +61,42 @@ CREATE TABLE IF NOT EXISTS field_map (
     FOREIGN KEY (run_id, file_id) REFERENCES raw_files(run_id, file_id)
 );
 
+-- Phase 2 problems: unreadable cells, bad rows, rejected mappings. Added 2026-11-28 so
+-- staging can flag the records they belong to. row_no NULL = about the whole file.
+CREATE TABLE IF NOT EXISTS parse_problems (
+    run_id       TEXT NOT NULL,
+    file_id      TEXT NOT NULL,
+    row_no       INTEGER,
+    source_field TEXT,
+    value        TEXT,
+    error        TEXT NOT NULL
+);
+
+-- SPEC §4 Journal and result. Written only by the orchestrator (CLAUDE.md rule 6).
+CREATE TABLE IF NOT EXISTS journal (
+    run_id       TEXT NOT NULL,
+    change_id    TEXT NOT NULL,
+    case_id      TEXT,
+    op           TEXT NOT NULL,
+    target_table TEXT NOT NULL,
+    target_id    TEXT NOT NULL,
+    field        TEXT,
+    old_value    TEXT,
+    new_value    TEXT,
+    decided_by   TEXT NOT NULL,
+    rule         TEXT NOT NULL,
+    at           TEXT NOT NULL,
+    PRIMARY KEY (run_id, change_id)
+);
+
+CREATE TABLE IF NOT EXISTS id_map (
+    run_id       TEXT NOT NULL,
+    source_table TEXT NOT NULL,
+    source_id    TEXT NOT NULL,
+    target_id    TEXT NOT NULL,
+    PRIMARY KEY (run_id, source_table, source_id)
+);
+
 -- Money gate result, one row per run. SPEC §7 Reconciliation; added 2026-11-28 for the report.
 -- as_of / ledger / bank / difference are for the first statement date that fails, else the last one.
 CREATE TABLE IF NOT EXISTS money_gate (
@@ -100,5 +136,5 @@ def connect(path: Path | str) -> sqlite3.Connection:
     con = sqlite3.connect(path)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
-    con.executescript(SCHEMA + norm_table_sql() + _read_only_triggers())
+    con.executescript(SCHEMA + norm_table_sql() + stg_table_sql() + _read_only_triggers())
     return con

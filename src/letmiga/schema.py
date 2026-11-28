@@ -61,6 +61,21 @@ def norm_table_sql() -> str:
     return "\n".join(out)
 
 
+def stg_table_sql() -> str:
+    """SPEC §4 stg_*: same tables as norm_*, plus review_status and review_reason."""
+    out = []
+    for table, fields in TABLES.items():
+        cols = [
+            "run_id TEXT NOT NULL", "id TEXT NOT NULL",
+            "source_file TEXT NOT NULL", "source_row INTEGER NOT NULL",
+        ]
+        cols += [f"{f} {SQL_TYPE.get(t, 'TEXT')}" for f, t in fields.items() if f != "id"]
+        cols += ["review_status TEXT NOT NULL CHECK (review_status IN ('clean', 'flagged'))",
+                 "review_reason TEXT", "PRIMARY KEY (run_id, id)"]
+        out.append(f"CREATE TABLE IF NOT EXISTS stg_{table} (\n    " + ",\n    ".join(cols) + "\n);")
+    return "\n".join(out)
+
+
 def field_type(target: str) -> str | None:
     """'tenancies.rent_amount' -> 'pence'; None when the target is not in the schema."""
     table, _, field = target.partition(".")

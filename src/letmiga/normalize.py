@@ -189,7 +189,16 @@ def run(con: sqlite3.Connection, run_id: str, mapper: MapperFn) -> ParseResult:
         problems += p
         for t, n in c.items():
             counts[t] += n
+    save_problems(con, run_id, problems)
     return ParseResult(dict(counts), problems)
+
+
+def save_problems(con: sqlite3.Connection, run_id: str, problems: list[Problem]) -> None:
+    """Kept in the database so later phases can flag the records they belong to."""
+    con.executemany(
+        "INSERT INTO parse_problems (run_id, file_id, row_no, source_field, value, error) VALUES (?, ?, ?, ?, ?, ?)",
+        [(run_id, p.file_id, p.row_no, p.source_field, p.value, p.error) for p in problems],
+    )
 
 
 def fixture_mapper(path) -> MapperFn:
