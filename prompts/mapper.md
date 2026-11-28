@@ -85,5 +85,6 @@ payments): map both to the same amount field, the money-in column with `pounds_t
 and the money-out column with `negative_pounds_to_pence`. Code adds them into one signed
 amount. A TOTAL line at the end of a file is skipped by code; you need not map it.
 
-`client_balances.*` is a report of what the old system holds for each landlord (client id,
-date, balance), not the bank balance.
+`client_balances.*` is a report of what the old system holds for each client: one line per
+landlord (client id, date, balance). Use `file_kind: "client_balances"` for it. It is not the
+bank statement: `balances.*` is the bank, a few lines, one per bank account.

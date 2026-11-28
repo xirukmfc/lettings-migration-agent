@@ -13,7 +13,7 @@ from .. import llm, schema
 from ..transforms import NOT_YET, TRANSFORMS
 
 FILE_KINDS = ["landlords", "properties", "tenants", "contacts", "tenancies", "deposits",
-              "ledger", "balances", "unknown"]
+              "ledger", "balances", "client_balances", "unknown"]
 TRANSFORM_HELP = {
     "none": "keep the text as it is",
     "date_dmy": "day/month/year date to ISO",
@@ -186,9 +186,13 @@ class LLMMapper:
             return self.client.ask_json("mapper", render_prompt(steps), user, check, TOOLS, tools)
         except llm.InvalidOutput as e:
             # still two columns on one field after the retry: the answer is otherwise sound, so code
-            # keeps it and resolves the clash itself (normalize.store_field_map) rather than drop the file
-            if isinstance(e.answer, dict) and not validate_format(e.answer):
-                return e.answer
+            # keeps it and resolves the clash itself (normalize.store_field_map) rather than drop the
+            # file. Any other problem left (a client report as the bank, a rent with no period) is not
+            # something code can resolve: the file is not mapped.
+            a = e.answer
+            if isinstance(a, dict) and not validate_format(a) and not rent_period(a) \
+                    and not bank_statement_size(a, n_rows):
+                return a
             return None
         except llm.LLMError:
             return None  # the file is reported "not mapped"; the usage record keeps the error

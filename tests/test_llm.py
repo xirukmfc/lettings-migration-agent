@@ -351,3 +351,18 @@ def test_mapper_may_not_put_a_per_client_report_into_the_bank_statement():
          "confidence": 1}]}
     assert mapper_role.bank_statement_size(a, 57)
     assert mapper_role.bank_statement_size(a, 2) == []
+
+
+def test_a_client_report_still_mapped_as_the_bank_after_the_retry_is_not_used():
+    bad = {"file_kind": "balances", "split_by": None, "unmapped_fields": [], "mappings": [
+        {"source_field": "owner_id", "target": "balances.account", "transform": "none", "confidence": 1},
+        {"source_field": "held_gbp", "target": "balances.closing_balance", "transform": "pounds_to_pence",
+         "confidence": 1}]}
+    c = llm.LLMClient(env=dict(ENV), transport=Fake(reply(json.dumps(bad)), reply(json.dumps(bad))), trace_dir=None)
+    m = mapper_role.LLMMapper(c)
+    m.set_profile({}, 56)
+    assert m("landlord_balances.csv", ["owner_id", "held_gbp"], []) is None
+
+
+def test_client_balances_is_a_file_kind_the_mapper_can_name():
+    assert "client_balances" in mapper_role.FILE_KINDS
