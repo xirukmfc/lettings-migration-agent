@@ -63,6 +63,11 @@ def test_company_not_on_the_register_is_flagged(reg):
     assert f.case_type == "company_not_found"
 
 
+def test_a_company_number_without_a_kind_is_still_looked_up(reg):
+    [f] = company_findings([LL("L-1", "07654321", kind=None)], reg)
+    assert f.case_type == "company_not_active"
+
+
 def test_people_and_companies_without_a_number_are_not_looked_up(reg):
     assert company_findings([LL("L-1", "07654321", kind="person"), LL("L-2", None)], reg) == []
 

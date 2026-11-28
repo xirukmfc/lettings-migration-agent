@@ -393,7 +393,9 @@ def company_findings(landlords: list[dict], registry) -> list[Finding]:
     out = []
     for r in landlords:
         number = keys.company_number(r.get("company_number"))
-        if r.get("kind") != "company" or not number:
+        # a company number is enough to ask the register; only a record that says it is a
+        # person is left out (the kind column may be missing or unmapped)
+        if not number or r.get("kind") == "person":
             continue
         rec = [f"landlords:{r['id']}"]
         try:
