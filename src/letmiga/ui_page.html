@@ -424,24 +424,15 @@ function moneyStrip(g) {
     h("div", {class: "kpi say"}, pill(g.verdict, g.verdict), why.map(x => h("div", {style: "margin-top:6px"}, x))));
 }
 
-// SPEC §9 Our existing data: what the run found of ours, and what the import did to it
-function ourBlock(s, o) {
-  const u = o.ours || {}, h_ = s.handover;
-  const any = u.linked || u.differs_from_ours || u.ours_duplicate || u.maybe_in_ours || (h_ && h_.ours_created);
-  if (!any) return null;
-  const warn = (n) => n ? "warn" : null;
-  return [sec("Our database"),
-    kpis(4, kpi("Already ours", nf(u.linked)), kpi("Details differ", nf(u.differs_from_ours), null, warn(u.differs_from_ours)),
-      kpi("Matches two of ours", nf(u.ours_duplicate), null, warn(u.ours_duplicate)),
-      kpi("May be ours", nf(u.maybe_in_ours), null, warn(u.maybe_in_ours))),
-    h_ && h_.status === "sent" && h_.ours_created != null ? h("p", {class: "muted", style: "margin:10px 2px 0"},
-      "Import: " + nf(h_.ours_created) + " new records of ours · " + nf(h_.ours_linked) + " already ours · "
-      + nf(h_.ours_filled) + " empty fields filled") : null];
-}
+// SPEC §9 Our existing data: rows at the top of "Found in the export", after the label "Our database:"
+const OUR_ROWS = [["linked", "already in it"], ["differs_from_ours", "details differ"],
+  ["ours_duplicate", "matches two of our records"], ["maybe_in_ours", "may already be in it"]];
 
 function drawOverview(s, o) {
   const run = s.run;
   const found = Object.entries(o.found);
+  const u = o.ours || {}, ours = OUR_ROWS.filter(([k]) => u[k]);
+  const ourDoubts = (u.differs_from_ours || 0) + (u.ours_duplicate || 0) + (u.maybe_in_ours || 0);
   const rowsIn = s.files.filter(f => f.kind === "table").reduce((a, f) => a + f.row_count, 0);
   const t = Object.values(o.tables);
   const sum = (k) => t.reduce((a, x) => a + x[k], 0);
@@ -470,23 +461,27 @@ function drawOverview(s, o) {
     s.handover && !imported ? callout("", s.handover.detail) : null,
     h("div", {style: "margin-top:14px"}, kpis(5,
       kpi("Rows in", nf(rowsIn)),
-      kpi("Problems found", nf(found.reduce((a, [, n]) => a + n, 0))),
+      kpi("Problems found", nf(found.reduce((a, [, n]) => a + n, 0) + ourDoubts)),
       kpi("Needs review", nf(review), null, review ? "warn" : null),
       kpi("Changes written", nf(total(s.decisions))),
       kpi("Cost", dollars(s.cost_nanos)))),
     h("div", {class: "cols"},
       h("div", {}, sec("Found in the export"),
-        found.length ? grid(["Problem", ["Cases", "r"]], found.map(([k, n]) => clickRow(() => { location.hash = link(run.run_id, "cases"); },
-          h("td", {}, LABEL[k] || k), h("td", {class: "r"}, nf(n)))))
+        found.length || ours.length ? grid(["Problem", ["Cases", "r"]], [
+            ours.map(([k, l]) => clickRow(() => { location.hash = link(run.run_id, "cases"); },
+              h("td", {}, h("b", {style: "font-weight:600"}, "Our database: "), l), h("td", {class: "r"}, nf(u[k])))),
+            found.map(([k, n]) => clickRow(() => { location.hash = link(run.run_id, "cases"); },
+              h("td", {}, LABEL[k] || k), h("td", {class: "r"}, nf(n))))])
           : h("p", {class: "empty"}, "No problems found.")),
       h("div", {}, sec("Ready to import"),
         staged ? grid(["State", ["Records", "r"]], ["clean", "review", "merged", "created"]
             .map(k => h("tr", {}, h("td", {}, pill(k, STATE_LABEL[k])), h("td", {class: "r"}, nf(sum(k))))),
             imported ? [pill("sent", IMPORT_LABEL.sent),
-              h("span", {}, nf(s.handover.records_sent) + " records · " + nf(s.handover.tasks_sent) + " review tasks")]
+              h("span", {}, nf(s.handover.records_sent) + " records · " + nf(s.handover.tasks_sent) + " review tasks"
+                + (s.handover.ours_created != null ? " · ours: " + nf(s.handover.ours_created) + " new, "
+                   + nf(s.handover.ours_linked) + " already ours, " + nf(s.handover.ours_filled) + " fields filled" : ""))]
               : [pill(s.handover ? s.handover.status : "kept", s.handover ? IMPORT_LABEL[s.handover.status] : "Not imported"), h("span")])
           : callout("grey", "Nothing staged: the run stopped before writing."))),
-    ourBlock(s, o),
     sec("Money"), moneyStrip(s.gate),
     s.attempts.length ? [sec("Ignored instructions"),
       grid(["Quote", "File", "Asks to"], s.attempts.map(a => h("tr", {}, h("td", {}, h("q", {}, a.quote)),
