@@ -4,6 +4,7 @@ One line per decision that changes behaviour or numbers. Newest first.
 
 | Date | Decision | Why |
 |---|---|---|
+| 2026-11-28 | One column per target field. The Mapper's answer is checked for it (a clash gets the one retry with the reason, and the rule is in the prompt); if it still clashes, code keeps the most confident column and rejects the others with a logged problem | A real run mapped both `Postcode` and `Correspondence Address` to `landlords.postcode`; the address silently overwrote the postcode. Seen on the run screen |
 | 2026-11-28 | Run screen (SPEC §13): `letmiga ui`, stdlib HTTP on 127.0.0.1, one HTML page with plain JS polling JSON (1 s while running). Reads open the database read-only; the page builds every value as text, never HTML, under a CSP. The two actions (Stop = kill switch, Revert) need a custom header, so another site cannot trigger them | Data from the export may be hostile; no accounts (SPEC §16) but no cross-site actions either |
 | 2026-11-28 | `runs.phase` added; the orchestrator sets it before each phase. Model phases ask first (reads only) and write after, in one transaction, so no write is open while a model works and each model task is recorded in `llm_calls` the moment it ends | SPEC §8 live monitoring: the run screen sees the phase and the calls as they happen; a model failure mid-phase leaves no half-written phase |
 | 2026-11-28 | `db.migrate` adds columns introduced after a database was made (no drop, no change) | An existing state/letmiga.db keeps working |

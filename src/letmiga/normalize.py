@@ -86,9 +86,21 @@ def store_field_map(con: sqlite3.Connection, run_id: str, file_id: str, headers:
                     response: dict, rows: list[dict] | None = None) -> tuple[list[Mapping], list[Problem]]:
     """Write one Mapper response to `field_map`; return the accepted mappings."""
     accepted, problems = [], []
-    for m in response.get("mappings", []):
+    # One column per target field: of columns aimed at the same field, the most confident one
+    # (then the first) is kept; the others are rejected, never left to overwrite it.
+    best: dict[str, tuple[float, int]] = {}
+    for i, m in enumerate(response.get("mappings", [])):
+        conf = m.get("confidence") if isinstance(m.get("confidence"), (int, float)) else 0
+        key = m.get("target", "")
+        if key not in best or conf > best[key][0]:
+            best[key] = (conf, i)
+    srcs = {i: m.get("source_field") for i, m in enumerate(response.get("mappings", []))}
+    for i, m in enumerate(response.get("mappings", [])):
         src = m.get("source_field")
         reason = check_mapping(m)
+        winner = best.get(m.get("target", ""), (0, i))[1]
+        if reason is None and winner != i and srcs[winner] != src:
+            reason = f"target {m.get('target')} already filled by {srcs[winner]!r}"
         if reason is None and src not in headers:
             reason = f"source field not in file: {src!r}"
         if reason is None and rows:

@@ -42,7 +42,12 @@ class LLMError(Exception):
 
 
 class InvalidOutput(LLMError):
-    """The answer was not valid JSON of the expected form, even after one retry."""
+    """The answer was not valid JSON of the expected form, even after one retry.
+    `answer` keeps the last parsed answer, if any, for a caller that can still use part of it."""
+
+    def __init__(self, message: str, answer: Any = None):
+        super().__init__(message)
+        self.answer = answer
 
 
 class StepLimit(LLMError):
@@ -228,7 +233,7 @@ class LLMClient:
                     return answer
                 step["problems"] = problems
                 if retried:  # SPEC §5: one retry on invalid output, then the case is flagged
-                    raise InvalidOutput(f"{role}: invalid answer after one retry: {'; '.join(problems)[:300]}")
+                    raise InvalidOutput(f"{role}: invalid answer after one retry: {'; '.join(problems)[:300]}", answer)
                 retried = True
                 messages.append({"role": "assistant", "content": content})
                 messages.append({"role": "user", "content": "Your answer is not valid: " + "; ".join(problems)

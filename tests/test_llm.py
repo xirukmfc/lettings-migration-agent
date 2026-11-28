@@ -254,3 +254,46 @@ def test_mapper_failure_leaves_the_file_unmapped_and_the_run_safe(generated):
     assert {p.error for p in res.parse.problems} == {"file not mapped"}
     errors = [e for (e,) in con.execute("SELECT error FROM llm_calls")]
     assert len(errors) == 7 and all("unavailable" in e for e in errors)
+
+
+# --- one column per target field ------------------------------------------------------
+
+def dup_answer():
+    return {"file_kind": "landlords", "mappings": [
+        {"source_field": "Ref", "target": "landlords.id", "transform": "none", "confidence": 1},
+        {"source_field": "Postcode", "target": "landlords.postcode", "transform": "none", "confidence": 0.95},
+        {"source_field": "Correspondence Address", "target": "landlords.postcode", "transform": "none",
+         "confidence": 0.6}], "split_by": None, "unmapped_fields": []}
+
+
+def test_two_columns_on_one_field_get_a_retry_with_the_reason():
+    fixed = dup_answer()
+    fixed["mappings"].pop()
+    fake = Fake(reply(json.dumps(dup_answer())), reply(json.dumps(fixed)))
+    c = llm.LLMClient(env=dict(ENV), transport=fake, trace_dir=None)
+    assert mapper_role.LLMMapper(c)("l.csv", ["Ref", "Postcode", "Correspondence Address"], []) == fixed
+    hint = fake.requests[1]["body"]["messages"][-1]["content"]
+    assert "landlords.postcode is filled by 2 columns" in hint
+
+
+def test_still_two_columns_after_the_retry_keeps_the_answer_for_code_to_resolve():
+    fake = Fake(reply(json.dumps(dup_answer())), reply(json.dumps(dup_answer())))
+    c = llm.LLMClient(env=dict(ENV), transport=fake, trace_dir=None)
+    assert mapper_role.LLMMapper(c)("l.csv", [], []) == dup_answer()
+
+
+def test_code_keeps_the_most_confident_column_and_rejects_the_rest(tmp_path):
+    (tmp_path / "l.csv").write_text("Ref,Postcode,Correspondence Address\nL1,BS1 1AA,\"1 High St, Bristol\"\n")
+    con = db.connect(":memory:")
+    res = orchestrator.run_folder(con, tmp_path, NOW, lambda n, h, s: dup_answer())
+    assert con.execute("SELECT postcode FROM norm_landlords").fetchone()[0] == "BS1 1AA"
+    rows = dict(con.execute("SELECT source_field, status FROM field_map").fetchall())
+    assert rows == {"Ref": "accepted", "Postcode": "accepted", "Correspondence Address": "rejected"}
+    assert any("already filled by 'Postcode'" in p.error for p in res.parse.problems)
+
+
+def test_one_column_into_two_fields_is_still_fine():
+    a = good_answer()
+    a["mappings"].append({"source_field": "Ref", "target": "tenancy_tenants.tenant_id", "transform": "none",
+                          "confidence": 1})
+    assert mapper_role.validate(a) == []

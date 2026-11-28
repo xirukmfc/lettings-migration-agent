@@ -27,6 +27,9 @@ Notes on the schema:
 - `balances.statement_date` is the date of the bank balance.
 - `tenancies.rent_monthly` is derived by code from rent_amount and rent_frequency;
   map it only if the file has a monthly figure that is not the rent amount itself.
+- Each target field is filled by at most one column. If two columns could fill the same
+  field (a postcode column and a full address that also contains the postcode), map only
+  the one that holds exactly that field and leave the other unmapped.
 - Leave a column unmapped when no field fits. Never invent a field.
 
 ## Transforms

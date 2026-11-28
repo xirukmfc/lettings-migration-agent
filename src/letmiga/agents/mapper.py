@@ -54,8 +54,22 @@ def render_prompt(steps: int) -> str:
 
 
 def validate(answer) -> list[str]:
-    """SPEC §6 Mapper format. Content checks (schema, transforms, trial load) come after,
-    in code, per mapping."""
+    """SPEC §6 Mapper format, plus one target per column. Content checks (schema, transforms,
+    trial load) come after, in code, per mapping."""
+    p = validate_format(answer)
+    return p or shared_targets(answer)
+
+
+def shared_targets(answer: dict) -> list[str]:
+    """Two columns may not fill one field: the second would overwrite the first."""
+    by_target: dict[str, list[str]] = {}
+    for m in answer.get("mappings", []):
+        by_target.setdefault(m["target"], []).append(m["source_field"])
+    return [f"target {t} is filled by {len(set(s))} columns ({', '.join(sorted(set(s)))}): keep the one that holds it"
+            for t, s in by_target.items() if len(set(s)) > 1]
+
+
+def validate_format(answer) -> list[str]:
     if not isinstance(answer, dict):
         return ["answer must be a JSON object"]
     p = []
@@ -129,5 +143,11 @@ class LLMMapper:
         }
         try:
             return self.client.ask_json("mapper", render_prompt(steps), user, validate, TOOLS, tools)
+        except llm.InvalidOutput as e:
+            # still two columns on one field after the retry: the answer is otherwise sound, so code
+            # keeps it and resolves the clash itself (normalize.store_field_map) rather than drop the file
+            if isinstance(e.answer, dict) and not validate_format(e.answer):
+                return e.answer
+            return None
         except llm.LLMError:
             return None  # the file is reported "not mapped"; the usage record keeps the error
