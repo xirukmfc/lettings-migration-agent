@@ -134,3 +134,71 @@ def test_the_list_shows_decided_items_with_who_and_counts_only_what_waits(waitin
     items = {i["key"]: i for i in ui.review_items(con, run)}
     assert items[risk]["decision"]["person"] == "Pavel"
     assert sum(1 for i in items.values() if not i["decision"]) == before - 1
+
+
+# --- step 3: import what people decided ------------------------------------------------------
+
+@pytest.fixture
+def imported(generated):
+    store = Store()
+    store.load_ours(build_ours(build())[0])
+    con = db.connect(":memory:")
+    res = orchestrator.run_folder(con, generated / "format1" / "handover_A", NOW, normalize.fixture_mapper(FIXTURE),
+                                  target=local_target(store), auto_import=False)
+    assert orchestrator.import_run(con, res.run_id, local_target(store), NOW)["status"] == "sent"
+    return store, con, res.run_id
+
+
+def test_decisions_are_imported_once_and_only_what_they_touched(imported):
+    store, con, run = imported
+    tasks = lambda: {r for (r,) in store.con.execute("SELECT record_id FROM review_tasks WHERE run_id = ?", (run,))}
+    before_tasks = tasks()
+    risk = case_of(con, run, "negative_client_balance")
+    dep = case_of(con, run, "deposit_mismatch")
+    maybe = case_of(con, run, "maybe_in_ours")
+    bank = next(c for (c,) in con.execute("SELECT case_id FROM evidence WHERE run_id = ? AND summary LIKE 'bank:%'", (run,)))
+    held = case_of(con, run, "unprotected_deposit")
+    amount = next(c["choice"] for c in question(con, run, dep)["choices"] if c["choice"].startswith("amount:"))
+    link = next(c["choice"] for c in question(con, run, maybe)["choices"] if c["choice"].startswith("link:"))
+    for key, choice, kw in ((risk, "accept", {}), (dep, amount, {}), (maybe, link, {}),
+                            (bank, "take_export", {"confirmed": True}), (held, "hold", {})):
+        orchestrator.review_decide(con, run, key, choice, "Pavel", NOW, **kw)
+    our_bank = lambda oid: store.handle("GET", f"/ours?table=landlords&field=id&value={oid}", None)[1]["records"][0]
+    (bank_rec,) = con.execute("SELECT record_id FROM case_records WHERE run_id = ? AND case_id = ?", (run, bank)).fetchone()
+    oid = con.execute("SELECT our_id FROM our_links WHERE run_id = ? AND source_id = ?", (run, bank_rec)).fetchone()[0]
+    old_bank = our_bank(oid)["bank"]
+
+    out = orchestrator.import_reviewed(con, run, local_target(store), "2026-11-29T11:00:00+00:00")
+    assert out["decisions"] == 4 and out["held"] == 1                      # the held one is not sent
+    assert our_bank(oid)["bank"] != old_bank                               # a person chose the export's bank details
+    assert store.con.execute("SELECT COUNT(*) FROM import_log WHERE run_id = ? AND op = 'update' AND field = 'bank'",
+                             (run,)).fetchone()[0] == 1                    # with its before-image
+    (maybe_rec,) = con.execute("SELECT record_id FROM case_records WHERE run_id = ? AND case_id = ?", (run, maybe)).fetchone()
+    (held_rec,) = con.execute("SELECT record_id FROM case_records WHERE run_id = ? AND case_id = ?", (run, held)).fetchone()
+    assert maybe_rec not in tasks() and bank_rec not in tasks() and held_rec in tasks() and tasks() < before_tasks
+    with pytest.raises(Refused, match="imported"):
+        orchestrator.review_undo(con, run, risk)
+    with pytest.raises(orchestrator.ImportRefused, match="no decision"):
+        orchestrator.import_reviewed(con, run, local_target(store), NOW)
+
+
+def test_before_the_first_import_decisions_ride_with_it(generated):
+    store = Store()
+    store.load_ours(build_ours(build())[0])
+    con = db.connect(":memory:")
+    res = orchestrator.run_folder(con, generated / "format1" / "handover_A", NOW, normalize.fixture_mapper(FIXTURE),
+                                  target=local_target(store), auto_import=False)
+    risk = case_of(con, res.run_id, "negative_client_balance")
+    orchestrator.review_decide(con, res.run_id, risk, "accept", "Pavel", NOW)
+    orchestrator.import_run(con, res.run_id, local_target(store), NOW)
+    assert con.execute("SELECT imported_at FROM review_decisions WHERE run_id = ? AND item = ?",
+                       (res.run_id, risk)).fetchone()[0] == NOW
+    assert orchestrator.reviewed_pending(con, res.run_id) == []
+
+
+def test_our_data_refuses_an_overwrite_no_person_asked_for():
+    s = Store()
+    s.load_ours({"landlords": [{"id": "OL-1", "bank": "11-22-33 12345678", "updated_at": "2025-01-01"}]})
+    body = {"run_id": "r", "table": "landlords", "at": NOW,
+            "ops": [{"op": "update", "our_id": "OL-1", "version": 1, "fields": {"bank": "99-99-99 99999999"}}]}
+    assert s.handle("POST", "/ours/import", body)[0] == 400

@@ -167,12 +167,14 @@ class Store:
         with self.lock, self.con:
             stale, missing = [], []
             for o in ops:   # first every check, then every write: all or nothing
-                if o.get("op") not in ("create", "fill", "check"):
+                if o.get("op") not in ("create", "fill", "check", "update"):
                     return 400, {"error": f"unknown op {o.get('op')!r}"}
                 if o["op"] == "create":
                     if not o.get("source_id") or not isinstance(o.get("record"), dict):
                         return 400, {"error": "create needs source_id and record"}
                     continue
+                if o["op"] == "update" and o.get("decided_by") != "person":
+                    return 400, {"error": "update overwrites our data: only a person's decision may ask for it"}
                 row = self.con.execute("SELECT version FROM ours WHERE table_name = ? AND our_id = ?",
                                        (table, o.get("our_id"))).fetchone()
                 if row is None:
@@ -201,18 +203,20 @@ class Store:
                                      "version_after, at) VALUES (?, ?, ?, 'create', ?, 1, ?)",
                                      (run_id, table, our_id, o["source_id"], at))
                     created[o["source_id"]] = our_id
-                elif o["op"] == "fill":
+                elif o["op"] in ("fill", "update"):
                     data, version = self.con.execute("SELECT data, version FROM ours WHERE table_name = ? AND "
                                                      "our_id = ?", (table, o["our_id"])).fetchone()
                     rec = json.loads(data)
-                    done_f = [f for f, v in (o.get("fields") or {}).items() if v not in (None, "") and not rec.get(f)]
+                    # fill: only empty fields of ours; update (a person's decision): every field that differs
+                    done_f = [f for f, v in (o.get("fields") or {}).items() if v not in (None, "")
+                              and (not rec.get(f) if o["op"] == "fill" else rec.get(f) != v)]
                     kept[o["our_id"]] = [f for f in (o.get("fields") or {}) if f not in done_f]
                     if not done_f:
                         continue
                     for f in done_f:
                         self.con.execute("INSERT INTO import_log (run_id, table_name, our_id, op, field, old_value, "
-                                         "new_value, version_after, at) VALUES (?, ?, ?, 'fill', ?, ?, ?, ?, ?)",
-                                         (run_id, table, o["our_id"], f, json.dumps(rec.get(f)),
+                                         "new_value, version_after, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                         (run_id, table, o["our_id"], o["op"], f, json.dumps(rec.get(f)),
                                           json.dumps(o["fields"][f]), version + 1, at))
                         rec[f] = o["fields"][f]
                     rec["updated_at"] = at
@@ -282,6 +286,16 @@ class Store:
             out.append(r | {"id": our_id, "version": version, "updated_at": updated_at})
         return 200, {"table": table, "records": out}
 
+    def close_tasks(self, body: dict) -> tuple[int, dict]:
+        """Review tasks a person settled (SPEC §13 To review): taken off the list."""
+        run_id, items = body.get("run_id"), body.get("items")
+        if not isinstance(run_id, str) or not isinstance(items, list):
+            return 400, {"error": "need run_id and items"}
+        with self.lock, self.con:
+            n = sum(self.con.execute("DELETE FROM review_tasks WHERE run_id = ? AND table_name = ? AND record_id = ?",
+                                     (run_id, i.get("table"), i.get("record_id"))).rowcount for i in items)
+        return 200, {"closed": n}
+
     def summary(self) -> tuple[int, dict]:
         with self.lock:
             out: dict = {}
@@ -301,6 +315,8 @@ class Store:
             return self.post_records(body or {})
         if method == "POST" and path == "/ours/import":
             return self.import_ours(body or {})
+        if method == "POST" and path == "/review-tasks/close":
+            return self.close_tasks(body or {})
         if method == "POST" and path == "/ours/undo":
             return self.undo_import(body or {})
         if method == "POST" and path == "/ours/lookup":

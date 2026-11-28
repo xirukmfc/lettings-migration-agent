@@ -49,6 +49,8 @@ def runs(con) -> list[dict]:
     for r in out:
         r["handover"] = {"status": r.pop("import_status"), "tasks_sent": r.pop("tasks_sent")} \
             if r.get("import_status") else None
+        if r["status"] == "done":
+            r |= _review_counts(con, r["run_id"])
     return out
 
 
@@ -144,39 +146,22 @@ def run_state(con, run_id: str) -> dict | None:
         "handover": one(con, "SELECT * FROM handovers WHERE run_id = ?", (run_id,)),
         "facts": facts, "attempts": attempts,
         "verification": _verification(con, run_id),
-        "review_count": sum(1 for i in review_items(con, run_id) if not i["decision"]),
+        **_review_counts(con, run_id),
     }
 
 
 def review_items(con, run_id: str) -> list[dict]:
-    """SPEC §13 To review: what waits for a person. One item per flagged case, and one per flagged
-    staged record that no flagged case covers (a parse problem in its row, an unconfirmed payment)."""
     from . import review
-    decided = review.decisions(con, run_id)
-    items, covered = [], set()
-    for c in rows(con, "SELECT c.case_id, c.case_type, p.agent, p.model, p.action, p.rationale, p.rule_applied "
-                       "FROM cases c LEFT JOIN proposals p ON p.run_id = c.run_id AND p.case_id = c.case_id "
-                       "AND p.proposal_id = (SELECT MIN(proposal_id) FROM proposals q WHERE q.run_id = c.run_id "
-                       "AND q.case_id = c.case_id) WHERE c.run_id = ? AND (c.status = 'flagged' OR c.case_id IN "
-                       "(SELECT item FROM review_decisions WHERE run_id = c.run_id)) ORDER BY c.case_id", (run_id,)):
-        recs = [f"{t}:{i}" for t, i in con.execute("SELECT table_name, record_id FROM case_records WHERE run_id = ? "
-                                                   "AND case_id = ? ORDER BY 1, 2", (run_id, c["case_id"]))]
-        covered.update(recs)
-        reason = (c["rule_applied"] or "").split(": ", 1)[-1]
-        items.append({"kind": "case", "key": c["case_id"], "case_id": c["case_id"], "case_type": c["case_type"],
-                      "records": recs, "reason": reason, "suggested_by": "Identity agent" if c["agent"] == "identity"
-                      else "code", "recommendation": c["rationale"] if c["rationale"] and c["rationale"] not in reason
-                      else None, "decision": decided.get(c["case_id"])})
-    for t in schema.TABLES:
-        for rid, why in con.execute(f"SELECT id, review_reason FROM stg_{t} WHERE run_id = ? AND (review_status = 'flagged' "
-                                    f"OR 'record:{t}:' || id IN (SELECT item FROM review_decisions WHERE run_id = ?)) "
-                                    f"ORDER BY id", (run_id, run_id)):
-            if f"{t}:{rid}" not in covered:
-                key = f"record:{t}:{rid}"
-                items.append({"kind": "record", "key": key, "case_type": None, "records": [f"{t}:{rid}"],
-                              "reason": why or "taken as it is", "suggested_by": "code", "recommendation": None,
-                              "decision": decided.get(key)})
-    return items
+    return review.items(con, run_id)
+
+
+def _review_counts(con, run_id: str) -> dict:
+    """SPEC §13 To review: what waits, what is held, what was decided but not imported yet."""
+    from . import review
+    waiting, held = review.counts(con, run_id)
+    (pending,) = con.execute("SELECT COUNT(*) FROM review_decisions WHERE run_id = ? AND imported_at IS NULL "
+                             "AND choice != 'hold'", (run_id,)).fetchone()
+    return {"review_count": waiting, "review_held": held, "review_pending": pending}
 
 
 def review_questions(con, run_id: str) -> list[dict]:
@@ -513,7 +498,7 @@ def journal_rows(con, run_id: str, limit: int = 500) -> list[dict]:
 
 # --- HTTP -------------------------------------------------------------------------------
 
-def make_handler(db_path: Path, revert_now, import_now=None):
+def make_handler(db_path: Path, revert_now, import_now=None, import_reviewed_now=None):
     switch = KillSwitch(db_path.parent)
 
     class Handler(BaseHTTPRequestHandler):
@@ -636,6 +621,14 @@ def make_handler(db_path: Path, revert_now, import_now=None):
                 finally:
                     con.close()
                 return self._json(200 if ok else 404, {"shown": said} if ok else {"error": said})
+            if len(parts) == 4 and parts[:2] == ["api", "run"] and parts[3] == "import-reviewed":
+                if import_reviewed_now is None:
+                    return self._json(409, {"error": "this run screen was started without an import target"})
+                from .orchestrator import ImportRefused
+                try:
+                    return self._json(200, import_reviewed_now(parts[2]))
+                except ImportRefused as e:
+                    return self._json(409, {"error": str(e)})
             if len(parts) == 4 and parts[:2] == ["api", "run"] and parts[3] == "import":
                 if import_now is None:
                     return self._json(409, {"error": "this run screen was started without an import target"})
@@ -653,8 +646,9 @@ def make_handler(db_path: Path, revert_now, import_now=None):
     return Handler
 
 
-def serve(port: int, db_path: Path, revert_now, import_now=None) -> ThreadingHTTPServer:
+def serve(port: int, db_path: Path, revert_now, import_now=None, import_reviewed_now=None) -> ThreadingHTTPServer:
     if Path(db_path).exists():  # an older database gets the new columns once; then reads are read-only
         from . import db
         db.connect(db_path).close()
-    return ThreadingHTTPServer(("127.0.0.1", port), make_handler(Path(db_path), revert_now, import_now))
+    return ThreadingHTTPServer(("127.0.0.1", port), make_handler(Path(db_path), revert_now, import_now,
+                                                                 import_reviewed_now))

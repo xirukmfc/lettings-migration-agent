@@ -180,7 +180,17 @@ CREATE TABLE IF NOT EXISTS review_decisions (
     label  TEXT NOT NULL,
     person TEXT NOT NULL,
     at     TEXT NOT NULL,
+    imported_at TEXT,
     PRIMARY KEY (run_id, item)
+);
+
+-- SPEC §9 import: the ID our data gave each record a run created there (for later imports' references).
+CREATE TABLE IF NOT EXISTS import_ids (
+    run_id       TEXT NOT NULL,
+    source_table TEXT NOT NULL,
+    source_id    TEXT NOT NULL,
+    our_id       TEXT NOT NULL,
+    PRIMARY KEY (run_id, source_table, source_id)
 );
 
 -- Which staged record is which of ours, built with staging from the journal's 'link' changes.
@@ -324,6 +334,7 @@ ADDED_COLUMNS = [
     ("handovers", "ours_created", "INTEGER"),   # SPEC §9 import into our data
     ("handovers", "ours_linked", "INTEGER"),
     ("handovers", "ours_filled", "INTEGER"),
+    ("review_decisions", "imported_at", "TEXT"),   # SPEC §13 To review: sent by an import
 ]
 
 

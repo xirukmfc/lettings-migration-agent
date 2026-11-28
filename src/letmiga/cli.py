@@ -92,6 +92,10 @@ def main(argv: list[str] | None = None) -> int:
             return orchestrator.import_run(db.connect(args.db), run_id, target, watch.utc_now(),
                                            KillSwitch(args.db.parent))
 
+        def import_reviewed_now(run_id: str) -> dict:  # SPEC §13 To review: what people decided since
+            return orchestrator.import_reviewed(db.connect(args.db), run_id, target, watch.utc_now(),
+                                                KillSwitch(args.db.parent))
+
     if args.cmd == "unimport":
         try:
             u = orchestrator.unimport_run(db.connect(args.db), args.run_id, target)
@@ -112,7 +116,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "ui":
         from . import ui
-        server = ui.serve(args.port, args.db, watch.utc_now, import_now)
+        server = ui.serve(args.port, args.db, watch.utc_now, import_now, import_reviewed_now)
         print(f"run screen on http://127.0.0.1:{args.port}  (database {args.db}); Ctrl+C to stop")
         try:
             server.serve_forever()

@@ -372,9 +372,70 @@ def review_decide(con: sqlite3.Connection, run_id: str, key: str, choice: str, p
 
 
 def review_undo(con: sqlite3.Connection, run_id: str, key: str) -> None:
+    done = con.execute("SELECT imported_at FROM review_decisions WHERE run_id = ? AND item = ?", (run_id, key)).fetchone()
+    if done and done[0]:
+        raise review.Refused(f"{key} was imported at {done[0]}: it cannot be undone here")
     with con:
         review.undo(con, run_id, key)
         _restage(con, run_id)
+
+
+def _after_import(con: sqlite3.Connection, run_id: str, sent: handover.Sent, now: str) -> None:
+    """Keep the IDs our data gave, and mark the decisions this import carried."""
+    with con:
+        con.executemany("INSERT OR REPLACE INTO import_ids (run_id, source_table, source_id, our_id) VALUES (?, ?, ?, ?)",
+                        [(run_id, t, s, o) for (t, s), o in sent.ids.items()])
+        con.execute("UPDATE review_decisions SET imported_at = ? WHERE run_id = ? AND imported_at IS NULL "
+                    "AND choice != 'hold'", (now, run_id))
+
+
+def reviewed_pending(con: sqlite3.Connection, run_id: str) -> list[str]:
+    return [k for (k,) in con.execute("SELECT item FROM review_decisions WHERE run_id = ? AND imported_at IS NULL "
+                                      "AND choice != 'hold' ORDER BY item", (run_id,))]
+
+
+def import_reviewed(con: sqlite3.Connection, run_id: str, target: handover.Target, now: str,
+                    killed=lambda: False) -> dict:
+    """SPEC §13 To review: after an import, send what people decided since: only the records those
+    decisions touched, through the same §8 and §9 guards; close their review tasks."""
+    prev = con.execute("SELECT status FROM handovers WHERE run_id = ?", (run_id,)).fetchone()
+    if not prev or prev[0] != "sent":
+        raise ImportRefused(f"{run_id} was not imported yet: Import sends everything decided so far")
+    pending = reviewed_pending(con, run_id)
+    if not pending:
+        raise ImportRefused("no decision waits to be imported")
+    gate = con.execute("SELECT passed FROM money_gate WHERE run_id = ?", (run_id,)).fetchone()
+    why = handover.guard(bool(gate and gate[0]), staging.conservation(con, run_id).ok, killed()) \
+        + handover.our_guard(con, run_id)
+    if why:
+        raise ImportRefused("import blocked: " + "; ".join(why))
+    touched: set[tuple[str, str]] = set()
+    close: list[tuple[str, str]] = []
+    replace: set[tuple[str, str]] = set()
+    for key in pending:
+        it = review.item(con, run_id, key)
+        recs = {tuple(r.split(":", 1)) for r in it.records}
+        recs |= {(t, i) for t, i in con.execute("SELECT target_table, target_id FROM journal WHERE run_id = ? AND case_id = ?",
+                                               (run_id, key))}
+        touched |= recs
+        close += sorted(recs)
+        choice = con.execute("SELECT choice FROM review_decisions WHERE run_id = ? AND item = ?", (run_id, key)).fetchone()[0]
+        if choice == "take_export":
+            replace |= {tuple(r.split(":", 1)) for r in it.records}
+    try:
+        sent = handover.send(con, run_id, target, killed, now, only=touched, replace=frozenset(replace), close=close)
+    except handover.HandoverFailed as e:
+        raise ImportRefused(f"import of decisions failed: {e}") from e
+    _after_import(con, run_id, sent, now)
+    waiting, held = review.counts(con, run_id)
+    with con:
+        con.execute("UPDATE handovers SET records_sent = records_sent + ?, tasks_sent = ?, ours_created = "
+                    "COALESCE(ours_created, 0) + ?, ours_linked = COALESCE(ours_linked, 0) + ?, ours_filled = "
+                    "COALESCE(ours_filled, 0) + ?, detail = detail || ? WHERE run_id = ?",
+                    (sum(sent.records.values()), waiting + held, sent.created, sent.linked, sent.filled,
+                     f"; then {len(pending)} decisions: " + sent_line(sent), run_id))
+    return {"decisions": len(pending), "records_sent": sum(sent.records.values()), "created": sent.created,
+            "waiting": waiting, "held": held}
 
 
 class ImportRefused(Exception):
@@ -407,6 +468,7 @@ def import_run(con: sqlite3.Connection, run_id: str, target: handover.Target, no
         else:
             save_handover(con, run_id, target, "sent", sent,
                           sent_line(sent))
+            _after_import(con, run_id, sent, now)
     status, records_sent, tasks_sent, detail = con.execute(
         "SELECT status, records_sent, tasks_sent, detail FROM handovers WHERE run_id = ?", (run_id,)).fetchone()
     return {"status": status, "records_sent": records_sent, "tasks_sent": tasks_sent, "detail": detail}

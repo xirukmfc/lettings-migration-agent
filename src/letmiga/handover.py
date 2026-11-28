@@ -78,6 +78,7 @@ class Sent:
     created: int = 0     # SPEC §9: new records of ours
     linked: int = 0      # records that were already ours
     filled: int = 0      # empty fields of ours that the import filled
+    ids: dict = field(default_factory=dict)   # (table, source id) -> our ID given by this import
 
 
 # --- SPEC §9 Our existing data: what goes into our data, and how -------------------------
@@ -176,19 +177,32 @@ def opening_balances(con: sqlite3.Connection, run_id: str) -> list[dict]:
     return out
 
 
-def send(con: sqlite3.Connection, run_id: str, target: Target, cancelled: Callable[[], bool], at: str) -> Sent:
+def send(con: sqlite3.Connection, run_id: str, target: Target, cancelled: Callable[[], bool], at: str,
+         only: set[tuple[str, str]] | None = None, replace: frozenset = frozenset(),
+         close: list[tuple[str, str]] | None = None) -> Sent:
     """Send everything; stop between calls if the kill switch is pressed. Sending again is safe:
     our data gives the same ID to a record sent twice, and the sandbox keeps one copy of the rest.
 
     SPEC §9: landlords, tenants and properties go into our data: a linked record fills only the
     empty fields of ours (checked against the version the run saw), a new one gets our ID, and a
     flagged one that is linked is still checked. Every other table goes with its references
-    re-pointed to our IDs; review tasks carry our ID when the record is ours."""
+    re-pointed to our IDs; review tasks carry our ID when the record is ours.
+
+    SPEC §13 To review, import of decisions: `only` limits the send to the records the decisions
+    touched (already imported records are not sent again); `replace` holds the records whose
+    values a person chose over ours (the one way a filled field of ours is overwritten); `close`
+    names the review tasks the decisions settled."""
     records, tasks = payload(con, run_id)
     out = Sent()
     links = {(t, s): (o, v) for t, s, o, v in con.execute(
         "SELECT source_table, source_id, our_id, version FROM our_links WHERE run_id = ?", (run_id,))}
     ids = {k: o for k, (o, _) in links.items()}
+    ids.update({(t, s): o for t, s, o in con.execute(
+        "SELECT source_table, source_id, our_id FROM import_ids WHERE run_id = ?", (run_id,))})
+    if only is not None:
+        links = {k: v for k, v in links.items() if k in only}
+        records = {t: [r for r in recs if (t, r["id"]) in only] for t, recs in records.items()}
+        tasks = []
     # Before any write: every record of ours the run linked must still be as the run saw it.
     for table in OURS:
         checks = [{"op": "check", "our_id": o, "version": v} for (t, _), (o, v) in sorted(links.items()) if t == table]
@@ -204,7 +218,8 @@ def send(con: sqlite3.Connection, run_id: str, target: Target, cancelled: Callab
             rec = _ours_record(table, _repoint(table, r, ids))
             if (table, r["id"]) in links:
                 oid, v = links[(table, r["id"])]
-                ops.append({"op": "fill", "our_id": oid, "version": v, "fields": rec})
+                ops.append({"op": "update" if (table, r["id"]) in replace else "fill", "our_id": oid, "version": v,
+                            "fields": rec} | ({"decided_by": "person"} if (table, r["id"]) in replace else {}))
             else:
                 ops.append({"op": "create", "source_id": r["id"], "record": rec})
         ops += [{"op": "check", "our_id": o, "version": v} for (t, s), (o, v) in sorted(links.items())
@@ -213,6 +228,7 @@ def send(con: sqlite3.Connection, run_id: str, target: Target, cancelled: Callab
             continue
         data = _ours_call(target, run_id, table, at, ops)
         ids.update({(table, s): o for s, o in data.get("created", {}).items()})
+        out.ids.update({(table, s): o for s, o in data.get("created", {}).items()})
         out.records[table] = len(clean)
         out.created += len(data.get("created", {}))
         out.linked += sum(1 for o in ops if o["op"] != "create")
@@ -240,4 +256,9 @@ def send(con: sqlite3.Connection, run_id: str, target: Target, cancelled: Callab
         if status != 200:
             raise HandoverFailed(f"target refused review tasks: HTTP {status} {data.get('error', '')}")
         out.tasks += len(tasks[i:i + BATCH])
+    if close:
+        status, data = target.send("POST", "/review-tasks/close", {"run_id": run_id, "items": [
+            {"table": t, "record_id": r} for t, r in close]})
+        if status != 200:
+            raise HandoverFailed(f"target refused to close review tasks: HTTP {status} {data.get('error', '')}")
     return out

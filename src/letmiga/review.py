@@ -12,7 +12,7 @@ import re
 import sqlite3
 from dataclasses import dataclass
 
-from . import journal
+from . import journal, schema
 
 RULE = "SPEC §13 To review"
 SAME = {"duplicate_landlord", "duplicate_property", "similar_landlords", "unit_variant"}
@@ -179,3 +179,44 @@ def undo(con: sqlite3.Connection, run_id: str, key: str) -> None:
 def decisions(con: sqlite3.Connection, run_id: str) -> dict[str, dict]:
     return {r[0]: {"choice": r[1], "label": r[2], "person": r[3], "at": r[4]} for r in con.execute(
         "SELECT item, choice, label, person, at FROM review_decisions WHERE run_id = ?", (run_id,))}
+
+
+def _rows(con, sql: str, args=()) -> list[dict]:
+    return [dict(zip([c[0] for c in cur.description], row)) for cur in [con.execute(sql, args)] for row in cur.fetchall()]
+
+
+def items(con, run_id: str) -> list[dict]:
+    """SPEC §13 To review: what waits for a person. One item per flagged case, and one per flagged
+    staged record that no flagged case covers (a parse problem in its row, an unconfirmed payment)."""
+    decided = decisions(con, run_id)
+    items, covered = [], set()
+    for c in _rows(con, "SELECT c.case_id, c.case_type, p.agent, p.model, p.action, p.rationale, p.rule_applied "
+                       "FROM cases c LEFT JOIN proposals p ON p.run_id = c.run_id AND p.case_id = c.case_id "
+                       "AND p.proposal_id = (SELECT MIN(proposal_id) FROM proposals q WHERE q.run_id = c.run_id "
+                       "AND q.case_id = c.case_id) WHERE c.run_id = ? AND (c.status = 'flagged' OR c.case_id IN "
+                       "(SELECT item FROM review_decisions WHERE run_id = c.run_id)) ORDER BY c.case_id", (run_id,)):
+        recs = [f"{t}:{i}" for t, i in con.execute("SELECT table_name, record_id FROM case_records WHERE run_id = ? "
+                                                   "AND case_id = ? ORDER BY 1, 2", (run_id, c["case_id"]))]
+        covered.update(recs)
+        reason = (c["rule_applied"] or "").split(": ", 1)[-1]
+        items.append({"kind": "case", "key": c["case_id"], "case_id": c["case_id"], "case_type": c["case_type"],
+                      "records": recs, "reason": reason, "suggested_by": "Identity agent" if c["agent"] == "identity"
+                      else "code", "recommendation": c["rationale"] if c["rationale"] and c["rationale"] not in reason
+                      else None, "decision": decided.get(c["case_id"])})
+    for t in schema.TABLES:
+        for rid, why in con.execute(f"SELECT id, review_reason FROM stg_{t} WHERE run_id = ? AND (review_status = 'flagged' "
+                                    f"OR 'record:{t}:' || id IN (SELECT item FROM review_decisions WHERE run_id = ?)) "
+                                    f"ORDER BY id", (run_id, run_id)):
+            if f"{t}:{rid}" not in covered:
+                key = f"record:{t}:{rid}"
+                items.append({"kind": "record", "key": key, "case_type": None, "records": [f"{t}:{rid}"],
+                              "reason": why or "taken as it is", "suggested_by": "code", "recommendation": None,
+                              "decision": decided.get(key)})
+    return items
+
+
+def counts(con: sqlite3.Connection, run_id: str) -> tuple[int, int]:
+    """(waiting, held): items with no decision, and items a person held."""
+    its = items(con, run_id)
+    return (sum(1 for i in its if not i["decision"]),
+            sum(1 for i in its if i["decision"] and i["decision"]["choice"] == "hold"))
