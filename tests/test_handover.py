@@ -97,24 +97,32 @@ def test_package_b_never_reaches_the_target(generated):
     assert store.handle("GET", "/summary", None)[1] == {"runs": {}}
 
 
-def test_kill_switch_blocks_the_handover(generated):
-    store = Store()
-    con, res = run(generated, target=local_target(store), killed=lambda: True)
+def test_kill_switch_pressed_after_staging_blocks_the_handover(generated, monkeypatch):
+    store, switch = Store(), {"on": False}
+    real = orchestrator.staging.conservation
+
+    def then_press(con, run_id):
+        out = real(con, run_id)
+        switch["on"] = True  # pressed right after staging: the guard is the next thing to look
+        return out
+
+    monkeypatch.setattr(orchestrator.staging, "conservation", then_press)
+    con, res = run(generated, target=local_target(store), killed=lambda: switch["on"])
     assert res.status == "stopped" and "kill switch is on" in res.stop_reason
     assert res.handover["status"] == "blocked" and res.handover["records_sent"] == 0
     assert store.handle("GET", "/summary", None)[1] == {"runs": {}}
 
 
 def test_kill_switch_during_the_handover_stops_between_batches(generated):
-    store = Store()
-    sent = []
+    store, switch, sent = Store(), {"on": False}, []
 
     def send(method, path, body):
         sent.append(path)
+        if len(sent) == 2:
+            switch["on"] = True  # pressed while the second batch is on its way
         return store.handle(method, path, body)
 
-    presses = iter([False, False, False, True])  # guard, batch 1, batch 2, then pressed
-    con, res = run(generated, target=Target("t", send), killed=lambda: next(presses, True))
+    con, res = run(generated, target=Target("t", send), killed=lambda: switch["on"])
     assert res.status == "stopped" and "kill switch pressed during handover" in res.stop_reason
     assert len(sent) == 2 and res.handover["status"] == "failed"
 

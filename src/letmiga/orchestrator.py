@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import checks, facts, handover, intake, investigate, journal, money_gate, normalize, rules, staging
+from .killswitch import Killed
 
 
 @dataclass
@@ -58,8 +59,22 @@ def save_llm_calls(con: sqlite3.Connection, run_id: str, llm) -> None:
 def run_folder(con: sqlite3.Connection, folder: Path, now: str,
                mapper: normalize.MapperFn | None = None, llm=None, reader=None,
                target: handover.Target | None = None, killed=lambda: False) -> RunResult:
-    """Process one handover folder; see `_run_folder`."""
-    res = _run_folder(con, folder, now, mapper, llm, reader, target, killed)
+    """Process one handover folder; see `_run_folder`. SPEC §8 kill switch: looked at before
+    every phase and every write, and inside every model call; when it is on, the run stops
+    where it is, the open write is rolled back, and nothing more is written."""
+    if llm is not None:
+        llm.killed = killed
+    try:
+        res = _run_folder(con, folder, now, mapper, llm, reader, target, killed)
+    except Killed as e:
+        row = con.execute("SELECT run_id FROM runs ORDER BY run_id DESC LIMIT 1").fetchone()
+        if row is None:
+            raise
+        run_id = row[0]
+        save_llm_calls(con, run_id, llm)
+        reason = f"kill switch: {e}"
+        stop(con, run_id, reason)
+        res = RunResult(run_id, "stopped", [], stop_reason=reason, cases=case_list(con, run_id))
     row = con.execute("SELECT * FROM handovers WHERE run_id = ?", (res.run_id,)).fetchone()
     res.handover = dict(row) if row else None
     res.llm_calls = llm_list(con, res.run_id)
@@ -99,6 +114,12 @@ def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
     if not folder.is_dir():
         raise NotADirectoryError(folder)
 
+    def check(where: str) -> None:
+        if killed():
+            raise Killed(f"stopped before {where}")
+
+    check("the run started")
+
     run_id = new_run_id(con)
     with con:
         con.execute(
@@ -106,9 +127,12 @@ def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
             (run_id, str(folder), now),
         )
 
+    check("intake")
     try:
         with con:  # all of intake lands, or none of it
             files = intake.load_folder(con, run_id, folder)
+    except Killed:
+        raise
     except Exception as e:
         stop(con, run_id, f"intake failed: {type(e).__name__}: {e}")
         raise
@@ -121,19 +145,25 @@ def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
 
     if llm is not None:
         llm.begin_run(run_id)
+    check("parse")
     try:
         with con:  # SPEC §3 phase 2 writes field_map and norm_* together
             parsed = normalize.run(con, run_id, mapper)
+    except Killed:
+        raise
     except Exception as e:
         save_llm_calls(con, run_id, llm)
         stop(con, run_id, f"parse failed: {type(e).__name__}: {e}")
         raise
     save_llm_calls(con, run_id, llm)
     read = None
+    check("reading documents")
     if reader is not None:
         try:
             with con:
                 read = read_docs(con, run_id, reader)
+        except Killed:
+            raise
         except Exception as e:
             save_llm_calls(con, run_id, llm)
             stop(con, run_id, f"reading documents failed: {type(e).__name__}: {e}")
@@ -141,16 +171,20 @@ def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
         save_llm_calls(con, run_id, llm)
 
     # SPEC §3 phases 3 and 4: checks open cases, the investigator proposes.
+    check("checks")
     try:
         with con:
             cases = open_cases(con, run_id, checks.run(con, run_id))
             proposals = propose(con, run_id, cases)
+    except Killed:
+        raise
     except Exception as e:
         stop(con, run_id, f"checks failed: {type(e).__name__}: {e}")
         raise
 
     # SPEC §7 Reconciliation: any difference stops the run and nothing is written after it.
     gate = money_gate.decide(*money_gate.load(con, run_id))
+    check("the money gate")
     with con:
         save_gate(con, run_id, gate)
     if not gate.passed:
@@ -158,18 +192,24 @@ def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
         return RunResult(run_id, "stopped", files, parsed, gate, gate.reason(), cases=case_list(con, run_id))
 
     # SPEC §3 phase 5: decision rules, then the journal.
+    check("decisions")
     try:
         with con:
             decide(con, run_id, proposals, now)
+    except Killed:
+        raise
     except Exception as e:
         stop(con, run_id, f"decisions failed: {type(e).__name__}: {e}")
         raise
 
     # SPEC §3 phase 5: staging, then the conservation check. If it fails, the run is reverted.
+    check("staging")
     try:
         with con:
             staged = staging.build(con, run_id, gate.unconfirmed)
             cons = staging.conservation(con, run_id)
+    except Killed:
+        raise
     except Exception as e:
         stop(con, run_id, f"staging failed: {type(e).__name__}: {e}")
         raise

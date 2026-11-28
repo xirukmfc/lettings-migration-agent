@@ -15,6 +15,7 @@ The client never touches the database: the orchestrator writes its usage records
 import json
 import os
 import re
+import threading
 import time
 import tomllib
 import urllib.error
@@ -23,6 +24,8 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable
+
+from .killswitch import Killed
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = ROOT / "config" / "models.toml"
@@ -138,6 +141,7 @@ class LLMClient:
         self.clock = clock
         self.run_id = "no-run"
         self.session: str | None = None   # trace folder prefix, so runs never overwrite each other
+        self.killed: Callable[[], bool] = lambda: False   # SPEC §8 kill switch, set by the caller
         self._calls: list[Call] = []
         self._n = 0
         self._secrets = secret_values(self.env)
@@ -232,6 +236,9 @@ class LLMClient:
             call.error = self._redact(str(e))
             trace["error"] = call.error
             raise
+        except Killed:
+            call.error = trace["error"] = "cancelled by the kill switch"
+            raise
         finally:
             trace["usage"] = {"steps": call.steps, "prompt_tokens": call.prompt_tokens,
                               "completion_tokens": call.completion_tokens, "cost_nanos": call.cost_nanos,
@@ -245,8 +252,10 @@ class LLMClient:
         headers = {"Content-Type": "application/json", "Authorization": f"Bearer {self.env[p['key_env']]}"}
         last = ""
         for attempt in range(NETWORK_TRIES):
+            if self.killed():
+                raise Killed("model call not sent")
             try:
-                status, data = self.transport(url, headers, body)
+                status, data = self._transport_cancellable(url, headers, body)
             except (urllib.error.URLError, TimeoutError, OSError) as e:
                 status, data, last = 0, {}, f"network error: {type(e).__name__}"
             if status == 200:
@@ -259,6 +268,27 @@ class LLMClient:
             if attempt < NETWORK_TRIES - 1:
                 self.sleep(2 ** attempt)
         raise LLMError(self._redact(f"{provider} unavailable after {NETWORK_TRIES} tries: {last}"))
+
+    def _transport_cancellable(self, url: str, headers: dict, body: dict) -> tuple[int, dict]:
+        """SPEC §8: the kill switch cancels a pending model call and does not wait for it.
+        The request runs in a daemon thread; the switch is looked at every 0.1 s."""
+        box: dict = {}
+
+        def work():
+            try:
+                box["r"] = self.transport(url, headers, body)
+            except BaseException as e:  # handed back to the caller below
+                box["e"] = e
+
+        t = threading.Thread(target=work, daemon=True)
+        t.start()
+        while t.is_alive():
+            t.join(0.1)
+            if t.is_alive() and self.killed():
+                raise Killed("model call cancelled, not waited for")
+        if "e" in box:
+            raise box["e"]
+        return box["r"]
 
     def _count(self, call: Call, provider: str, model: str, usage: dict) -> None:
         pin, pout = int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)

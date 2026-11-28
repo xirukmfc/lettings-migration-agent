@@ -30,6 +30,10 @@ def main(argv: list[str] | None = None) -> int:
     sb = sub.add_parser("sandbox", help="start the target sandbox: the buyer's system (SPEC §9)")
     sb.add_argument("--port", type=int, default=DEFAULT_PORT)
     sb.add_argument("--db", type=Path, default=Path("state/sandbox.db"))
+    k = sub.add_parser("kill", help="kill switch: stop every run now and forbid writes (SPEC §8)")
+    k.add_argument("--off", action="store_true", help="release the switch")
+    k.add_argument("--status", action="store_true", help="only show whether it is on")
+    k.add_argument("--db", type=Path, default=DEFAULT_DB)
     for p in (run, w):
         p.add_argument("--target", default=None,
                        help=f"target sandbox URL (default $LETMIGA_TARGET or http://127.0.0.1:{DEFAULT_PORT})")
@@ -50,11 +54,23 @@ def main(argv: list[str] | None = None) -> int:
             print("sandbox stopped")
         return 0
 
+    if args.cmd == "kill":
+        from .killswitch import KillSwitch
+        ks = KillSwitch(args.db.parent)
+        if args.off:
+            ks.off()
+        elif not args.status:
+            ks.on("pressed from the command line")
+        print(f"kill switch is {'ON: no run continues, nothing is written' if ks.is_on() else 'off'}")
+        return 0
+
     if args.cmd == "eval":
         from . import evaluate  # reads the answer file; agent code never imports it
         return evaluate.main(args.format, args.field_map, not args.no_history, args.verbose)
 
     con = db.connect(args.db)
+    from .killswitch import KillSwitch
+    killed = KillSwitch(args.db.parent)
     import os
     from . import handover
     target = handover.http_target(args.target or os.environ.get("LETMIGA_TARGET")
@@ -71,14 +87,17 @@ def main(argv: list[str] | None = None) -> int:
         signal.signal(signal.SIGINT, signal.default_int_handler)
         try:
             watch.watch(con, args.inbox, mapper, report, interval=args.interval, settle=args.settle, llm=client,
-                        reader=make_reader(client), target=target)
+                        reader=make_reader(client), target=target, killed=killed)
         except KeyboardInterrupt:
             print("stopped watching")
         return 0
 
     # Wall-clock time is read here, at the edge, and passed in (CLAUDE.md rule 17).
+    if killed():
+        print(f"STOPPED before start: kill switch is on ({killed.path}); release it with: uv run letmiga kill --off")
+        return 1
     res = orchestrator.run_folder(con, args.folder, watch.utc_now(), mapper, llm=client, reader=make_reader(client),
-                                  target=target)
+                                  target=target, killed=killed)
     print(f"db {args.db}")
     return report(res)
 

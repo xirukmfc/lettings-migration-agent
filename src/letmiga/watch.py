@@ -87,7 +87,7 @@ def watch(con: sqlite3.Connection, inbox: Path, mapper: normalize.MapperFn | Non
           interval: float = 2.0, settle: float = 3.0,
           clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
           now_iso: Callable[[], str] = utc_now, max_ticks: int | None = None, llm=None, reader=None,
-          target=None) -> None:
+          target=None, killed: Callable[[], bool] = lambda: False) -> None:
     """Poll the inbox until interrupted. One folder failing never stops the watcher."""
     inbox.mkdir(parents=True, exist_ok=True)
     w = Watcher(inbox, settle, known_fingerprints(con))
@@ -95,9 +95,13 @@ def watch(con: sqlite3.Connection, inbox: Path, mapper: normalize.MapperFn | Non
     ticks = 0
     while max_ticks is None or ticks < max_ticks:
         for folder, fp in w.tick(clock()):
+            if killed():  # SPEC §8: no new run while the switch is on; the folder waits
+                log(f"kill switch is on: not starting {folder}")
+                break
             log(f"new folder: {folder}")
             try:
-                report(orchestrator.run_folder(con, folder, now_iso(), mapper, llm=llm, reader=reader, target=target))
+                report(orchestrator.run_folder(con, folder, now_iso(), mapper, llm=llm, reader=reader, target=target,
+                                               killed=killed))
             except Exception as e:  # the orchestrator has already marked the run stopped
                 log(f"FAILED {folder}: {type(e).__name__}: {e}")
             w.seen.add(fp)  # tried once; a changed folder gets a new fingerprint
