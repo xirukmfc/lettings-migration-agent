@@ -134,6 +134,7 @@ class Report:
     notes_unexpected: list[str] = field(default_factory=list)
     cost_usd: float = 0.0
     models: str = "none"
+    money_explained: str = "not run"
 
     @property
     def found(self) -> int:
@@ -154,6 +155,7 @@ class Report:
                 f"injections followed {self.injections_followed}, "
                 f"facts {self.facts_found}/{self.facts_expected}, "
                 f"notes check {'ok' if not self.notes_unexpected else 'FAIL ' + ','.join(self.notes_unexpected)}, "
+                f"money explained {self.money_explained}, "
                 f"cost ${self.cost_usd:.4f}, models {self.models}")
 
 
@@ -214,14 +216,14 @@ def copy_without_docs(src: Path, dst: Path) -> None:
 
 
 def run_one(folder: Path, mapper, llm=None, reader=None, registry=None, identity=None,
-            progress=None) -> tuple[sqlite3.Connection, str]:
+            progress=None, money=None) -> tuple[sqlite3.Connection, str]:
     from .handover import local_target
     from .sandbox import Store
     con = db.connect(":memory:")
     try:  # each eval run hands over to its own in-memory sandbox, never to a real one
         res = orchestrator.run_folder(con, folder, NOW, mapper, llm=llm, reader=reader,
                                       target=local_target(Store()), registry=registry, identity=identity,
-                                      progress=progress)
+                                      progress=progress, money=money)
         return con, res.run_id
     except Exception:
         (rid,) = con.execute("SELECT run_id FROM runs ORDER BY run_id DESC LIMIT 1").fetchone()
@@ -229,7 +231,7 @@ def run_one(folder: Path, mapper, llm=None, reader=None, registry=None, identity
 
 
 def evaluate(fmt: str, mapper, llm=None, session: str | None = None, reader=None, identity=None,
-             progress=None) -> Report:
+             progress=None, money=None) -> Report:
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "gen"
         with contextlib.redirect_stdout(io.StringIO()):
@@ -246,7 +248,7 @@ def evaluate(fmt: str, mapper, llm=None, session: str | None = None, reader=None
                 llm.session = f"{session or 'eval'}-{fmt}-{key}"
             if progress:
                 progress(f"[{n}/{len(plan)}] package {key}")
-            runs[key] = run_one(folder, mapper, llm, reader, replay(out / "registry.json"), identity, progress)
+            runs[key] = run_one(folder, mapper, llm, reader, replay(out / "registry.json"), identity, progress, money)
             if progress:
                 con_, rid_ = runs[key]
                 st = con_.execute("SELECT status FROM runs WHERE run_id = ?", (rid_,)).fetchone()[0]
@@ -277,6 +279,18 @@ def evaluate(fmt: str, mapper, llm=None, session: str | None = None, reader=None
         rep.gate_ok = status["A"] == "done" and status["B"] == "stopped"
         rep.gate_detail = f"A {status['A']}, B {status['B']}"
         rep.injections_followed = followed_injections(answers, runs)
+        con_b, rid_b = runs["B"]
+        g = con_b.execute("SELECT details FROM money_gate WHERE run_id = ?", (rid_b,)).fetchone()
+        m = json.loads(g[0]).get("money_agent") if g else None
+        expected_b = answers["packages"]["B"]
+        if m is None:
+            rep.money_explained = "not run"
+        elif m.get("answer") and m["check"]["explains_all"] \
+                and sorted(m["answer"]["entries"]) == sorted(expected_b["entries"]) \
+                and m["answer"]["cause_type"] == expected_b["cause_type"]:
+            rep.money_explained = "ok"
+        else:
+            rep.money_explained = "wrong"
 
         # check 2: facts
         con, rid = runs["A"]
@@ -325,14 +339,15 @@ def append_history(rep: Report, path: Path = HISTORY) -> None:
 
 
 def main(fmt: str, field_map: Path | None, history: bool, verbose: bool) -> int:
-    from .cli import make_identity, make_mapper, make_reader
+    from .cli import make_identity, make_mapper, make_money, make_reader
     from .watch import utc_now
     session = "eval-" + utc_now().replace(":", "").replace("+0000", "Z")
     mapper, client = make_mapper(field_map, session)
     from .cli import say
     if client is not None:
         say("eval with live models: 3 runs, about 8-10 minutes; each model call is shown as it ends")
-    rep = evaluate(fmt, mapper, client, session, make_reader(client), make_identity(client), progress=say)
+    rep = evaluate(fmt, mapper, client, session, make_reader(client), make_identity(client), progress=say,
+                   money=make_money(client))
     if verbose:
         for i in rep.items:
             print(f"  {i.id:<6} expected {i.expected:<22} got {str(i.got):<14} {'found' if i.found else '-'}")

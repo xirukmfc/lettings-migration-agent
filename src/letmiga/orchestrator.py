@@ -62,7 +62,7 @@ def save_calls(con: sqlite3.Connection, run_id: str, calls) -> None:
 def run_folder(con: sqlite3.Connection, folder: Path, now: str,
                mapper: normalize.MapperFn | None = None, llm=None, reader=None,
                target: handover.Target | None = None, killed=lambda: False, registry=None,
-               identity=None, progress=None) -> RunResult:
+               identity=None, progress=None, money=None) -> RunResult:
     """Process one handover folder; see `_run_folder`. `progress(line)`, if given, hears each
     phase as it starts and each model call as it ends, so a person sees the run move. `identity(con, run_id, registry)` makes the
     Identity agent for the run; without it the code stand-in proposes. SPEC §8 kill switch: looked at before
@@ -71,7 +71,7 @@ def run_folder(con: sqlite3.Connection, folder: Path, now: str,
     if llm is not None:
         llm.killed = killed
     try:
-        res = _run_folder(con, folder, now, mapper, llm, reader, target, killed, registry, identity, progress)
+        res = _run_folder(con, folder, now, mapper, llm, reader, target, killed, registry, identity, progress, money)
     except Killed as e:
         row = con.execute("SELECT run_id FROM runs ORDER BY run_id DESC LIMIT 1").fetchone()
         if row is None:
@@ -113,7 +113,7 @@ def read_docs(con: sqlite3.Connection, run_id: str, reader) -> facts.ReadResult:
 def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
                 mapper: normalize.MapperFn | None = None, llm=None, reader=None,
                 target: handover.Target | None = None, killed=lambda: False, registry=None,
-                identity=None, progress=None) -> RunResult:
+                identity=None, progress=None, money=None) -> RunResult:
     """Process one handover folder. `now` is passed in (CLAUDE.md rule 17).
 
     Without a mapper the run stops after intake: it is never 'done' without the money gate."""
@@ -211,11 +211,23 @@ def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
     # SPEC §7 Reconciliation: any difference stops the run and nothing is written after it.
     gate = money_gate.decide(*money_gate.load(con, run_id))
     check("the money gate")
+    explained = None
+    if not gate.passed and money is not None and gate.verdict != "blocked":
+        # SPEC §5 Money: only when reconciliation fails; it explains, it changes nothing
+        check("explaining the difference")
+        explained = money(con, run_id).explain(gate)
     with con:
-        save_gate(con, run_id, gate)
+        save_gate(con, run_id, gate, explained)
     if not gate.passed:
-        stop(con, run_id, gate.reason())
-        return RunResult(run_id, "stopped", files, parsed, gate, gate.reason(), cases=case_list(con, run_id))
+        reason = gate.reason()
+        if explained and explained.get("answer"):
+            a, c = explained["answer"], explained["check"]
+            reason += (f"; Money agent: {a['cause_type']}: {a['explanation']} "
+                       f"[{', '.join(c.get('entries_found', []))}; code check: "
+                       + ("the entries account for the whole difference" if c["explains_all"]
+                          else "; ".join(c["problems"]) or f"{c['remaining_pence']}p still unexplained") + "]")
+        stop(con, run_id, reason)
+        return RunResult(run_id, "stopped", files, parsed, gate, reason, cases=case_list(con, run_id))
 
     # SPEC §3 phase 5: decision rules, then the journal.
     check("decisions")
@@ -451,7 +463,7 @@ def case_list(con: sqlite3.Connection, run_id: str) -> list[tuple[str, str, str]
         "SELECT case_id, case_type, status FROM cases WHERE run_id = ? ORDER BY case_id", (run_id,))]
 
 
-def save_gate(con: sqlite3.Connection, run_id: str, g: money_gate.GateResult) -> None:
+def save_gate(con: sqlite3.Connection, run_id: str, g: money_gate.GateResult, explained: dict | None = None) -> None:
     bad = [p for p in g.points if p.difference_pence != 0]
     shown = bad[0] if bad else g.latest
     details = {
@@ -460,6 +472,7 @@ def save_gate(con: sqlite3.Connection, run_id: str, g: money_gate.GateResult) ->
         "blocked_by": g.blocked_by,
         "unconfirmed": g.unconfirmed,
         "ledger_period": g.ledger_period,
+        "money_agent": explained,
     }
     con.execute(
         """INSERT INTO money_gate (run_id, passed, verdict, coverage, as_of, ledger_pence, bank_pence,

@@ -125,7 +125,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             watch.watch(con, args.inbox, mapper, report, interval=args.interval, settle=args.settle, llm=client,
                         reader=make_reader(client), target=target, killed=killed, registry=reg,
-                        identity=make_identity(client), progress=say)
+                        identity=make_identity(client), progress=say, money=make_money(client))
         except KeyboardInterrupt:
             print("stopped watching")
         return 0
@@ -136,7 +136,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     res = orchestrator.run_folder(con, args.folder, watch.utc_now(), mapper, llm=client, reader=make_reader(client),
                                   target=target, killed=killed, registry=reg, identity=make_identity(client),
-                                  progress=say)
+                                  progress=say, money=make_money(client))
     print(f"db {args.db}")
     return report(res)
 
@@ -163,6 +163,14 @@ def make_identity(client):
         return None
     from .agents.identity import LLMIdentity
     return lambda con, run_id, registry: LLMIdentity(client, con, run_id, registry)
+
+
+def make_money(client):
+    """The Money agent, made per run when reconciliation fails: none when offline."""
+    if client is None:
+        return None
+    from .agents.money import LLMMoney
+    return lambda con, run_id: LLMMoney(client, con, run_id)
 
 
 def make_reader(client):

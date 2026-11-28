@@ -4,6 +4,8 @@ One line per decision that changes behaviour or numbers. Newest first.
 
 | Date | Decision | Why |
 |---|---|---|
+| 2026-11-28 | Money agent (SPEC §5, deepseek-flash) runs only when reconciliation fails (not when it is blocked by unreadable data). Tools ledger_query, ledger_sum, get_balances, read-only, no free-text descriptions; filter `unallocated` = no tenancy and no landlord of the export. It proposes nothing. Code re-adds the cited entries: they must exist and equal explained_pence; "explains all" only when they equal the whole difference. Stored in money_gate.details and the stop reason; the run stays stopped | SPEC §6 Money: code does the arithmetic |
+| 2026-11-28 | Eval reports `money explained ok` when package B's explanation passes the code check and names the planted entry and cause | Shows the Money role works without changing the found/missed score |
 | 2026-11-28 | A check can mark doubts as `needs_person` (Flat 2/2A: a unit never let; a note that conflicts with the data). Such a case is flagged whatever the investigator proposes | First Identity eval: the agent kept the #4 trap separate ("both let"), ignoring the note-vs-data conflict. SPEC §11: text conflicts with data -> flag |
 | 2026-11-28 | An Identity answer citing a ref that neither the case nor a tool gave gets the one retry with the reason; a second time it is flagged | The agent cited a made-up `facts:TN-007`; the code check caught it, but the result flipped between runs |
 | 2026-11-28 | LLM HTTP timeout 45 s per try (was 90 s), 3 tries | An OpenAI timeout stalled a run for 4.5 minutes |
