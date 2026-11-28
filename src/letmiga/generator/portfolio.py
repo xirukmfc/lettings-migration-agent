@@ -141,6 +141,8 @@ class Builder:
         notes, facts, attempts = build_notes(self)
         ds = Dataset(self.landlords, self.properties, self.tenancies, self.tenants,
                      self.deposits, ledger, balances, notes, self.registry)
+        report = self.client_report(ledger["A"])   # the report predates the unallocated receipt of B
+        ds.client_balances = {pkg: report for pkg in ledger}
         from .answers import build_answers
         ds.answers = build_answers(self, ds, facts, attempts)
         return ds
@@ -367,6 +369,10 @@ class Builder:
         self.inject_8_expired_current()
         self.inject_11_epc()
         self.inject_12_dissolved()
+        self.inject_15_unprotected_deposit()
+        # error 16 lives in the format description (debit/credit columns, a TOTAL row)
+        self.plant(16, "messy_accounting_export", ["ledger:*"], "reconcile", formats=["format2"],
+                   detail="money in and out in two columns and a TOTAL row: one signed amount, total skipped")
 
     def inject_1_duplicate_landlords(self) -> None:
         self.dup_landlords = []
@@ -527,6 +533,31 @@ class Builder:
         self.dissolved = (c, date(2025, 6, 17))
         self.plant(12, "company_dissolved", [f"landlords:{c.ref}"], "flag",
                    export_status="active", register_status="dissolved")
+
+    def inject_15_unprotected_deposit(self) -> None:
+        d = next(d for d in self.deposits if d.held_by == "agent" and d.tenancy_ref not in self.special
+                 and d.ref not in self.special)
+        self.special |= {d.ref, d.tenancy_ref}
+        d.registration_no = ""
+        self.plant(15, "unprotected_deposit", [f"deposits:{d.ref}"], "flag", risk="top",
+                   detail="no scheme registration number")
+
+    def client_report(self, ledger: list) -> list:
+        """The old system's client ledger report at the statement date: per landlord, rent in,
+        fees and payments out. Error 14: one line is £120 above the ledger."""
+        from .model import ClientBalance
+        held: dict[str, int] = {}
+        for e in ledger:
+            if e.landlord_ref and e.entry_type in ("rent_receipt", "management_fee", "landlord_payment"):
+                held[e.landlord_ref] = held.get(e.landlord_ref, 0) + e.amount
+        if not hasattr(self, "report_off"):
+            self.report_off = next(ll for ll in sorted(held) if held[ll] > 0 and ll not in self.special)
+            self.special.add(self.report_off)
+            self.plant(14, "client_balance_report_mismatch", [f"landlords:{self.report_off}"], "flag",
+                       ledger_pence=held[self.report_off], report_pence=held[self.report_off] + 12000,
+                       recommendation=f"the ledger holds {held[self.report_off]} pence for this landlord")
+        return [ClientBalance(ll, C.STATEMENT_DATE, v + (12000 if ll == self.report_off else 0))
+                for ll, v in sorted(held.items())]
 
     # ---- noise on clean records (case, spaces, phone formats) -------------------
 

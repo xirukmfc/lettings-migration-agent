@@ -93,10 +93,30 @@ def payload(con: sqlite3.Connection, run_id: str) -> tuple[dict[str, list[dict]]
     return records, tasks
 
 
+def opening_balances(con: sqlite3.Connection, run_id: str) -> list[dict]:
+    """SPEC §9 (added 2026-11-28): what the buyer owes each client on day one, from the staged
+    ledger (so merged landlords are already one) up to the statement date: per landlord, per
+    deposit held by the agent, and any unallocated money."""
+    import json as _json
+    from .checks import client_ledgers
+    g = con.execute("SELECT details FROM money_gate WHERE run_id = ?", (run_id,)).fetchone()
+    as_of = (_json.loads(g[0]).get("three_way") or {}).get("as_of") if g else None
+    rows = [dict(r) for r in con.execute("SELECT * FROM stg_ledger WHERE run_id = ?", (run_id,))]
+    landlords, deposits, unallocated = client_ledgers(rows, as_of)
+    out = [{"id": f"landlord:{k}", "kind": "landlord", "client_id": k, "balance_pence": v, "as_of": as_of}
+           for k, v in sorted(landlords.items())]
+    out += [{"id": f"deposit:{k}", "kind": "deposit", "tenancy_id": k, "balance_pence": v, "as_of": as_of}
+            for k, v in sorted(deposits.items()) if v]
+    if unallocated:
+        out.append({"id": "unallocated", "kind": "unallocated", "balance_pence": unallocated, "as_of": as_of})
+    return out
+
+
 def send(con: sqlite3.Connection, run_id: str, target: Target, cancelled: Callable[[], bool]) -> Sent:
     """Send everything; stop between batches if the kill switch is pressed. Sending again is
     safe: the sandbox keeps one copy of each record."""
     records, tasks = payload(con, run_id)
+    records["opening_balances"] = opening_balances(con, run_id)
     out = Sent()
     for table, recs in records.items():
         for i in range(0, len(recs), BATCH):

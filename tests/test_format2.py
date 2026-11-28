@@ -42,7 +42,8 @@ def test_generator_writes_one_contacts_file_with_roles(generated):
 
 def test_contacts_are_split_by_role_into_landlords_and_tenants(run_a):
     con, res = run_a
-    assert res.status == "done" and res.parse.problems == []
+    assert res.status == "done"
+    assert [p.error for p in res.parse.problems] == ["row not routed: a total line, not a record"]
     n = lambda t: con.execute(f"SELECT COUNT(*) FROM norm_{t}").fetchone()[0]
     assert (n("landlords"), n("tenants"), n("tenancy_tenants")) == (60, 150, 150)
     assert con.execute("SELECT COUNT(*) FROM norm_landlords WHERE id LIKE 'TN-%'").fetchone()[0] == 0

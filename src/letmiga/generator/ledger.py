@@ -83,6 +83,20 @@ def build_ledger(b) -> dict[str, list[Entry]]:
             rows.append((t.end + timedelta(days=10), "deposit_return", t.ref, landlord,
                          -t.deposit_agreed, "Deposit returned to tenant"))
 
+    # error 13: one landlord is paid more than was received for them (an advance from the
+    # pooled client account). The bank paid it too, so the ledger still reconciles.
+    held = defaultdict(int)
+    for d, kind, ten, ll, amount, desc in rows:
+        if ll and kind in ("rent_receipt", "management_fee", "landlord_payment"):
+            held[ll] += amount
+    over = next(ll for ll in sorted(held) if held[ll] > 0 and ll not in b.special)
+    b.special.add(over)
+    overdrawn = 30000
+    rows.append((date(2026, 11, 16), "landlord_payment", "", over, -(held[over] + overdrawn),
+                 "Payment to landlord - advance"))
+    b.plant(13, "negative_client_balance", [f"landlords:{over}"], "flag", overdrawn_pence=overdrawn,
+            risk="top")
+
     rows.sort(key=lambda r: (r[0], TYPE_ORDER.index(r[1]), r[2], r[3]))
     ledger_a = [Entry(f"E-{i:04d}", d, ten, ll, kind, amount, desc)
                 for i, (d, kind, ten, ll, amount, desc) in enumerate(rows, 1)]

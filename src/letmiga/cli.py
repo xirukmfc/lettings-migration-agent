@@ -27,6 +27,7 @@ def main(argv: list[str] | None = None) -> int:
     e.add_argument("--format", default="format1")
     e.add_argument("--no-history", action="store_true", help="do not append to eval/history.csv")
     e.add_argument("-v", "--verbose", action="store_true", help="one line per planted error")
+    e.add_argument("--repeat", type=int, default=1, help="run the eval N times and report how steady it is")
     sb = sub.add_parser("sandbox", help="start the target sandbox: the buyer's system (SPEC §9)")
     sb.add_argument("--port", type=int, default=DEFAULT_PORT)
     sb.add_argument("--db", type=Path, default=Path("state/sandbox.db"))
@@ -101,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "eval":
         from . import evaluate  # reads the answer file; agent code never imports it
-        return evaluate.main(args.format, args.field_map, not args.no_history, args.verbose)
+        return evaluate.main(args.format, args.field_map, not args.no_history, args.verbose, args.repeat)
 
     con = db.connect(args.db)
     from . import llm as llm_mod, registry as registry_mod

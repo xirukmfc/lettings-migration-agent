@@ -56,8 +56,14 @@ def date_iso(s: str) -> str:
     return date(int(m.group(1)), int(m.group(2)), int(m.group(3))).isoformat()
 
 
+def negative_pounds_to_pence(s: str) -> int:
+    """A money-out column written as a positive figure: it is money leaving, so negative."""
+    return -pounds_to_pence(s)
+
+
 TRANSFORMS = {
     "none": lambda s: s,
+    "negative_pounds_to_pence": negative_pounds_to_pence,
     "date_dmy": date_dmy,
     "date_iso": date_iso,
     "pounds_to_pence": pounds_to_pence,

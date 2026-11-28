@@ -223,8 +223,13 @@ def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
         # SPEC §5 Money: only when reconciliation fails; it explains, it changes nothing
         check("explaining the difference")
         explained = money(con, run_id).explain(gate)
+    point = next((p for p in gate.points if p.difference_pence != 0), gate.latest) if gate.points else None
+    three = money_gate.three_way(
+        [dict(r) for r in con.execute("SELECT * FROM norm_ledger WHERE run_id = ?", (run_id,))],
+        [dict(r) for r in con.execute("SELECT * FROM norm_client_balances WHERE run_id = ?", (run_id,))],
+        point.bank_pence if point else None, point.as_of if point else None)
     with con:
-        save_gate(con, run_id, gate, explained)
+        save_gate(con, run_id, gate, explained, three)
     if not gate.passed:
         reason = gate.reason()
         if explained and explained.get("answer"):
@@ -390,7 +395,9 @@ def open_cases(con: sqlite3.Connection, run_id: str, findings: list[checks.Findi
 
 
 # Register cases state a register's answer; there is nothing for the investigator to weigh.
-NOT_FOR_IDENTITY = {"company_not_active", "company_not_found", "epc_expired", "registry_silent"}
+NOT_FOR_IDENTITY = {"company_not_active", "company_not_found", "epc_expired", "registry_silent",
+                    # client money: facts of the ledger, never for an agent to weigh or change
+                    "negative_client_balance", "client_balance_mismatch", "unprotected_deposit"}
 
 
 @dataclass
@@ -549,7 +556,8 @@ def case_list(con: sqlite3.Connection, run_id: str) -> list[tuple[str, str, str]
         "SELECT case_id, case_type, status FROM cases WHERE run_id = ? ORDER BY case_id", (run_id,))]
 
 
-def save_gate(con: sqlite3.Connection, run_id: str, g: money_gate.GateResult, explained: dict | None = None) -> None:
+def save_gate(con: sqlite3.Connection, run_id: str, g: money_gate.GateResult, explained: dict | None = None,
+              three: dict | None = None) -> None:
     bad = [p for p in g.points if p.difference_pence != 0]
     shown = bad[0] if bad else g.latest
     details = {
@@ -559,6 +567,7 @@ def save_gate(con: sqlite3.Connection, run_id: str, g: money_gate.GateResult, ex
         "unconfirmed": g.unconfirmed,
         "ledger_period": g.ledger_period,
         "money_agent": explained,
+        "three_way": three,
     }
     con.execute(
         """INSERT INTO money_gate (run_id, passed, verdict, coverage, as_of, ledger_pence, bank_pence,

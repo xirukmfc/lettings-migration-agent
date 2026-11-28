@@ -74,9 +74,12 @@ def test_run_state_has_what_the_screen_shows(screen):
     s = get(url + "/api/run/run-0001")
     assert s["run"]["status"] == "done" and s["run"]["phase"] == "staging"
     assert s["gate"]["verdict"] == "match" and s["gate"]["difference_pence"] == 0
-    assert s["conservation"]["ok"] and s["conservation"]["in"] == 1878
+    assert s["conservation"]["ok"] and s["conservation"]["in"] == 1935
     assert s["handover"]["status"] == "sent"
-    assert sum(s["cases"].values()) == 19 and s["decisions"]["merge"] == 6
+    assert sum(s["cases"].values()) == 22 and s["decisions"]["merge"] == 6
+    tw = s["gate"]["details"]["three_way"]
+    assert tw["bank_pence"] == tw["cashbook_pence"] == tw["client_ledgers_pence"]
+    assert tw["negative_clients"] == ["L-001"] and tw["report_differs"] == ["L-002"]
     b = get(url + "/api/run/run-0002")
     assert b["gate"]["difference_pence"] == 25000 and b["handover"] is None
 

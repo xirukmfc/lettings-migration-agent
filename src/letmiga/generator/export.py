@@ -62,6 +62,10 @@ def _cell(obj, col: dict, opts: dict) -> str:
         out = value.strftime(opts["date_format"])
     elif kind == "money":
         out = pounds(value)
+    elif kind == "money_in":      # debit/credit layouts: money in, blank otherwise
+        out = pounds(value) if value > 0 else ""
+    elif kind == "money_out":     # money out as a positive figure, blank otherwise
+        out = pounds(-value) if value < 0 else ""
     elif kind == "rent":
         if opts["rent_period"] == "weekly":
             assert value * 12 % 52 == 0, "weekly rent must be exact in pence"
@@ -96,9 +100,24 @@ def _rows(ds: Dataset, source: str, package: str, opts: dict) -> list:
         return sorted(rows, key=lambda t: t.ref)
     if source == "ledger":
         return ds.ledger[package]
+    if source == "client_balances":
+        return ds.client_balances[package]
     if source == "balances":
         return ds.balances[package]
     return sorted(getattr(ds, source), key=lambda r: r.ref)
+
+
+def _total_row(rows: list, columns: list[dict], opts: dict) -> list[str]:
+    out = []
+    for i, c in enumerate(columns):
+        kind = c.get("kind", "text")
+        if kind in ("money", "money_in", "money_out"):
+            vals = [_get(r, c["field"]) or 0 for r in rows]
+            total = sum(v for v in vals if (kind != "money_in" or v > 0) and (kind != "money_out" or v < 0))
+            out.append(pounds(-total if kind == "money_out" else total))
+        else:
+            out.append("TOTAL" if i == 0 else "")
+    return out
 
 
 def export(ds: Dataset, fmt: dict, out_dir: Path) -> list[Path]:
@@ -111,8 +130,11 @@ def export(ds: Dataset, fmt: dict, out_dir: Path) -> list[Path]:
             with open(folder / spec["name"], "w", newline="", encoding="utf-8") as f:
                 w = csv.writer(f)
                 w.writerow([c["header"] for c in spec["columns"]])
-                for row in _rows(ds, spec["source"], package, opts):
+                rows = _rows(ds, spec["source"], package, opts)
+                for row in rows:
                     w.writerow([_cell(row, c, opts) for c in spec["columns"]])
+                if spec.get("total_row"):  # error 16: a TOTAL line under the data, as exports often have
+                    w.writerow(_total_row(rows, spec["columns"], opts))
         notes = folder / opts["notes_dir"]
         notes.mkdir(exist_ok=True)
         for name, text in ds.notes.items():

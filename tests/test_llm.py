@@ -241,7 +241,7 @@ def test_llm_mapper_end_to_end_matches_the_saved_map(generated):
         assert [tuple(r) for r in con.execute(f"SELECT * FROM {table} ORDER BY id")] == \
                [tuple(r) for r in ref.execute(f"SELECT * FROM {table} ORDER BY id")]
     rows = con.execute("SELECT role, provider, model, steps, ok, tool_calls FROM llm_calls").fetchall()
-    assert len(rows) == 7 and all(tuple(r)[:5] == ("mapper", "openai", "gpt-4.1-mini", 2, 1) for r in rows)
+    assert len(rows) == 8 and all(tuple(r)[:5] == ("mapper", "openai", "gpt-4.1-mini", 2, 1) for r in rows)
     assert all(json.loads(r["tool_calls"]) == ["sample_rows"] for r in rows)
     assert res.llm_calls and all(ok for _, _, ok, _, _ in res.llm_calls)
 
@@ -253,7 +253,7 @@ def test_mapper_failure_leaves_the_file_unmapped_and_the_run_safe(generated):
     assert res.status == "stopped" and "money gate blocked" in res.stop_reason
     assert {p.error for p in res.parse.problems} == {"file not mapped"}
     errors = [e for (e,) in con.execute("SELECT error FROM llm_calls")]
-    assert len(errors) == 7 and all("unavailable" in e for e in errors)
+    assert len(errors) == 8 and all("unavailable" in e for e in errors)
 
 
 # --- one column per target field ------------------------------------------------------

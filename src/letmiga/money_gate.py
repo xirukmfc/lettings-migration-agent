@@ -122,6 +122,31 @@ def decide(entries: list[Entry], balances: list[Balance]) -> GateResult:
     )
 
 
+# --- three-way reconciliation (SPEC §7 Three-way, added 2026-11-28) ---------------------
+
+def three_way(entries_rows: list[dict], report: list[dict], bank_pence: int | None, as_of: str | None) -> dict:
+    """Bank, cashbook and the total of client ledgers at one date (RICS, Propertymark). The
+    client ledgers are rebuilt from the cashbook per client; the old system's own client report
+    is a fourth figure, compared client by client."""
+    from .checks import client_ledgers
+    landlords, deposits, unallocated = client_ledgers(entries_rows, as_of)
+    cashbook = sum(e["amount"] for e in entries_rows
+                   if e.get("amount") is not None and (not as_of or (e.get("entry_date") or "") <= as_of))
+    clients = sum(landlords.values()) + sum(deposits.values()) + unallocated
+    reported: dict[str, int] = {}
+    for r in report:
+        if r.get("client_id") and r.get("balance") is not None:
+            reported[r["client_id"]] = reported.get(r["client_id"], 0) + r["balance"]
+    differ = sorted(c for c in set(reported) | set(landlords) if c in reported and reported[c] != landlords.get(c, 0))
+    return {"as_of": as_of, "bank_pence": bank_pence, "cashbook_pence": cashbook,
+            "client_ledgers_pence": clients, "landlords_pence": sum(landlords.values()),
+            "deposits_pence": sum(deposits.values()), "unallocated_pence": unallocated,
+            "negative_clients": sorted(c for c, v in landlords.items() if v < 0),
+            "report_pence": sum(reported.values()) if reported else None,
+            "report_differs": differ,
+            "agree": bank_pence == cashbook == clients and not differ}
+
+
 # --- database edge: read norm_*, the orchestrator writes the result ---------------------
 
 def load(con, run_id: str) -> tuple[list[Entry], list[Balance]]:

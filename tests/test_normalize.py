@@ -111,6 +111,7 @@ def test_package_a_every_raw_row_gives_one_record_per_target_table(run_a):
         "balances": raw["balances.csv"], "deposits": raw["deposits.csv"], "landlords": raw["landlords.csv"],
         "ledger": raw["ledger.csv"], "properties": raw["properties.csv"], "tenancies": raw["tenancies.csv"],
         "tenants": raw["tenants.csv"], "tenancy_tenants": raw["tenants.csv"],
+        "client_balances": raw["client_balances.csv"],
     }
 
 
@@ -144,7 +145,7 @@ def test_package_a_record_points_back_to_its_raw_row(run_a):
 def test_package_a_field_map_is_stored(run_a):
     con, _ = run_a
     rows = con.execute("SELECT status, COUNT(*) FROM field_map GROUP BY status").fetchall()
-    assert dict(rows) == {"accepted": 47}
+    assert dict(rows) == {"accepted": 50}
 
 
 # --- SPEC §6 code checks on a Mapper response -------------------------------------------
@@ -238,7 +239,8 @@ def test_text_is_trimmed_and_blank_becomes_null(tmp_path):
 
 def test_raw_rows_are_unchanged_by_parse(run_a):
     con, _ = run_a
-    (data,) = con.execute("SELECT data FROM raw_rows WHERE file_id = 'F-010' AND row_no = 1").fetchone()
+    (data,) = con.execute("SELECT r.data FROM raw_rows r JOIN raw_files f USING (run_id, file_id) "
+                          "WHERE f.name = 'tenants.csv' AND r.row_no = 1").fetchone()
     assert "Mohammed  Gibson" in data  # the double space stays in raw
 
 

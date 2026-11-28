@@ -336,6 +336,70 @@ def deposit_mismatches(tenancies: list[dict], deposits: list[dict], ledger: list
     return findings
 
 
+# --- client money: client ledgers and deposits (SPEC §7 Client balance, Three-way, Deposit protection)
+
+def client_ledgers(ledger: list[dict], as_of: str | None) -> tuple[dict[str, int], dict[str, int], int]:
+    """From the cashbook (the ledger) up to the statement date: what is held for each landlord
+    (rent in, fees and payments out: entries with a landlord that are not deposit entries),
+    what is held as each tenancy's deposit, and what belongs to no client (unallocated)."""
+    landlords: dict[str, int] = {}
+    deposits: dict[str, int] = {}
+    unallocated = 0
+    for e in ledger:
+        if e.get("amount") is None or (as_of and (e.get("entry_date") or "") > as_of):
+            continue
+        if is_deposit_entry(e) and e.get("tenancy_id"):
+            deposits[e["tenancy_id"]] = deposits.get(e["tenancy_id"], 0) + e["amount"]
+        elif e.get("landlord_id"):
+            landlords[e["landlord_id"]] = landlords.get(e["landlord_id"], 0) + e["amount"]
+        else:
+            unallocated += e["amount"]
+    return landlords, deposits, unallocated
+
+
+def client_money(ledger: list[dict], report: list[dict], as_of: str | None) -> list[Finding]:
+    """SPEC §7 Client balance and Three-way, §11 #13 #14. Per landlord: a balance below zero
+    means another client's money paid them; a report figure that differs from the ledger is
+    shown with both figures. Neither is changed by rule: money goes to a person."""
+    landlords, _, _ = client_ledgers(ledger, as_of)
+    out = []
+    for ll, held in sorted(landlords.items()):
+        if held < 0:
+            out.append(Finding("negative_client_balance", [f"landlords:{ll}"], [Evidence(
+                "payment", f"landlords:{ll}", f"client ledger {held}p at {as_of}: paid out more than received")],
+                conflicts=[f"TOP RISK: the client ledger for {ll} is {held}p: another client's money paid this landlord"],
+                details={"held_pence": held, "risk": "top"}))
+    reported: dict[str, int] = {}
+    for r in report:
+        if r.get("client_id") and r.get("balance") is not None:
+            reported[r["client_id"]] = reported.get(r["client_id"], 0) + r["balance"]
+    for ll, rep in sorted(reported.items()):
+        held = landlords.get(ll, 0)
+        if rep != held:
+            out.append(Finding("client_balance_mismatch", [f"landlords:{ll}"], [
+                Evidence("row", f"client_balances:{ll}", f"old system report {rep}p"),
+                Evidence("payment", f"landlords:{ll}", f"ledger {held}p")],
+                conflicts=[f"the old system reports {rep}p for {ll}, the ledger holds {held}p "
+                           f"(difference {rep - held}p); recommendation: open the account at the ledger figure "
+                           f"{held}p after a person checks it"],
+                details={"report_pence": rep, "ledger_pence": held}))
+    return out
+
+
+def unprotected_deposits(deposits: list[dict]) -> list[Finding]:
+    """SPEC §7 Deposit protection, §11 #15: a deposit with no scheme registration is not shown
+    to be protected; the landlord can owe the tenant up to three times the deposit."""
+    out = []
+    for d in deposits:
+        if not (d.get("registration_no") or "").strip():
+            out.append(Finding("unprotected_deposit", [f"deposits:{d['id']}"], [Evidence(
+                "row", f"deposits:{d['id']}", f"deposit {d.get('amount')}p, scheme {d.get('scheme') or 'none'}, "
+                                              f"no registration number")],
+                conflicts=[f"TOP RISK: deposit {d['id']} has no scheme registration: not shown to be protected"],
+                details={"risk": "top"}))
+    return out
+
+
 LIVE_STATUSES = {"current", "active", "live", "periodic"}
 
 
@@ -490,6 +554,8 @@ def run(con, run_id: str, registry=None) -> list[Finding]:
         "SELECT * FROM norm_ledger WHERE run_id = ? ORDER BY id", (run_id,))]
     deposits = [dict(r) for r in con.execute(
         "SELECT * FROM norm_deposits WHERE run_id = ? ORDER BY id", (run_id,))]
+    report = [dict(r) for r in con.execute(
+        "SELECT * FROM norm_client_balances WHERE run_id = ? ORDER BY id", (run_id,))]
     from .facts import linked_facts
     facts = linked_facts(con, run_id)
     dupes = duplicate_landlords(landlords)
@@ -499,5 +565,7 @@ def run(con, run_id: str, registry=None) -> list[Finding]:
             + joint_tenants(tenants)
             + expired_tenancies(tenancies, ledger, export_date(con, run_id), facts)
             + deposit_mismatches(tenancies, deposits, ledger, facts)
+            + client_money(ledger, report, export_date(con, run_id))
+            + unprotected_deposits(deposits)
             + (company_findings(landlords, registry) + epc_findings(properties, registry, export_date(con, run_id))
                if registry is not None else []))

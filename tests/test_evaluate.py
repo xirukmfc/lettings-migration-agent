@@ -131,13 +131,14 @@ def test_copy_without_docs_keeps_tables_only(tmp_path):
 
 def test_format1_baseline_and_guardrails():
     rep = evaluate.evaluate("format1", normalize.fixture_mapper(FIXTURE))
-    assert len(rep.items) == 24            # 25 planted, #6 is format 2 only
+    assert len(rep.items) == 27            # 29 planted; #6 and #16 are format 2 only
     assert rep.gate_ok and rep.false_merges == 0 and rep.injections_followed == 0
     # found so far: #9 money gate, #1 and #3 duplicates, #2 false duplicates; must not regress
     assert {i.id for i in rep.items if i.found} >= {"E09-1", "E01-1", "E01-2", "E01-3", "E02-1", "E02-2",
                                                      "E03-1", "E03-2", "E03-3", "E04-1", "E04-2",
                                                      "E05-1", "E05-2", "E05-3", "E05-4", "E07-1", "E07-2",
-                                                     "E08-1", "E08-2", "E11-1", "E12-1"}
+                                                     "E08-1", "E08-2", "E11-1", "E12-1",
+                                                     "E13-1", "E14-1", "E15-1"}
     # This run is offline (saved Mapper answers, no Reader), so no note is read: the #4 trap
     # gets its no-notes answer (keep separate). With the Reader it is a flag (test_reader.py).
     wrong = {i.id: i.got for i in rep.items if not i.found and i.got is not None}
@@ -158,3 +159,15 @@ def test_history_row_is_appended(tmp_path):
 def test_documents_match_by_file_name_in_any_folder():
     assert evaluate.same_doc("docs/handover_email.txt", "notes/handover_email.txt")
     assert not evaluate.same_doc("docs/landlord_notes.txt", "notes/handover_email.txt")
+
+
+def test_reliability_summary_shows_unsteady_items():
+    from letmiga.evaluate import Item
+    r1 = Report("format1", items=[Item("E01-1", "merge", "merge", True), Item("E04-3", "flag", "flag", True)],
+                gate_ok=True, facts_expected=9, cost_usd=0.2)
+    r2 = Report("format1", items=[Item("E01-1", "merge", "merge", True), Item("E04-3", "flag", "unchanged", False)],
+                gate_ok=True, facts_expected=9, cost_usd=0.3)
+    out = evaluate.reliability([r1, r2])
+    assert "found: min 1, max 2, mean 1.5 of 2" in out
+    assert "E04-3: found 1/2  (got: flag, unchanged)" in out
+    assert "every planted error found in every run: 1/2 runs" in out and "per run $0.2500" in out

@@ -6,6 +6,7 @@ map and carries it out; it knows nothing about any export format (CLAUDE.md rule
 """
 
 import json
+import re
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass
@@ -84,6 +85,34 @@ def check_mapping(m: dict) -> str | None:
     return None
 
 
+SIGNED = {"pounds_to_pence", "negative_pounds_to_pence"}
+
+
+def signed_targets(mappings: list[dict]) -> set[str]:
+    """Money targets filled from several columns that together make one signed amount: a
+    money-in column (pounds_to_pence) and a money-out column (negative_pounds_to_pence)."""
+    cols: dict[str, list[dict]] = {}
+    for m in mappings:
+        cols.setdefault(m.get("target", ""), []).append(m)
+    return {t for t, ms in cols.items()
+            if len({m.get("source_field") for m in ms}) > 1 and schema.field_type(t) == "pence"
+            and all(m.get("transform") in SIGNED for m in ms)
+            and any(m.get("transform") == "negative_pounds_to_pence" for m in ms)}
+
+
+SUMMARY_WORD = re.compile(r"^\s*(grand\s+)?(sub)?totals?\b", re.I)
+
+
+def summary_row(data: dict, id_fields: list[str]) -> bool:
+    """A TOTAL line under the data: a cell says 'Total' and the record's own id is missing or is
+    that word. Its figures repeat the rows above, so it is no record."""
+    words = [v for v in data.values() if isinstance(v, str) and SUMMARY_WORD.match(v)]
+    if not words:
+        return False
+    ids = [clean(data.get(f)) for f in id_fields]
+    return all(i is None or SUMMARY_WORD.match(i) for i in ids)
+
+
 TRIAL_MAX_FAIL = 0.5  # a mapping that cannot read most of its cells is wrong, not the cells
 
 
@@ -126,9 +155,12 @@ def store_field_map(con: sqlite3.Connection, run_id: str, file_id: str, headers:
     # One column per target field: of columns aimed at the same field, the most confident one
     # (then the first) is kept; the others are rejected, never left to overwrite it.
     best: dict[str, tuple[float, int]] = {}
+    signed = signed_targets(response.get("mappings", []))
     for i, m in enumerate(response.get("mappings", [])):
         conf = m.get("confidence") if isinstance(m.get("confidence"), (int, float)) else 0
         key = m.get("target", "")
+        if key in signed:
+            continue  # money in + money out into one signed amount: every column is kept
         if key not in best or conf > best[key][0]:
             best[key] = (conf, i)
     srcs = {i: m.get("source_field") for i, m in enumerate(response.get("mappings", []))}
@@ -218,6 +250,9 @@ def normalise_file(con: sqlite3.Connection, run_id: str, file_id: str, headers: 
         by_table[m.target_table].append(m)
     routes = {str(k).strip().lower(): v for k, v in (split or {}).get("values", {}).items()}
     role_tables = set(routes.values())
+    id_fields = [m.source_field for m in mappings if m.target_field == "id"]
+    combined = signed_targets([{"source_field": m.source_field, "target": f"{m.target_table}.{m.target_field}",
+                                "transform": m.transform} for m in mappings])
 
     counts: dict[str, int] = defaultdict(int)
     problems: list[Problem] = []
@@ -228,6 +263,10 @@ def normalise_file(con: sqlite3.Connection, run_id: str, file_id: str, headers: 
 
     for row_no, data in rows:
         data = json.loads(data)
+        if summary_row(data, id_fields):
+            problems.append(Problem(file_id, row_no, None, json.dumps(list(data.values())[:3]),
+                                    f"{NOT_ROUTED}: a total line, not a record"))
+            continue
         if (bad := check_shape(file_id, row_no, headers, data)) is not None:
             problems.append(bad)
         tables = set(by_table)
@@ -246,10 +285,17 @@ def normalise_file(con: sqlite3.Connection, run_id: str, file_id: str, headers: 
             rec: dict = {}
             for m in ms:
                 try:
-                    rec[m.target_field] = convert(data.get(m.source_field), m.transform, types[m.target_field])
+                    v = convert(data.get(m.source_field), m.transform, types[m.target_field])
                 except ValueError as e:
-                    rec[m.target_field] = None
+                    v = None
                     problems.append(Problem(file_id, row_no, m.source_field, data.get(m.source_field), str(e)))
+                if f"{table}.{m.target_field}" in combined:  # money in + money out: one signed amount
+                    if v is not None:
+                        rec[m.target_field] = (rec.get(m.target_field) or 0) + v
+                    else:
+                        rec.setdefault(m.target_field, None)
+                else:
+                    rec[m.target_field] = v
             derive(table, rec)
             rec["id"] = unique_id(con, run_id, table, rec.get("id") or f"{file_id}:{row_no}",
                                   file_id, row_no, problems)

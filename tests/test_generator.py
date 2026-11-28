@@ -86,7 +86,7 @@ def test_folder_layout_and_answer_file_outside_packages(out):
         folder = out / "format1" / f"handover_{pkg}"
         names = {p.name for p in folder.iterdir()}
         assert names == {"landlords.csv", "tenants.csv", "properties.csv", "tenancies.csv",
-                         "deposits.csv", "ledger.csv", "balances.csv", "notes"}
+                         "deposits.csv", "ledger.csv", "balances.csv", "client_balances.csv", "notes"}
         assert {p.name for p in (folder / "notes").iterdir()} == {
             "handover_email.txt", "landlord_notes.txt", "property_notes.txt"}
         assert not list(folder.rglob("answers*"))
@@ -165,7 +165,8 @@ def test_package_b_has_one_broken_row(out, answers):
 
 def test_every_planted_error_is_present(answers):
     counts = {int(k): v for k, v in answers["planted_count"].items()}
-    assert counts == {1: 3, 2: 2, 3: 3, 4: 3, 5: 4, 6: 1, 7: 2, 8: 2, 9: 1, 10: 2, 11: 1, 12: 1}
+    assert counts == {1: 3, 2: 2, 3: 3, 4: 3, 5: 4, 6: 1, 7: 2, 8: 2, 9: 1, 10: 2, 11: 1, 12: 1,
+                      13: 1, 14: 1, 15: 1, 16: 1}
 
 
 def test_planted_refs_exist(out, answers):
@@ -313,3 +314,42 @@ def test_emails_use_reserved_domains(out):
         for r in read(out, name):
             if r[col].strip():
                 assert re.search(r"@([a-z0-9-]+\.)*example\.(com|org|net)$", r[col].strip().lower())
+
+
+
+# --- errors 13 to 16 (added 2026-11-28) -----------------------------------------------
+
+def test_13_one_landlord_is_overdrawn_and_the_bank_still_reconciles(out, answers):
+    [p] = [p for p in answers["planted"] if p["error"] == 13]
+    ll = p["records"][0].split(":")[1]
+    rows = read(out, "ledger.csv")
+    held = sum(pence(r["Amount"]) for r in rows if r["Landlord Ref"] == ll
+               and r["Type"] in ("Rent Receipt", "Management Fee", "Landlord Payment"))
+    assert held == -p["overdrawn_pence"] == -30000
+    bank = pence(read(out, "balances.csv")[0]["Closing Balance"])
+    assert sum(pence(r["Amount"]) for r in rows) == bank
+
+
+def test_14_one_report_line_is_120_above_the_ledger(out, answers):
+    [p] = [p for p in answers["planted"] if p["error"] == 14]
+    ll = p["records"][0].split(":")[1]
+    report = {r["Landlord Ref"]: pence(r["Client Balance"]) for r in read(out, "client_balances.csv")}
+    assert report[ll] - p["ledger_pence"] == 12000
+
+
+def test_15_one_deposit_has_no_registration(out, answers):
+    [p] = [p for p in answers["planted"] if p["error"] == 15]
+    d = p["records"][0].split(":")[1]
+    rows = {r["Deposit Ref"]: r for r in read(out, "deposits.csv")}
+    assert rows[d]["Scheme Reference"] == ""
+    assert sum(1 for r in rows.values() if r["Scheme Reference"] == "") == 1
+
+
+def test_16_format2_has_debit_credit_columns_and_a_total_row(tmp_path):
+    assert main(["--format", "format2", "--out", str(tmp_path)]) == 0
+    with open(tmp_path / "format2" / "handover_A" / "transactions.csv", newline="") as f:
+        rows = list(csv.DictReader(f))
+    total, body = rows[-1], rows[:-1]
+    assert total["txn_id"] == "TOTAL"
+    assert all((r["paid_in"] == "") != (r["paid_out"] == "") for r in body)
+    assert pence(total["paid_in"]) == sum(pence(r["paid_in"]) for r in body if r["paid_in"])

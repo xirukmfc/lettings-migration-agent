@@ -93,6 +93,14 @@ class Balance:
 
 
 @dataclass
+class ClientBalance:
+    """One line of the old system's client ledger report: what it holds for a landlord."""
+    landlord_ref: str
+    statement_date: date
+    balance: int                 # pence
+
+
+@dataclass
 class Dataset:
     landlords: list[Landlord]
     properties: list[Property]
@@ -104,3 +112,4 @@ class Dataset:
     notes: dict[str, str]                   # file name -> text
     registry: dict
     answers: dict = field(default_factory=dict)
+    client_balances: dict[str, list[ClientBalance]] = field(default_factory=dict)  # package -> report

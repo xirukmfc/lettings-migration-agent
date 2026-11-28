@@ -107,6 +107,7 @@ def test_ledger_tools_are_read_only_and_filter(generated):
     orphans = led.query(unallocated=True)
     assert len(orphans) == 1 and orphans[0]["amount_pence"] == 25000 and "description" not in orphans[0]
     assert led.sum(unallocated=True) == {"count": 1, "sum_pence": 25000}
-    assert led.sum(no_tenancy=True)["count"] == 605      # fees and landlord payments have no tenancy
-    assert led.sum()["sum_pence"] == 24790500 and led.balances()[0]["closing_balance_pence"] == 24765500
+    assert led.sum(no_tenancy=True)["count"] == 606      # fees and landlord payments have no tenancy
+    bank = led.balances()[0]["closing_balance_pence"]
+    assert led.sum()["sum_pence"] == bank + 25000
     assert con.total_changes == before

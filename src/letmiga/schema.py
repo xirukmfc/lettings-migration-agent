@@ -42,6 +42,8 @@ TABLES: dict[str, dict[str, str]] = {
     },
     # statement_date: added 2026-11-28 so the money gate compares a comparable period
     "balances": {"id": "ref", "account": "text", "statement_date": "date", "closing_balance": "pence"},
+    # the old system's client ledger report (SPEC §4, added 2026-11-28): what it holds per landlord
+    "client_balances": {"id": "ref", "client_id": "ref", "statement_date": "date", "balance": "pence"},
 }
 
 # SPEC §6 Mapper code check "required fields are covered": a file that fills a table must
@@ -55,6 +57,7 @@ REQUIRED: dict[str, tuple[str, ...]] = {
     "deposits": ("tenancy_id", "amount"),
     "ledger": ("entry_date", "amount"),
     "balances": ("closing_balance",),
+    "client_balances": ("client_id", "balance"),
 }
 
 # Which ref field points at which table. SPEC §4. Used to re-point links when records
@@ -67,6 +70,7 @@ REFERENCES: dict[tuple[str, str], str] = {
     ("tenancy_tenants", "tenant_id"): "tenants",
     ("deposits", "tenancy_id"): "tenancies",
     ("ledger", "tenancy_id"): "tenancies",
+    ("client_balances", "client_id"): "landlords",
 }
 
 SQL_TYPE = {"pence": "INTEGER", "bool": "INTEGER"}  # everything else is TEXT

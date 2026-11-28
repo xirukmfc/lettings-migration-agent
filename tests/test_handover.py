@@ -143,5 +143,7 @@ def test_handover_over_http_to_a_real_sandbox(generated, sandbox_url):
     assert res.status == "done"
     with urllib.request.urlopen(sandbox_url + "/summary") as r:
         summary = json.loads(r.read())
-    assert summary["runs"]["run-0001"]["records"]["landlords"] == 57
+    # 57 landlords after merges; L-001 (overdrawn) and L-002 (report differs) go as review tasks
+    assert summary["runs"]["run-0001"]["records"]["landlords"] == 55
+    assert summary["runs"]["run-0001"]["records"]["opening_balances"] > 0
     assert summary["runs"]["run-0001"]["review_tasks"] == res.handover["tasks_sent"]

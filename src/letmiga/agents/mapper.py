@@ -20,6 +20,7 @@ TRANSFORM_HELP = {
     "date_iso": "year-month-day date, checked",
     "pounds_to_pence": "pounds (with or without £, commas) to integer pence",
     "weekly_to_monthly": "weekly pounds to monthly pence (x 52 / 12)",
+    "negative_pounds_to_pence": "a money-out column written as a positive figure, to negative pence",
 }
 MAX_SAMPLE = 20
 
@@ -71,12 +72,16 @@ def rent_period(answer: dict) -> list[str]:
 
 
 def shared_targets(answer: dict) -> list[str]:
-    """Two columns may not fill one field: the second would overwrite the first."""
+    """Two columns may not fill one field: the second would overwrite the first. The one
+    exception is a money field built from a money-in and a money-out column."""
+    from ..normalize import signed_targets
+    signed = signed_targets(answer.get("mappings", []))
     by_target: dict[str, list[str]] = {}
     for m in answer.get("mappings", []):
         by_target.setdefault(m["target"], []).append(m["source_field"])
     return [f"target {t} is filled by {len(set(s))} columns ({', '.join(sorted(set(s)))}): keep the one that holds it"
-            for t, s in by_target.items() if len(set(s)) > 1]
+            " (or, for money in and money out, use pounds_to_pence and negative_pounds_to_pence)"
+            for t, s in by_target.items() if len(set(s)) > 1 and t not in signed]
 
 
 def validate_format(answer) -> list[str]:

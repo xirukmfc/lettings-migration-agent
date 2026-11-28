@@ -716,13 +716,14 @@ def test_deposit_mismatch_end_to_end_flags_both_records_changes_nothing(tmp_path
         "t.csv": {"file_kind": "tenancies", "mappings": [
             M("Ref", "tenancies.id"), M("Deposit", "tenancies.deposit_amount", "pounds_to_pence")]},
         "d.csv": {"file_kind": "deposits", "mappings": [
-            M("Ref", "deposits.id"), M("Tenancy", "deposits.tenancy_id"), M("Amount", "deposits.amount", "pounds_to_pence")]},
+            M("Ref", "deposits.id"), M("Tenancy", "deposits.tenancy_id"), M("Amount", "deposits.amount", "pounds_to_pence"),
+            M("Reg", "deposits.registration_no")]},
         "e.csv": {"file_kind": "ledger", "mappings": [
             M("Ref", "ledger.id"), M("Date", "ledger.entry_date", "date_dmy"), M("Tenancy", "ledger.tenancy_id"),
             M("Type", "ledger.entry_type"), M("Amount", "ledger.amount", "pounds_to_pence")]},
         "b.csv": MAPS["b.csv"],
     }
-    files = {"t.csv": "Ref,Deposit\nT-1,1500.00\n", "d.csv": "Ref,Tenancy,Amount\nD-1,T-1,1450.00\n",
+    files = {"t.csv": "Ref,Deposit\nT-1,1500.00\n", "d.csv": "Ref,Tenancy,Amount,Reg\nD-1,T-1,1450.00,TDS-123456\n",
              "e.csv": "Ref,Date,Tenancy,Type,Amount\nE1,01/05/2026,T-1,Deposit Received,1450.00\n",
              "b.csv": "Date,Balance\n01/05/2026,1450.00\n"}
     for n, t in files.items():

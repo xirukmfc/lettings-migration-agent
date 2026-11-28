@@ -150,7 +150,7 @@ def test_identity_agent_proposes_and_rules_decide(generated):
     con, res = run_with_identity(generated, CaseModel())
     assert res.status == "done"
     agents = dict(con.execute("SELECT agent, COUNT(*) FROM proposals GROUP BY 1").fetchall())
-    assert agents == {"identity": 19, "rules": 2}        # register cases stay with code
+    assert agents == {"identity": 19, "rules": 5}        # register and client money cases stay with code
     by_type = {}
     for _, t, s in res.cases:
         by_type.setdefault(t, set()).add(s)
