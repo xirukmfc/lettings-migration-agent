@@ -582,6 +582,7 @@ def run(con, run_id: str, registry=None) -> list[Finding]:
         "SELECT * FROM norm_deposits WHERE run_id = ? ORDER BY id", (run_id,))]
     report = [dict(r) for r in con.execute(
         "SELECT * FROM norm_client_balances WHERE run_id = ? ORDER BY id", (run_id,))]
+    from . import our_data
     from .facts import linked_facts
     facts = linked_facts(con, run_id)
     dupes = duplicate_landlords(landlords)
@@ -594,4 +595,7 @@ def run(con, run_id: str, registry=None) -> list[Finding]:
             + client_money(ledger, report, export_date(con, run_id))
             + unprotected_deposits(deposits)
             + (company_findings(landlords, registry) + epc_findings(properties, registry, export_date(con, run_id))
-               if registry is not None else []), unread_documents(con, run_id))
+               if registry is not None else [])
+            + our_data.findings(landlords, tenants, properties, our_data.load_snapshot(con, run_id),
+                                export_date(con, run_id)),   # SPEC §9 Our existing data
+            unread_documents(con, run_id))

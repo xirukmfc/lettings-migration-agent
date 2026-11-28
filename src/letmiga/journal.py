@@ -9,6 +9,8 @@ Ops:
   repoint    a ref field of target record changes from old_value to new_value
   set_field  a field of target record changes from old_value to new_value
   create     a new record; new_value holds all its fields, incl. source_file and source_row
+  link       target record is one of ours (SPEC §9): new_value = {our_id, version, matched_by};
+             nothing in the record changes
 """
 
 import json

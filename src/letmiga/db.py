@@ -116,7 +116,7 @@ CREATE TABLE IF NOT EXISTS proposals (
     case_id      TEXT NOT NULL,
     agent        TEXT NOT NULL,
     model        TEXT,
-    action       TEXT NOT NULL CHECK (action IN ('merge', 'keep_separate', 'set_field', 'split', 'flag')),
+    action       TEXT NOT NULL CHECK (action IN ('merge', 'keep_separate', 'set_field', 'split', 'flag', 'link')),
     payload      TEXT,
     rationale    TEXT,
     rule_applied TEXT,
@@ -157,6 +157,29 @@ CREATE TABLE IF NOT EXISTS id_map (
     source_table TEXT NOT NULL,
     source_id    TEXT NOT NULL,
     target_id    TEXT NOT NULL,
+    PRIMARY KEY (run_id, source_table, source_id)
+);
+
+-- SPEC §9 Our existing data. The snapshot of our data the checks compared against: read once
+-- in phase 3, read-only after load, like the raw layer.
+CREATE TABLE IF NOT EXISTS our_snapshot (
+    run_id     TEXT NOT NULL REFERENCES runs(run_id),
+    table_name TEXT NOT NULL,
+    our_id     TEXT NOT NULL,
+    data       TEXT NOT NULL,
+    version    INTEGER NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (run_id, table_name, our_id)
+);
+
+-- Which staged record is which of ours, built with staging from the journal's 'link' changes.
+CREATE TABLE IF NOT EXISTS our_links (
+    run_id       TEXT NOT NULL,
+    source_table TEXT NOT NULL,
+    source_id    TEXT NOT NULL,
+    our_id       TEXT NOT NULL,
+    version      INTEGER NOT NULL,
+    matched_by   TEXT NOT NULL,
     PRIMARY KEY (run_id, source_table, source_id)
 );
 
@@ -218,7 +241,7 @@ CREATE TABLE IF NOT EXISTS money_gate (
 
 # CLAUDE.md rule 10: raw tables are read-only after load. Inserts stay allowed
 # (that is the load); updates and deletes are refused by the database itself.
-RAW_TABLES = ("raw_files", "raw_rows", "raw_docs")
+RAW_TABLES = ("raw_files", "raw_rows", "raw_docs", "our_snapshot")
 
 
 def _read_only_triggers() -> str:
@@ -296,4 +319,13 @@ def migrate(con: sqlite3.Connection) -> None:
         have = {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
         if col not in have:
             con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {sql_type}")
+    # SPEC §9 Our existing data adds the 'link' action; SQLite cannot widen a CHECK in place,
+    # so an older proposals table is copied into the new shape, rows unchanged.
+    (sql,) = con.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'proposals'").fetchone()
+    if "'link'" not in sql:
+        con.execute("ALTER TABLE proposals RENAME TO proposals_old")
+        con.executescript(SCHEMA[SCHEMA.index("CREATE TABLE IF NOT EXISTS proposals"):
+                                 SCHEMA.index(");", SCHEMA.index("CREATE TABLE IF NOT EXISTS proposals")) + 2])
+        con.execute("INSERT INTO proposals SELECT * FROM proposals_old")
+        con.execute("DROP TABLE proposals_old")
     con.commit()

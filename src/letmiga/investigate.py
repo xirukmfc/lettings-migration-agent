@@ -16,9 +16,20 @@ def choose_survivor(records: list[str], links: dict[str, int]) -> str:
 
 def rules_identity(f: Finding, links: dict[str, int]) -> dict:
     """Stand-in for the Identity agent (SPEC §6 Identity response)."""
+    if f.case_type == "in_ours":  # SPEC §9 Our existing data: a strong key ties it to one of ours
+        return {
+            "action": "link",
+            "records": f.records,
+            "survivor": f.details["our_id"],
+            "changes": [],
+            "rationale": f"same {', '.join(f.strong_keys)} as our {f.details['our_id']}",
+            "evidence": [{"kind": e.kind, "ref": e.ref, "supports": "for"} for e in f.evidence],
+            "confidence": "high",
+            "missing": None,
+        }
     if f.case_type in ("company_not_active", "company_not_found", "epc_expired", "registry_silent",
                        "negative_client_balance", "client_balance_mismatch", "unprotected_deposit",
-                       "document_not_read"):
+                       "document_not_read", "differs_from_ours", "ours_duplicate", "maybe_in_ours"):
         # a register fact the export cannot settle: a person decides (SPEC §11 #11, #12; §7 Registry silent)
         return {
             "action": "flag",

@@ -8,7 +8,7 @@ not change. Most records are our own clients; a few are planted overlaps with th
   fill_empty   same person, our phone is empty                    -> link, fill phone
   name_spelling same email, our name spelled differently          -> link, conflict full_name (newer wins as advice)
   bank_differs same email, different bank details                 -> link, conflict bank (top risk)
-  company      same company number, name written another way      -> link, conflict full_name (ask the register)
+  company      same company number, our name is an older one      -> link, conflict full_name (ask the register)
   shared_email two of ours share the email of one incoming person -> flag: our own duplicate
   look_alike   same name and postcode, no strong key in common    -> identity case, a person decides
   property     same full address and unit                          -> link
@@ -98,8 +98,7 @@ def build_ours(ds, seed: int = C.SEED, addresses: list[Address] | None = None) -
            conflicts={"bank": "top_risk"})
     if companies:
         src = companies[0]
-        name = src.name.replace(" Limited", " Ltd") if src.name.endswith(" Limited") \
-            else src.name.replace(" Ltd", " Limited")
+        name = src.name.split()[0] + " Property Group Ltd"   # renamed since we took them on
         r = landlord(src, full_name=name)
         expect("company", f"landlords:{src.ref}", "link", [r["id"]], conflicts={"full_name": "register"})
     src = pick[7]

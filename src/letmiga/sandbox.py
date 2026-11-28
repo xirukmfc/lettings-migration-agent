@@ -117,6 +117,9 @@ class Store:
         return 200, {"runs": out} | ({"ours": ours} if ours else {})
 
     def handle(self, method: str, path: str, body: dict | None, query: dict | None = None) -> tuple[int, dict]:
+        if "?" in path:  # an in-process caller passes the query in the path, as HTTP does
+            path, qs = path.split("?", 1)
+            query = {k: v[0] for k, v in parse_qs(qs).items()} | (query or {})
         if method == "POST" and path == "/records":
             return self.post_records(body or {})
         if method == "POST" and path == "/review-tasks":

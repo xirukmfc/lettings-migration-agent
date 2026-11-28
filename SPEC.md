@@ -314,9 +314,11 @@ The target already holds our clients. An incoming landlord, tenant or property m
 have. It must join our record, not become a duplicate.
 
 **When.** In phase 3 (Checks). Code reads a snapshot of our data, read-only, and compares
-every incoming record with it. A match gets our ID before anything is written:
-`id_map` (`source_table`, `source_id`) → `target_id` = our ID, plus `matched_by` (the key)
-and `snapshot_version` (the version of our record that was compared).
+every incoming record with it. The snapshot is kept with the run (`our_snapshot`, read-only
+after load). A match gets our ID before anything is written: a journal change `link`, and
+staging builds `our_links` (`source_table`, `source_id`, `our_id`, `version`, `matched_by`)
+from it, so a run revert drops the links too. If our data cannot be read, the run stops:
+without it the export cannot be matched. Built 2026-11-28.
 
 **Rules** (enforced in code, see §7):
 
@@ -349,7 +351,7 @@ to be and why, and a person decides.
 
 | Difference | Result |
 |---|---|
-| Only the format differs (phone spacing, case, postcode spaces) | not a conflict |
+| Only the format differs (phone spacing, case, postcode spaces, `Ltd` / `Limited`) | not a conflict |
 | Ours is empty, theirs is filled | fill ours at import (apply) |
 | Theirs is empty, ours is filled | keep ours, nothing to do |
 | Bank details or payout email differ | flag as top risk: a changed bank account is the classic fraud route; never applied, a person confirms with the client |

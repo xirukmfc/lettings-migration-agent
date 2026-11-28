@@ -33,6 +33,7 @@ def clear(con: sqlite3.Connection, run_id: str) -> None:
     for t in schema.TABLES:
         con.execute(f"DELETE FROM stg_{t} WHERE run_id = ?", (run_id,))
     con.execute("DELETE FROM id_map WHERE run_id = ?", (run_id,))
+    con.execute("DELETE FROM our_links WHERE run_id = ?", (run_id,))
 
 
 def row_flags(con: sqlite3.Connection, run_id: str) -> dict[tuple[str, int], list[str]]:
@@ -93,6 +94,8 @@ def replay(con: sqlite3.Connection, run_id: str, state: dict[str, dict[str, dict
             continue
         if rid not in recs:
             raise JournalMismatch(f"{change_id}: journal changes records that do not exist: {table}:{rid}")
+        if op == "link":  # SPEC §9: the record is one of ours; build() writes our_links
+            continue
         if op == "merge":
             if new not in recs or new == rid:
                 raise JournalMismatch(f"{change_id}: survivor {table}:{new} does not exist")
@@ -150,7 +153,26 @@ def build(con: sqlite3.Connection, run_id: str, unconfirmed_ledger: list[str]) -
                         (run_id, table, rid, survivor))
             merged += 1
         res.clean[table], res.flagged[table], res.merged[table] = clean, flagged, merged
+    write_links(con, run_id, state, absorbed)
     return res
+
+
+def write_links(con: sqlite3.Connection, run_id: str, state: dict[str, dict[str, dict]],
+                absorbed: dict[tuple[str, str], str]) -> None:
+    """SPEC §9 Our existing data: our_links from the journal's 'link' changes. A link of a record
+    merged into another passes to the survivor, unless the survivor has its own."""
+    links: dict[tuple[str, str], dict] = {}
+    for table, rid, new in con.execute(
+            "SELECT target_table, target_id, new_value FROM journal WHERE run_id = ? AND op = 'link' "
+            "ORDER BY change_id", (run_id,)):
+        while (table, rid) in absorbed:
+            rid = absorbed[(table, rid)]
+        if rid in state.get(table, {}):
+            links.setdefault((table, rid), json.loads(new))
+    for (table, rid), v in sorted(links.items()):
+        con.execute("INSERT INTO our_links (run_id, source_table, source_id, our_id, version, matched_by) "
+                    "VALUES (?, ?, ?, ?, ?, ?)", (run_id, table, rid, v["our_id"], v["version"],
+                                                  ", ".join(v["matched_by"])))
 
 
 # --- SPEC §7 conservation check ---------------------------------------------------------

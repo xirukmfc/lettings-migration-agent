@@ -56,6 +56,20 @@ def split(cell: str, names: list[str]) -> Decision:
     return Decision(True, rule, f"cell {cell!r} holds {len(names)} names")
 
 
+def link(records: list[str], strong_keys: list[str], our_id: str | None, survivor: str | None) -> Decision:
+    """SPEC §9 Our existing data: one incoming record, one of ours, a strong key in common -> link.
+    A link writes nothing to our data; what differs is a separate case for a person."""
+    rule = "SPEC §9 Our data"
+    shared = sorted(set(strong_keys) & STRONG_KEYS)
+    if len(records) != 1:
+        return Decision(False, rule, "a link takes exactly one record")
+    if not shared:
+        return Decision(False, rule, "no strong key matches our record")
+    if not our_id or survivor != our_id:
+        return Decision(False, rule, f"proposed {survivor!r}, but the check matched {our_id!r}")
+    return Decision(True, rule, f"same {', '.join(shared)} as our {our_id}")
+
+
 def money_fields() -> set[str]:
     from . import schema
     return {f for fields in schema.TABLES.values() for f, t in fields.items() if t == "pence"}

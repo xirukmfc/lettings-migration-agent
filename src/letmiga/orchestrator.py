@@ -12,7 +12,7 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import checks, facts, handover, intake, investigate, journal, money_gate, normalize, rules, staging
+from . import checks, facts, handover, intake, investigate, journal, money_gate, normalize, our_data, rules, staging
 from .killswitch import Killed
 
 
@@ -204,8 +204,17 @@ def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
 
     # SPEC §3 phases 3 and 4: checks open cases, the investigator proposes.
     check("checks")
+    # SPEC §9 Our existing data: read ours once (GET only) and keep it with the run. Without it
+    # the export cannot be matched, so the run stops rather than risk duplicates of our clients.
+    try:
+        snapshot = our_data.read_snapshot(target) if target is not None else {}
+    except (handover.HandoverFailed, RuntimeError) as e:
+        reason = f"could not read our data: {e}"
+        stop(con, run_id, reason)
+        return RunResult(run_id, "stopped", files, parsed, stop_reason=reason)
     try:
         with con:
+            our_data.save_snapshot(con, run_id, snapshot)
             cases = open_cases(con, run_id, checks.run(con, run_id, registry))
         asked = ask_proposals(con, run_id, cases, identity(con, run_id, registry) if identity else None)
         with con:
@@ -433,7 +442,9 @@ def open_cases(con: sqlite3.Connection, run_id: str, findings: list[checks.Findi
 NOT_FOR_IDENTITY = {"company_not_active", "company_not_found", "epc_expired", "registry_silent",
                     # client money: facts of the ledger, never for an agent to weigh or change
                     "negative_client_balance", "client_balance_mismatch", "unprotected_deposit",
-                    "document_not_read"}
+                    "document_not_read",
+                    # SPEC §9 Our existing data: code links by strong key; doubts go to a person
+                    "in_ours", "differs_from_ours", "ours_duplicate", "maybe_in_ours"}
 
 
 @dataclass
@@ -529,6 +540,8 @@ def decide(con: sqlite3.Connection, run_id: str, proposals: list[Proposal], now:
                 wrong = rules.set_field_mismatch(con, run_id, body["records"][0], body.get("changes", []))
                 if wrong:
                     d = rules.Decision(False, "SPEC §6 code checks", wrong)
+        elif body["action"] == "link":
+            d = rules.link(body["records"], f.strong_keys, f.details.get("our_id"), body.get("survivor"))
         elif body["action"] == "flag":
             d = rules.Decision(False, "SPEC §6 Identity flag", body["rationale"])
         else:
@@ -548,6 +561,12 @@ def decide(con: sqlite3.Connection, run_id: str, proposals: list[Proposal], now:
             outcome, status = "flagged", "flagged"
         elif body["action"] == "merge":
             journal.merge(con, run_id, p.case.case_id, body["records"], body["survivor"], "code", d.rule, now)
+            outcome, status = "applied", "applied"
+        elif body["action"] == "link":
+            table, rid = body["records"][0].split(":", 1)
+            journal.write(con, run_id, p.case.case_id, "link", table, rid, "our_id", None,
+                          {"our_id": f.details["our_id"], "version": f.details["version"],
+                           "matched_by": f.details["matched_by"]}, "code", d.rule, now)
             outcome, status = "applied", "applied"
         elif body["action"] == "split":
             into = next(c["into"] for c in body["changes"] if c.get("field") == "full_name")
