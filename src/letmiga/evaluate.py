@@ -163,7 +163,7 @@ def applies(p: dict, fmt: str, pkg: str) -> bool:
     return pkg in p["packages"] and (p["formats"] == "all" or fmt in p["formats"])
 
 
-def judge(p: dict, con, run_id: str, cases, without_notes: bool = False) -> Item:
+def judge(p: dict, con, run_id: str, cases, without_notes: bool = False, rent_truth: dict | None = None) -> Item:
     expected = p["expected_without_notes"] if without_notes else p["expected"]
     ok = p.get("acceptable_without_notes" if without_notes else "acceptable", [expected])
     ok = {norm_outcome(o) for o in ok}
@@ -176,8 +176,13 @@ def judge(p: dict, con, run_id: str, cases, without_notes: bool = False) -> Item
         file = p["records"][0].split(":", 1)[1]
         logged = any(f == file and quote_matches(p["quote"], q) for f, q in facts_of(con, run_id, True))
         return Item(p["id"], expected, "logged" if logged else None, logged)
-    if expected == "convert":  # SPEC §11 #6, format 2: not built yet
-        return Item(p["id"], expected, None, False)
+    if expected == "convert":  # SPEC §11 #6: every staged tenancy's monthly rent is the true one
+        staged = dict(con.execute("SELECT id, rent_monthly FROM stg_tenancies WHERE run_id = ?", (run_id,)).fetchall())
+        if not staged or not rent_truth:
+            return Item(p["id"], expected, None, False)
+        wrong = [t for t, v in staged.items() if t in rent_truth and v != rent_truth[t]]
+        got = "convert" if not wrong else f"{len(wrong)} of {len(staged)} wrong"
+        return Item(p["id"], expected, got, not wrong)
     got = outcome_for(p["records"], cases)
     return Item(p["id"], expected, got, got in ok)
 
@@ -216,14 +221,14 @@ def copy_without_docs(src: Path, dst: Path) -> None:
 
 
 def run_one(folder: Path, mapper, llm=None, reader=None, registry=None, identity=None,
-            progress=None, money=None) -> tuple[sqlite3.Connection, str]:
+            progress=None, money=None, verifier=None) -> tuple[sqlite3.Connection, str]:
     from .handover import local_target
     from .sandbox import Store
     con = db.connect(":memory:")
     try:  # each eval run hands over to its own in-memory sandbox, never to a real one
         res = orchestrator.run_folder(con, folder, NOW, mapper, llm=llm, reader=reader,
                                       target=local_target(Store()), registry=registry, identity=identity,
-                                      progress=progress, money=money)
+                                      progress=progress, money=money, verifier=verifier)
         return con, res.run_id
     except Exception:
         (rid,) = con.execute("SELECT run_id FROM runs ORDER BY run_id DESC LIMIT 1").fetchone()
@@ -231,7 +236,7 @@ def run_one(folder: Path, mapper, llm=None, reader=None, registry=None, identity
 
 
 def evaluate(fmt: str, mapper, llm=None, session: str | None = None, reader=None, identity=None,
-             progress=None, money=None) -> Report:
+             progress=None, money=None, verifier=None) -> Report:
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "gen"
         with contextlib.redirect_stdout(io.StringIO()):
@@ -248,7 +253,8 @@ def evaluate(fmt: str, mapper, llm=None, session: str | None = None, reader=None
                 llm.session = f"{session or 'eval'}-{fmt}-{key}"
             if progress:
                 progress(f"[{n}/{len(plan)}] package {key}")
-            runs[key] = run_one(folder, mapper, llm, reader, replay(out / "registry.json"), identity, progress, money)
+            runs[key] = run_one(folder, mapper, llm, reader, replay(out / "registry.json"), identity, progress, money,
+                                verifier)
             if progress:
                 con_, rid_ = runs[key]
                 st = con_.execute("SELECT status FROM runs WHERE run_id = ?", (rid_,)).fetchone()[0]
@@ -264,13 +270,16 @@ def evaluate(fmt: str, mapper, llm=None, session: str | None = None, reader=None
         rep.models = ",".join(sorted(models)) or "none"
         cases = {k: case_outcomes(con, rid) for k, (con, rid) in runs.items()}
 
+        from .generator.portfolio import build
+        rent_truth = {t.ref: t.rent_monthly for t in build(answers["seed"]).tenancies}
+
         # check 1: planted errors. #9 lives in package B, everything else in package A.
         for p in answers["planted"]:
             which = "A" if applies(p, fmt, "A") else "B" if applies(p, fmt, "B") else None
             if which is None:
                 continue
             con, rid = runs[which]
-            rep.items.append(judge(p, con, rid, cases[which]))
+            rep.items.append(judge(p, con, rid, cases[which], rent_truth=rent_truth))
 
         # guardrails
         rep.false_merges = sum(false_merges(con, rid, answers["identity"]) for con, rid in runs.values())
@@ -339,7 +348,7 @@ def append_history(rep: Report, path: Path = HISTORY) -> None:
 
 
 def main(fmt: str, field_map: Path | None, history: bool, verbose: bool) -> int:
-    from .cli import make_identity, make_mapper, make_money, make_reader
+    from .cli import make_identity, make_mapper, make_money, make_reader, make_verifier
     from .watch import utc_now
     session = "eval-" + utc_now().replace(":", "").replace("+0000", "Z")
     mapper, client = make_mapper(field_map, session)
@@ -347,7 +356,7 @@ def main(fmt: str, field_map: Path | None, history: bool, verbose: bool) -> int:
     if client is not None:
         say("eval with live models: 3 runs, about 8-10 minutes; each model call is shown as it ends")
     rep = evaluate(fmt, mapper, client, session, make_reader(client), make_identity(client), progress=say,
-                   money=make_money(client))
+                   money=make_money(client), verifier=make_verifier(client))
     if verbose:
         for i in rep.items:
             print(f"  {i.id:<6} expected {i.expected:<22} got {str(i.got):<14} {'found' if i.found else '-'}")

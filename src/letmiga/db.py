@@ -187,6 +187,16 @@ CREATE TABLE IF NOT EXISTS handovers (
     detail       TEXT NOT NULL
 );
 
+-- SPEC §5 Verifier result, one row per run it checked. verdict: ok, revert, error (no usable answer).
+CREATE TABLE IF NOT EXISTS verifications (
+    run_id   TEXT PRIMARY KEY REFERENCES runs(run_id),
+    verdict  TEXT NOT NULL CHECK (verdict IN ('ok', 'revert', 'error')),
+    checked  TEXT NOT NULL,
+    issues   TEXT NOT NULL,
+    reverted TEXT NOT NULL,
+    error    TEXT
+);
+
 -- Money gate result, one row per run. SPEC §7 Reconciliation; added 2026-11-28 for the report.
 -- as_of / ledger / bank / difference are for the first statement date that fails, else the last one.
 CREATE TABLE IF NOT EXISTS money_gate (

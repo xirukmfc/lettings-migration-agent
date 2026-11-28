@@ -125,7 +125,8 @@ def main(argv: list[str] | None = None) -> int:
         try:
             watch.watch(con, args.inbox, mapper, report, interval=args.interval, settle=args.settle, llm=client,
                         reader=make_reader(client), target=target, killed=killed, registry=reg,
-                        identity=make_identity(client), progress=say, money=make_money(client))
+                        identity=make_identity(client), progress=say, money=make_money(client),
+                        verifier=make_verifier(client))
         except KeyboardInterrupt:
             print("stopped watching")
         return 0
@@ -136,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     res = orchestrator.run_folder(con, args.folder, watch.utc_now(), mapper, llm=client, reader=make_reader(client),
                                   target=target, killed=killed, registry=reg, identity=make_identity(client),
-                                  progress=say, money=make_money(client))
+                                  progress=say, money=make_money(client), verifier=make_verifier(client))
     print(f"db {args.db}")
     return report(res)
 
@@ -171,6 +172,14 @@ def make_money(client):
         return None
     from .agents.money import LLMMoney
     return lambda con, run_id: LLMMoney(client, con, run_id)
+
+
+def make_verifier(client):
+    """The Verifier, made per run: none when offline."""
+    if client is None:
+        return None
+    from .agents.verifier import LLMVerifier
+    return lambda con, run_id: LLMVerifier(client, con, run_id)
 
 
 def make_reader(client):

@@ -62,7 +62,7 @@ def save_calls(con: sqlite3.Connection, run_id: str, calls) -> None:
 def run_folder(con: sqlite3.Connection, folder: Path, now: str,
                mapper: normalize.MapperFn | None = None, llm=None, reader=None,
                target: handover.Target | None = None, killed=lambda: False, registry=None,
-               identity=None, progress=None, money=None) -> RunResult:
+               identity=None, progress=None, money=None, verifier=None) -> RunResult:
     """Process one handover folder; see `_run_folder`. `progress(line)`, if given, hears each
     phase as it starts and each model call as it ends, so a person sees the run move. `identity(con, run_id, registry)` makes the
     Identity agent for the run; without it the code stand-in proposes. SPEC §8 kill switch: looked at before
@@ -71,7 +71,8 @@ def run_folder(con: sqlite3.Connection, folder: Path, now: str,
     if llm is not None:
         llm.killed = killed
     try:
-        res = _run_folder(con, folder, now, mapper, llm, reader, target, killed, registry, identity, progress, money)
+        res = _run_folder(con, folder, now, mapper, llm, reader, target, killed, registry, identity, progress, money,
+                          verifier)
     except Killed as e:
         row = con.execute("SELECT run_id FROM runs ORDER BY run_id DESC LIMIT 1").fetchone()
         if row is None:
@@ -113,7 +114,7 @@ def read_docs(con: sqlite3.Connection, run_id: str, reader) -> facts.ReadResult:
 def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
                 mapper: normalize.MapperFn | None = None, llm=None, reader=None,
                 target: handover.Target | None = None, killed=lambda: False, registry=None,
-                identity=None, progress=None, money=None) -> RunResult:
+                identity=None, progress=None, money=None, verifier=None) -> RunResult:
     """Process one handover folder. `now` is passed in (CLAUDE.md rule 17).
 
     Without a mapper the run stops after intake: it is never 'done' without the money gate."""
@@ -251,6 +252,23 @@ def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
     except Exception as e:
         stop(con, run_id, f"staging failed: {type(e).__name__}: {e}")
         raise
+
+    # SPEC §5 Verifier: once after writing, before the handover. It can only undo a change
+    # (the case goes to a person); it can never add one.
+    if cons.ok and verifier is not None:
+        check("verification")
+        answer, todo, err = verifier(con, run_id).review(cons.line())   # model call: no write open
+        try:
+            with con:
+                if apply_verdict(con, run_id, answer, todo, err):
+                    staged = staging.build(con, run_id, gate.unconfirmed)
+                    cons = staging.conservation(con, run_id)
+        except Killed:
+            raise
+        except Exception as e:
+            stop(con, run_id, f"verification failed: {type(e).__name__}: {e}")
+            raise
+
     if not cons.ok:
         reason = f"conservation check failed: {cons.line()}, lost {len(cons.lost)} rows, " \
                  f"table mismatch {cons.table_mismatch}"
@@ -280,6 +298,45 @@ def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
     with con:
         con.execute("UPDATE runs SET status = 'done' WHERE run_id = ?", (run_id,))
     return RunResult(run_id, "done", files, parsed, gate, None, staged, cons, case_list(con, run_id))
+
+
+def apply_verdict(con: sqlite3.Connection, run_id: str, answer: dict | None, todo: list[dict],
+                  error: str | None) -> list[str]:
+    """SPEC §6 Verifier: an `unjustified` change is reverted and its records flagged. Here a
+    change is its case's decision, so the case's journal rows go and the case is flagged.
+    Returns the case ids reverted. Caller owns the transaction."""
+    by_change = {t["change_id"]: t["case_id"] for t in todo}
+    issues = list((answer or {}).get("issues", []))
+    reverted: list[str] = []
+    checked = (answer or {}).get("checked", [])
+    seen = set()
+    for c in checked:
+        cid = by_change.get(c["change_id"])
+        if cid is None:
+            issues.append(f"{c['change_id']} is not one of the changes to check")
+            continue
+        seen.add(c["change_id"])
+        if c["finding"] != "unjustified" or cid in reverted:
+            continue
+        con.execute("DELETE FROM journal WHERE run_id = ? AND case_id = ?", (run_id, cid))
+        con.execute("UPDATE cases SET status = 'flagged' WHERE run_id = ? AND case_id = ?", (run_id, cid))
+        con.execute("UPDATE proposals SET outcome = 'reverted' WHERE run_id = ? AND case_id = ? AND outcome = 'applied'",
+                    (run_id, cid))
+        (n,) = con.execute("SELECT COUNT(*) FROM proposals WHERE run_id = ?", (run_id,)).fetchone()
+        con.execute("""INSERT INTO proposals (run_id, proposal_id, case_id, agent, model, action, payload, rationale,
+                                              rule_applied, outcome)
+                       VALUES (?, ?, ?, 'verifier', NULL, 'flag', ?, ?, ?, 'flagged')""",
+                    (run_id, f"P-{n + 1:04d}", cid, json.dumps(c), c.get("note") or "",
+                     f"SPEC §6 Verifier: unjustified: {c.get('note') or 'no note'}"))
+        reverted.append(cid)
+    missed = [t["change_id"] for t in todo if t["change_id"] not in seen]
+    if missed and answer is not None:
+        issues.append("not checked: " + ", ".join(missed))
+    verdict = "error" if answer is None else ("revert" if reverted else "ok")
+    con.execute("INSERT OR REPLACE INTO verifications (run_id, verdict, checked, issues, reverted, error) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (run_id, verdict, json.dumps(checked), json.dumps(issues), json.dumps(reverted), error))
+    return reverted
 
 
 def save_handover(con: sqlite3.Connection, run_id: str, target: handover.Target, status: str,

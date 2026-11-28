@@ -84,7 +84,16 @@ def run_state(con, run_id: str) -> dict | None:
         "gate": gate, "staged": staged, "conservation": conservation,
         "handover": one(con, "SELECT * FROM handovers WHERE run_id = ?", (run_id,)),
         "facts": facts, "attempts": attempts,
+        "verification": _verification(con, run_id),
     }
+
+
+def _verification(con, run_id: str) -> dict | None:
+    v = one(con, "SELECT * FROM verifications WHERE run_id = ?", (run_id,))
+    if v:
+        for k in ("checked", "issues", "reverted"):
+            v[k] = json.loads(v[k])
+    return v
 
 
 def case_list(con, run_id: str) -> list[dict]:
