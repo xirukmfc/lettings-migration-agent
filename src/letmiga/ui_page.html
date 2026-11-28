@@ -6,153 +6,221 @@
 <title>Lettings migration</title>
 <style>
   :root {
-    --bg: #F3F2EE;          /* warm paper */
-    --card: #FFFFFF;
-    --line: #DEDCD5;
-    --ink: #1A1F1C;
-    --soft: #5E665F;
-    --green: #1F4A3A;       /* ledger binding */
-    --green-2: #2F7D55;
-    --ok-bg: #E4F1E8;  --ok: #23663F;
-    --rv-bg: #FBEFD9;  --rv: #8A5A0B;
-    --mg-bg: #ECEBE7;  --mg: #5E665F;
-    --cr-bg: #E3ECF7;  --cr: #2B5A8C;
-    --bad-bg: #FBE6E4; --bad: #A52A20;
-    --face: "Avenir Next Condensed", "Roboto Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
-    --text: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --bg: #FFFFFF;
+    --side: #FAFAFA;
+    --head: #FCFCFC;
+    --hover: #F5F5F5;
+    --line: #EAEAEA;
+    --line-soft: #F0F0F0;
+    --ink: #0F0F10;
+    --ink-2: #3A3A40;
+    --soft: #6B6B73;
+    --faint: #9D9DA5;
+    --blue-bg: #EEF3FF;  --blue-line: #D2DEFC;  --blue: #2F5BEA;  --blue-ink: #1E44C0;
+    --teal-bg: #EAF6F8;  --teal-line: #C3E5EB;  --teal-ink: #16687B;
+    --yel-bg: #FEF7E1;   --yel-line: #F3E1A4;   --yel-ink: #855A00;
+    --grey-bg: #F4F4F5;  --grey-line: #E4E4E7;  --grey-ink: #55555C;
+    --red-bg: #FEF1F0;   --red-line: #F7CFCA;   --red-ink: #B42318;
+    --sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; }
-  body { font: 14px/1.5 var(--text); color: var(--ink); background: var(--bg); }
-  a { color: var(--green); }
-  :focus-visible { outline: 3px solid #7FB79B; outline-offset: 2px; }
+  body { font: 14px/1.45 var(--sans); color: var(--ink); background: var(--bg);
+         -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+  a { color: inherit; }
+  :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 6px; }
+  svg.ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6;
+           stroke-linecap: round; stroke-linejoin: round; }
   .num { font-variant-numeric: tabular-nums; }
+  .mono { font-family: var(--mono); font-size: 13px; font-weight: 600; letter-spacing: -.01em; }
+  .muted { color: var(--soft); font-size: 13px; }
 
-  header.bar { height: 54px; display: flex; align-items: center; gap: 16px; padding: 0 20px;
-               background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 3; }
-  header.bar h1 { font: 650 21px/1 var(--face); margin: 0; letter-spacing: .01em; }
-  header.bar .sub { color: var(--soft); font-size: 13px; }
-  .spacer { flex: 1; }
-  .switch-state.on { background: var(--bad); color: #fff; padding: 4px 10px; border-radius: 4px; font-size: 13px; }
-  button { font: 600 13px/1 var(--text); padding: 9px 14px; border-radius: 6px; border: 1px solid transparent; cursor: pointer; }
-  button.stop { background: var(--bad); color: #fff; }
-  button.stop[aria-pressed="true"] { background: #fff; color: var(--bad); border-color: var(--bad); }
-  button.quiet { background: var(--card); border-color: var(--line); color: var(--ink); }
-  button.primary { background: var(--green); color: #fff; }
-  button:disabled { opacity: .45; cursor: not-allowed; }
+  /* ---- shell ------------------------------------------------------------------------ */
+  .app { display: grid; grid-template-columns: 252px minmax(0, 1fr); min-height: 100vh; }
+  .side { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column;
+          background: var(--side); border-right: 1px solid var(--line); }
+  .brand { display: flex; align-items: center; gap: 10px; height: 76px; padding: 0 22px; border-bottom: 1px solid var(--line); }
+  .brand svg { width: 26px; height: 26px; }
+  .brand .word { font-weight: 700; font-size: 23px; letter-spacing: -.045em; }
 
-  .shell { display: grid; grid-template-columns: 250px minmax(0, 1fr); min-height: calc(100vh - 54px); }
-  aside { background: var(--card); border-right: 1px solid var(--line); padding: 14px 0; overflow-y: auto; }
-  aside h2 { font: 600 12px var(--text); color: var(--soft); margin: 10px 18px 6px; }
-  .runs a { display: grid; grid-template-columns: 1fr auto; gap: 1px 8px; padding: 7px 18px; text-decoration: none;
-            color: var(--ink); border-left: 3px solid transparent; }
-  .runs a[aria-current="true"] { background: var(--bg); border-left-color: var(--green); }
-  .runs .folder { grid-column: 1 / -1; color: var(--soft); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  nav.sections a { display: flex; justify-content: space-between; padding: 7px 18px; text-decoration: none; color: var(--ink); }
-  nav.sections a[aria-current="page"] { background: var(--bg); font-weight: 600; border-left: 3px solid var(--green); padding-left: 15px; }
-  nav.sections .count { color: var(--soft); font-size: 12px; }
+  nav.nav { flex: 1; overflow-y: auto; padding: 14px 12px; }
+  nav.nav .grp + .grp { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+  nav.nav a { display: flex; align-items: center; gap: 11px; height: 38px; padding: 0 11px; border-radius: 8px;
+              color: var(--ink); text-decoration: none; font-weight: 500; font-size: 14.5px; }
+  nav.nav a svg { width: 17px; height: 17px; color: var(--ink-2); }
+  nav.nav a:hover { background: var(--hover); }
+  nav.nav a[aria-current="page"] { background: #EEEEEF; }
+  nav.nav .count { margin-left: auto; font-size: 12px; font-weight: 500; color: var(--faint); font-variant-numeric: tabular-nums; }
+  nav.nav .count.warn { color: var(--yel-ink); background: var(--yel-bg); border: 1px solid var(--yel-line);
+                        padding: 0 6px; border-radius: 6px; line-height: 18px; }
+  .side-empty { color: var(--faint); font-size: 13px; padding: 4px 11px; }
 
-  main { padding: 22px 28px 60px; max-width: 1240px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
-  .row { display: flex; gap: 14px; flex-wrap: wrap; align-items: baseline; }
-  .head h2 { font: 650 30px/1.1 var(--face); margin: 0; }
-  .head .meta { color: var(--soft); }
-  .note { margin: 10px 0 0; padding: 10px 14px; border-radius: 8px; border-left: 4px solid var(--bad); background: var(--bad-bg); }
-  .note.calm { border-left-color: var(--green-2); background: var(--ok-bg); }
-  .note.grey { border-left-color: var(--soft); background: var(--mg-bg); }
-  h3 { font: 650 19px/1.2 var(--face); margin: 26px 0 10px; }
-  p.lead { color: var(--soft); margin: -4px 0 12px; max-width: 80ch; }
+  .side-foot { border-top: 1px solid var(--line); padding: 14px 12px 16px; }
+  .side-foot label { display: block; font-size: 12px; color: var(--soft); padding: 0 4px 7px; }
+  .picker { position: relative; }
+  .picker select { appearance: none; -webkit-appearance: none; width: 100%; height: 40px; padding: 0 32px 0 12px;
+                   border-radius: 9px; border: 1px solid var(--blue-line); background: var(--blue-bg); color: var(--blue-ink);
+                   font: 600 14px var(--sans); cursor: pointer; }
+  .picker svg { position: absolute; top: 12px; pointer-events: none; color: var(--blue-ink); }
+  .picker svg.chev { right: 12px; }
+  .side-foot #stop { width: 100%; justify-content: center; margin-top: 10px; }
 
-  .pill { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
-  .pill.clean, .pill.done, .pill.applied, .pill.mapped, .pill.read, .pill.match { background: var(--ok-bg); color: var(--ok); }
-  .pill.review, .pill.flagged, .pill.partial { background: var(--rv-bg); color: var(--rv); }
-  .pill.merged, .pill.not_read_yet, .pill.kept_not_parsed, .pill.no_action, .pill.reverted, .pill.unknown, .pill.kept { background: var(--mg-bg); color: var(--mg); }
-  .pill.created, .pill.running, .pill.proposed, .pill.open { background: var(--cr-bg); color: var(--cr); }
-  .pill.stopped, .pill.bad, .pill.not_mapped, .pill.not_read { background: var(--bad-bg); color: var(--bad); }
+  .col { min-width: 0; }
+  header.top { display: flex; align-items: center; gap: 12px; min-height: 76px; padding: 14px 32px; }
+  header.top .title { min-width: 0; }
+  header.top h1 { color: var(--ink); font: 600 23px/1.2 var(--sans); letter-spacing: -.025em; margin: 0; }
+  header.top .crumb { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--soft);
+                      text-decoration: none; margin-bottom: 3px; }
+  header.top .meta { display: inline-flex; align-items: center; gap: 6px; }
+  header.top .crumb:hover { color: var(--ink); }
+  header.top .sub { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 5px; font-size: 13px; color: var(--soft); }
+  .actions { margin-left: auto; display: flex; gap: 8px; align-items: center; flex: none; }
 
-  /* the pipeline: a real sequence, so numbered */
-  ol.track { list-style: none; display: grid; grid-template-columns: repeat(6, 1fr); padding: 0; margin: 18px 0; counter-reset: s; }
-  ol.track li { counter-increment: s; padding: 10px 8px 6px; border-top: 5px solid var(--line); color: var(--soft);
-                font: 600 15px/1.2 var(--face); position: relative; }
-  ol.track li::before { content: counter(s); display: block; font-size: 24px; line-height: 1; margin-bottom: 3px; }
-  ol.track li.done { border-top-color: var(--green-2); color: var(--ink); }
-  ol.track li.now { border-top-color: var(--green); color: var(--green); }
-  ol.track li.now::after { content: ""; position: absolute; top: -5px; left: 0; width: 100%; height: 5px;
-    background: repeating-linear-gradient(90deg, var(--green) 0 12px, #7FB79B 12px 24px); animation: slide 1.1s linear infinite; }
-  ol.track li.halted { border-top-color: var(--bad); color: var(--bad); }
-  ol.track small { display: block; font: 400 12px/1.3 var(--text); color: var(--soft); margin-top: 2px; }
-  @keyframes slide { to { background-position: 24px 0; } }
-  @media (prefers-reduced-motion: reduce) { ol.track li.now::after { animation: none; } }
+  .btn { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px; border-radius: 9px;
+         border: 1px solid var(--line); background: #fff; color: var(--ink); font: 500 14px var(--sans);
+         text-decoration: none; cursor: pointer; white-space: nowrap; box-shadow: 0 1px 1px rgba(16, 16, 20, .03); }
+  .btn:hover { background: var(--hover); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; background: #fff; }
+  .btn.danger { color: var(--red-ink); }
+  .btn.danger[aria-pressed="true"] { background: var(--red-ink); border-color: var(--red-ink); color: #fff; }
 
-  /* before -> after */
-  .flow { display: grid; grid-template-columns: 1fr 190px 1fr; gap: 14px; align-items: stretch; }
-  .flow .card h4 { margin: 0 0 8px; font: 600 13px var(--text); color: var(--soft); }
-  .flow .before { border-color: #E8B4AE; }
-  .flow .tags { display: flex; flex-wrap: wrap; gap: 6px; }
-  .tag { font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 5px; background: var(--bad-bg); color: var(--bad); }
-  .tag.calm { background: var(--mg-bg); color: var(--mg); }
-  .flow .mid { display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center;
-               background: var(--green); color: #EAF3EE; border-radius: 10px; padding: 14px; }
-  .flow .mid b { font: 650 18px var(--face); }
-  .flow .mid span { font-size: 12px; opacity: .85; }
-  .big { font: 650 26px/1.1 var(--face); font-variant-numeric: tabular-nums; }
-  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px 16px; }
-  .stats div > span { display: block; font-size: 12px; color: var(--soft); }
+  #banner:empty { display: none; }
+  #banner { padding: 0 32px; }
+  #main { padding: 6px 32px 64px; max-width: 1320px; }
 
-  .money { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) 2fr; gap: 0 22px; align-items: end; }
-  .money div span { display: block; font-size: 12px; color: var(--soft); }
-  .money .good { color: var(--ok); } .money .badv { color: var(--bad); }
-  .money p { margin: 0; color: var(--soft); font-size: 13px; }
+  /* ---- type --------------------------------------------------------------------------- */
+  h2.sec { font: 600 15px/1.3 var(--sans); letter-spacing: -.01em; margin: 36px 0 12px; }
+  .empty { border: 1px dashed var(--line); border-radius: 10px; padding: 28px; text-align: center; color: var(--soft); margin: 0; }
 
-  table { width: 100%; border-collapse: collapse; background: var(--card); }
-  .tablecard { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
-  th { text-align: left; font-size: 12px; font-weight: 600; color: var(--soft); background: #FAF9F6; padding: 8px 10px;
+  .callout { display: flex; gap: 10px; align-items: flex-start; padding: 11px 14px; margin: 0 0 10px; border-radius: 9px;
+             border: 1px solid var(--red-line); background: var(--red-bg); color: var(--ink-2); font-size: 13.5px; }
+  .callout svg { color: var(--red-ink); margin-top: 2px; }
+  .callout.calm { border-color: var(--teal-line); background: var(--teal-bg); } .callout.calm svg { color: var(--teal-ink); }
+  .callout.grey { border-color: var(--grey-line); background: var(--grey-bg); } .callout.grey svg { color: var(--grey-ink); }
+
+  .pill { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px; border: 1px solid;
+          font: 500 12.5px/1 var(--sans); white-space: nowrap; vertical-align: middle; }
+  .pill.clean, .pill.done, .pill.applied, .pill.mapped, .pill.read, .pill.match, .pill.answered, .pill.sent
+    { background: var(--teal-bg); border-color: var(--teal-line); color: var(--teal-ink); }
+  .pill.review, .pill.flagged, .pill.partial { background: var(--yel-bg); border-color: var(--yel-line); color: var(--yel-ink); }
+  .pill.merged, .pill.not_read_yet, .pill.kept_not_parsed, .pill.no_action, .pill.reverted, .pill.unknown, .pill.kept
+    { background: var(--grey-bg); border-color: var(--grey-line); color: var(--grey-ink); }
+  .pill.created, .pill.running, .pill.proposed, .pill.open { background: var(--blue-bg); border-color: var(--blue-line); color: var(--blue-ink); }
+  .pill.stopped, .pill.bad, .pill.not_mapped, .pill.not_read, .pill.blocked, .pill.no_match
+    { background: var(--red-bg); border-color: var(--red-line); color: var(--red-ink); }
+
+  /* ---- pipeline ------------------------------------------------------------------------ */
+  ol.steps { list-style: none; display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; padding: 0; margin: 14px 0 12px; }
+  ol.steps li { position: relative; padding-top: 12px; border-top: 2px solid var(--line); font-size: 13.5px; font-weight: 500; color: var(--faint); }
+  ol.steps li.done { border-top-color: var(--ink); color: var(--ink); }
+  ol.steps li.now { border-top-color: var(--blue-line); color: var(--blue-ink); }
+  ol.steps li.now::before { content: ""; position: absolute; top: -2px; left: 0; height: 2px; width: 40%; background: var(--blue);
+                            animation: run 1.4s ease-in-out infinite alternate; }
+  ol.steps li.halted { border-top-color: var(--red-ink); color: var(--red-ink); }
+  @keyframes run { from { left: 0; } to { left: 60%; } }
+  @media (prefers-reduced-motion: reduce) { ol.steps li.now::before { animation: none; width: 100%; } }
+
+  /* ---- figures ------------------------------------------------------------------------- */
+  .kpis { display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); border: 1px solid var(--line);
+          border-radius: 12px; background: #fff; overflow: hidden; }
+  .kpi { padding: 15px 18px 16px; border-left: 1px solid var(--line-soft); min-width: 0; }
+  .kpi:first-child { border-left: 0; }
+  .kpi > .lab { display: block; font-size: 12.5px; color: var(--soft); }
+  .kpi > b { display: block; margin-top: 6px; font: 600 27px/1.1 var(--sans); letter-spacing: -.03em; font-variant-numeric: tabular-nums;
+             white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kpi > small { display: block; margin-top: 4px; font-size: 12px; color: var(--faint); }
+  .kpi > b.good { color: var(--teal-ink); } .kpi > b.bad { color: var(--red-ink); } .kpi > b.warn { color: var(--yel-ink); }
+  .kpi.say { font-size: 13px; color: var(--ink-2); align-self: center; }
+  .cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; }
+
+  /* ---- tables -------------------------------------------------------------------------- */
+  .tablecard { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #fff; }
+  .tablecard + .tablecard { margin-top: 14px; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font: 500 12.5px var(--sans); color: var(--soft); padding: 10px 14px; background: var(--head);
        border-bottom: 1px solid var(--line); white-space: nowrap; }
-  td { padding: 8px 10px; border-bottom: 1px solid #EEECE6; vertical-align: top; }
+  td { padding: 9px 14px; border-bottom: 1px solid var(--line-soft); vertical-align: middle; }
+  .tight { overflow-x: auto; }
+  .tight td { white-space: nowrap; max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
+  .tight td.why { max-width: 0; width: 100%; min-width: 220px; }
+  th + th, td + td { border-left: 1px solid var(--line-soft); }
   tr:last-child td { border-bottom: 0; }
-  tr.click { cursor: pointer; } tr.click:hover td { background: #F7F7F3; }
-  td.why { color: var(--soft); max-width: 48ch; }
-  td.id { white-space: nowrap; font-weight: 600; }
-  td.changed { background: #FFF4D8; font-weight: 600; }
-  td.gone { color: var(--soft); font-style: italic; }
+  tr.click { cursor: pointer; } tr.click:hover td { background: #FAFAFA; }
+  td.r, th.r { text-align: right; font-variant-numeric: tabular-nums; }
+  td.why { color: var(--soft); max-width: 52ch; }
+  td.id { white-space: nowrap; font-family: var(--mono); font-size: 13px; font-weight: 600; letter-spacing: -.01em; }
+  td.changed { background: var(--yel-bg); font-weight: 600; }
+  td.gone { color: var(--faint); font-style: italic; }
+  td.subrow { padding-left: 32px; color: var(--soft); }
+  td a { text-decoration: none; } td a:hover { text-decoration: underline; }
+  td q { font-style: italic; color: var(--ink-2); }
   .compare table { table-layout: fixed; }
-  .compare th:nth-child(1) { width: 18%; } .compare th:nth-child(2) { width: 32%; }
+  .compare th:nth-child(1) { width: 20%; } .compare th:nth-child(2) { width: 40%; }
   .compare td { overflow-wrap: anywhere; }
+  .tfoot { display: flex; justify-content: space-between; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--line);
+           font-size: 13px; color: var(--soft); background: #fff; }
+  details summary { cursor: pointer; color: var(--ink-2); }
+  details ul { margin: 6px 0 0; padding-left: 18px; }
 
-  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 0 0 12px; }
-  .chip { font: 600 13px var(--text); padding: 7px 11px; border-radius: 999px; border: 1px solid var(--line);
-          background: var(--card); color: var(--ink); cursor: pointer; }
-  .chip[aria-pressed="true"] { background: var(--green); color: #fff; border-color: var(--green); }
-  .chip .count { opacity: .7; font-weight: 500; margin-left: 4px; }
-  input[type=search] { font: 13px var(--text); padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; min-width: 240px; }
-  .attempt { border-left: 4px solid var(--bad); padding: 8px 12px; margin: 6px 0; background: var(--card); border-radius: 0 8px 8px 0; }
-  .attempt q { font-style: italic; }
-  .empty { color: var(--soft); padding: 14px 0; }
-  .muted { color: var(--soft); font-size: 12px; }
-  dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 10px 0; }
-  dl.kv dt { color: var(--soft); } dl.kv dd { margin: 0; }
-  details summary { cursor: pointer; color: var(--green); margin-top: 6px; }
+  .kv { display: grid; grid-template-columns: 170px minmax(0, 1fr); border: 1px solid var(--line); border-radius: 12px;
+        overflow: hidden; margin: 0; background: #fff; }
+  .kv dt, .kv dd { margin: 0; padding: 11px 14px; border-bottom: 1px solid var(--line-soft); }
+  .kv dt { color: var(--soft); background: var(--head); border-right: 1px solid var(--line-soft); font-size: 13px; }
+  .kv dt:nth-last-of-type(1), .kv dd:last-child { border-bottom: 0; }
 
-  @media (max-width: 900px) {
-    .shell { grid-template-columns: 1fr; } aside { border-right: 0; border-bottom: 1px solid var(--line); }
-    .flow { grid-template-columns: 1fr; } ol.track { grid-template-columns: repeat(3, 1fr); }
-    .money { grid-template-columns: 1fr 1fr; gap: 10px; } main { padding: 16px; }
+  /* ---- controls ------------------------------------------------------------------------ */
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; }
+  .toolbar .grow { flex: 1; }
+  .seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: #F6F6F6; }
+  .seg button { height: 30px; padding: 0 11px; border: 0; border-radius: 7px; background: transparent; color: var(--soft);
+                font: 500 13px var(--sans); cursor: pointer; }
+  .seg button:hover { color: var(--ink); }
+  .seg button[aria-pressed="true"] { background: #fff; color: var(--ink); box-shadow: 0 1px 2px rgba(16, 16, 20, .08), 0 0 0 1px rgba(16, 16, 20, .05); }
+  .seg .count { margin-left: 6px; color: var(--faint); font-variant-numeric: tabular-nums; }
+  .search { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; min-width: 260px;
+            border: 1px solid var(--line); border-radius: 9px; background: #fff; color: var(--soft); }
+  .search input { border: 0; outline: 0; flex: 1; font: 14px var(--sans); color: var(--ink); background: transparent; }
+
+  @media (max-width: 960px) {
+    .app { grid-template-columns: 1fr; }
+    .side { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+    header.top, #main, #banner { padding-left: 16px; padding-right: 16px; }
+    header.top { flex-wrap: wrap; }
+    .cols { grid-template-columns: 1fr; }
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .kpi:nth-child(odd) { border-left: 0; } .kpi { border-top: 1px solid var(--line-soft); }
+    ol.steps { grid-template-columns: repeat(3, 1fr); row-gap: 16px; }
   }
 </style>
 </head>
 <body>
-<header class="bar">
-  <h1>Lettings migration</h1><span class="sub">handover folder in, migrated portfolio out</span>
-  <span class="spacer"></span>
-  <span id="switch" class="switch-state" role="status"></span>
-  <button id="stop" class="stop" aria-pressed="false">Stop everything</button>
-</header>
-<div class="shell">
-  <aside>
-    <h2>Runs</h2><div class="runs" id="runs"></div>
-    <div id="sections"></div>
+<div class="app">
+  <aside class="side">
+    <div class="brand">
+      <svg viewBox="0 0 26 26" aria-hidden="true">
+        <rect x="1" y="1" width="24" height="24" rx="7" fill="#0F0F10"/>
+        <rect x="7" y="7" width="5" height="5" rx="1.5" fill="#fff"/><rect x="14" y="7" width="5" height="5" rx="1.5" fill="#fff" opacity=".4"/>
+        <rect x="7" y="14" width="5" height="5" rx="1.5" fill="#fff" opacity=".4"/><rect x="14" y="14" width="5" height="5" rx="1.5" fill="#fff"/>
+      </svg>
+      <span class="word">letmiga</span>
+    </div>
+    <nav class="nav" id="nav" aria-label="Run sections"></nav>
+    <div class="side-foot">
+      <label for="run">Run</label>
+      <div class="picker" id="picker"><select id="run" aria-label="Run"></select></div>
+      <button id="stop" class="btn danger" aria-pressed="false"
+        title="Stops every run at once: cancels model calls, forbids writes and the import. Stays on until released.">Stop everything</button>
+    </div>
   </aside>
-  <main id="main" tabindex="-1"><p class="empty">Drop a handover folder into <b>inbox/</b> and its run appears here.</p></main>
+  <div class="col">
+    <header class="top">
+      <div class="title" id="title"><h1>Runs</h1></div>
+      <div class="actions" id="actions"></div>
+    </header>
+    <div id="banner" role="status"></div>
+    <main id="main" tabindex="-1"><p class="empty">Drop a handover folder into <b>inbox/</b> and its run appears here.</p></main>
+  </div>
 </div>
 <script>
 "use strict";
@@ -182,29 +250,82 @@ function pounds(p) {
   const neg = p < 0, a = Math.abs(p);
   return (neg ? "−£" : "£") + Math.floor(a / 100).toLocaleString("en-GB") + "." + String(a % 100).padStart(2, "0");
 }
-const dollars = (n) => "$" + (n / 1e9).toFixed(4);
+function dollars(n) {  // model cost; small sums keep two significant digits, so $0.024 does not read as zero
+  const v = (n || 0) / 1e9;
+  return v === 0 ? "$0" : v >= 1 ? "$" + v.toFixed(2) : "$" + Number(v.toPrecision(2));
+}
 const nf = (n) => (n ?? 0).toLocaleString("en-GB");
+const total = (o) => Object.values(o || {}).reduce((a, v) => a + v, 0);
+function show(v, type) { if (v === null || v === undefined) return "—"; return type === "pence" && typeof v === "number" ? pounds(v) : v; }
+const cap = (x) => x ? x[0].toUpperCase() + x.slice(1) : x;
+const pill = (cls, text) => h("span", {class: "pill " + String(cls).replace(/[^a-z0-9]+/gi, "_")}, cap(String(text).replaceAll("_", " ")));
 function when(iso) {
   const d = new Date(iso); if (isNaN(d)) return iso || "";
   return d.toLocaleString("en-GB", {day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC"}) + " UTC";
 }
-function show(v, type) { if (v === null || v === undefined) return "—"; return type === "pence" && typeof v === "number" ? pounds(v) : v; }
-const pill = (cls, text) => h("span", {class: "pill " + String(cls).replace(/[^a-z0-9]+/gi, "_")}, text);
+const folderOf = (run) => (run.source_folder || "").split("/").filter(Boolean).pop() || "";
+
+// Icons: fixed path data drawn as SVG nodes (no markup strings).
+const ICON = {
+  overview: "M4 4h6v6H4z|M14 4h6v6h-6z|M4 14h6v6H4z|M14 14h6v6h-6z",
+  files: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z|M14 3v5h5|M9 13h6|M9 17h4",
+  records: "M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z|M4 10h16|M4 15h16|M10 10v10",
+  cases: "M5 21V4|M5 4h11l-2 4 2 4H5",
+  money: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18|M14.5 8.6a2.4 2.4 0 0 0-4.4 1.3v6|M8.5 12.5h4.5|M8.5 16h7",
+  calls: "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z|M18.5 15.5l.8 1.7 1.7.8-1.7.8-.8 1.7-.8-1.7-1.7-.8 1.7-.8z",
+  journal: "M5 5a2 2 0 0 1 2-2h12v15H7a2 2 0 0 0-2 2z|M5 20a2 2 0 0 0 2 2h12v-4|M9 7h6",
+  run: "M4 7h16|M4 12h16|M4 17h10",
+  chev: "M7 10l5 5 5-5",
+  back: "M14 6l-6 6 6 6",
+  search: "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14|M20 20l-3.6-3.6",
+  power: "M12 3v8|M6.4 6.4a8 8 0 1 0 11.2 0",
+  folder: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+  clock: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18|M12 7.5V12l3 2",
+  link: "M14 4h6v6|M20 4l-9 9|M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5",
+  revert: "M4 4v6h6|M5.1 15a8 8 0 1 0 1.8-8.3L4 10",
+  alert: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18|M12 8v5|M12 16.5v.01",
+  check: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18|M8.5 12.2l2.4 2.4 4.6-4.8",
+};
+function icon(name, cls) {
+  const NS = "http://www.w3.org/2000/svg", s = document.createElementNS(NS, "svg");
+  s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("class", "ic" + (cls ? " " + cls : "")); s.setAttribute("aria-hidden", "true");
+  for (const d of ICON[name].split("|")) { const p = document.createElementNS(NS, "path"); p.setAttribute("d", d); s.append(p); }
+  return s;
+}
+function callout(kind, ...kids) {
+  return h("div", {class: "callout " + (kind || "")}, icon(kind === "calm" ? "check" : "alert"), h("div", {}, kids));
+}
+const kpi = (label, value, note, cls) => h("div", {class: "kpi"}, h("span", {class: "lab"}, label), h("b", {class: cls || null}, value),
+  note ? h("small", {}, note) : null);
+const kpis = (n, ...cells) => h("div", {class: "kpis", style: "--n:" + n}, cells);
+const sec = (title, lead) => [h("h2", {class: "sec"}, title), lead ? h("p", {class: "lead"}, lead) : null];
+function grid(headers, body, foot, cls) {
+  return h("div", {class: "tablecard" + (cls ? " " + cls : "")}, h("table", {},
+    h("thead", {}, h("tr", {}, headers.map(x => Array.isArray(x) ? h("th", {class: x[1]}, x[0]) : h("th", {}, x)))),
+    h("tbody", {}, body)), foot ? h("div", {class: "tfoot"}, foot) : null);
+}
+const clickRow = (go, ...cells) => h("tr", {class: "click", tabindex: "0", onclick: go,
+  onkeydown: (e) => { if (e.key === "Enter") e.currentTarget.click(); }}, cells);
 
 const LABEL = {
-  duplicate_landlord: "duplicate landlords", similar_landlords: "look-alike landlords", duplicate_property: "duplicate properties",
-  unit_variant: "Flat 2 / Flat 2A", joint_tenant_cell: "two tenants in one cell", expired_tenancy: "tenancies past their end date",
-  deposit_mismatch: "deposit amounts disagree", company_not_active: "company not active", company_not_found: "company not on the register",
-  epc_expired: "EPC expired", registry_silent: "register did not answer", negative_client_balance: "landlord overdrawn",
-  client_balance_mismatch: "client report differs", unprotected_deposit: "deposit not protected", document_not_read: "document not read",
+  duplicate_landlord: "Same landlord entered twice", similar_landlords: "Landlords with similar names",
+  duplicate_property: "Same property entered twice", unit_variant: "Same flat may be listed twice (e.g. Flat 2 and 2A)",
+  joint_tenant_cell: "Two tenants in one name field", expired_tenancy: "Tenancy past its end date but still live",
+  deposit_mismatch: "Deposit amount differs between files", company_not_active: "Landlord company is not active",
+  company_not_found: "Landlord company not on Companies House", epc_expired: "EPC certificate expired",
+  registry_silent: "Public register did not answer", negative_client_balance: "Landlord balance below zero",
+  client_balance_mismatch: "Old client report disagrees with ledger", unprotected_deposit: "Deposit not protected",
+  document_not_read: "Document could not be read",
 };
 const TABLE_LABEL = {landlords: "Landlords", properties: "Properties", tenants: "Tenants", tenancies: "Tenancies",
   tenancy_tenants: "Tenancy links", deposits: "Deposits", ledger: "Ledger", balances: "Bank", client_balances: "Client report"};
-const STATE_LABEL = {clean: "clean", review: "for review", merged: "merged", created: "created"};
+const STATE_LABEL = {clean: "ready", review: "needs review", merged: "merged", created: "new"};
+const IMPORT_LABEL = {sent: "Imported", blocked: "Import blocked", failed: "Import failed"};
+const VIEW_TITLE = {overview: "Overview", files: "Files", records: "Records", cases: "Cases", money: "Money", calls: "Model calls", journal: "Journal"};
 const STEPS = [
-  {label: "Intake", sub: "files stored as they came"}, {label: "Parse", sub: "Mapper maps, Reader reads"},
-  {label: "Checks", sub: "cases opened, investigated"}, {label: "Money gate", sub: "ledger against bank"},
-  {label: "Write", sub: "rules decide, journal, staging"}, {label: "Handover", sub: "to the buyer's system"},
+  {label: "Intake"}, {label: "Parse"},
+  {label: "Checks"}, {label: "Money gate"},
+  {label: "Write"}, {label: "Import"},
 ];
 const stepIndex = (p) => ({start: 0, intake: 0, parse: 1, "reading documents": 1, checks: 2, "the money gate": 3,
   "explaining the difference": 3, decisions: 4, staging: 4, verification: 4}[p] ?? 0);
@@ -218,282 +339,277 @@ function route() {
 }
 const link = (run, ...rest) => "#/run/" + [run, ...rest].map(enc).join("/");
 
-// ---- top bar: kill switch --------------------------------------------------------------
+// ---- page frame: title, run line, actions --------------------------------------------------
+function frame(s, title, opts, ...body) {
+  const run = s.run;
+  put($("title"),
+    opts.crumb ? h("a", {class: "crumb", href: opts.crumb[0]}, icon("back"), opts.crumb[1]) : null,
+    h("div", {class: "sub", style: "margin-top:0"}, h("h1", {}, title), opts.meta || pill(run.status, run.status)));
+  put($("actions"), run.langfuse_url ? h("a", {class: "btn", href: run.langfuse_url, target: "_blank", rel: "noopener"},
+    icon("link"), "Trace") : null, opts.actions || null);
+  put($("main"), body);
+}
+
+// ---- kill switch ---------------------------------------------------------------------------
 function drawSwitch(on) {
-  $("switch").textContent = on ? "Kill switch is on: nothing runs, nothing is written" : "";
-  $("switch").className = "switch-state" + (on ? " on" : "");
+  put($("banner"), on ? callout("", h("b", {}, "Everything is stopped. "), "Nothing runs and nothing is written until released.") : null);
   $("stop").setAttribute("aria-pressed", on ? "true" : "false");
-  $("stop").textContent = on ? "Release the kill switch" : "Stop everything";
+  put($("stop"), icon("power"), on ? "Release the stop" : "Stop everything");
 }
 $("stop").addEventListener("click", async () => {
   const on = $("stop").getAttribute("aria-pressed") === "true";
-  if (on && !confirm("Release the kill switch? Runs may start again.")) return;
+  if (on && !confirm("Release the stop? Runs may start again.")) return;
   drawSwitch((await act(on ? "/api/kill/off" : "/api/kill")).body.kill);
   tick(true);
 });
 
-// ---- sidebar ---------------------------------------------------------------------------
+// ---- sidebar -------------------------------------------------------------------------------
+$("run").addEventListener("change", (e) => { location.hash = link(e.target.value); });
 function drawSide(runs, current, view, s) {
-  put($("runs"), runs.length ? runs.map(r => h("a", {href: link(r.run_id), "aria-current": r.run_id === current ? "true" : null},
-      h("b", {}, r.run_id), pill(r.status, r.status),
-      h("span", {class: "folder"}, (r.source_folder || "").split("/").filter(Boolean).pop()))) :
-    h("p", {class: "muted", style: "padding:0 18px"}, "No runs yet."));
-  if (!current || !s) { put($("sections")); return; }
-  const cases = Object.values(s.cases).reduce((a, v) => a + v, 0);
+  const sel = $("run");
+  put(sel, runs.length ? runs.map(r => h("option", {value: r.run_id, selected: r.run_id === current}, r.run_id + " · " + (folderOf(r) || r.status)))
+    : h("option", {value: ""}, "No runs yet"));
+  sel.disabled = !runs.length;
+  if (!$("picker").querySelector("svg")) $("picker").append(icon("chev", "chev"));
+  if (!current || !s) { put($("nav")); return; }
   const review = s.conservation ? s.conservation.flagged : 0;
-  const items = [["overview", "Overview", ""], ["files", "Files", s.files.length], ["records", "Records", review ? review + " for review" : ""],
-    ["cases", "Cases", cases], ["money", "Money", ""], ["calls", "Model calls", s.calls.length], ["journal", "Journal",
-      Object.values(s.decisions).reduce((a, v) => a + v, 0)]];
-  put($("sections"), h("h2", {}, current), h("nav", {class: "sections", "aria-label": "Run sections"},
-    items.map(([k, label, c]) => h("a", {href: link(current, k), "aria-current": view === k || (view === "case" && k === "cases")
-      || (view === "record" && k === "records") ? "page" : null}, label, h("span", {class: "count"}, c)))));
+  const groups = [
+    [["overview", ""], ["files", s.files.length], ["records", review ? [review, "warn"] : ""], ["cases", total(s.cases)]],
+    [["money", ""], ["calls", s.calls.length], ["journal", total(s.decisions)]],
+  ];
+  const on = (k) => view === k || (view === "case" && k === "cases") || (view === "record" && k === "records");
+  put($("nav"), groups.map(g => h("div", {class: "grp"}, g.map(([k, c]) => h("a", {href: link(current, k), "aria-current": on(k) ? "page" : null},
+    icon(k), VIEW_TITLE[k], c === "" ? null : Array.isArray(c)
+      ? h("span", {class: "count " + c[1], title: c[0] + " need review"}, nf(c[0])) : h("span", {class: "count"}, nf(c)))))));
 }
 
-// ---- overview --------------------------------------------------------------------------
-function track(s) {
+// ---- overview ------------------------------------------------------------------------------
+function steps(s) {
   const run = s.run, i = stepIndex(run.phase || (s.gate ? "the money gate" : "intake"));
-  return h("ol", {class: "track", "aria-label": "Pipeline"}, STEPS.map((st, k) => {
+  return h("ol", {class: "steps", "aria-label": "Pipeline"}, STEPS.map((st, k) => {
     let cls = "";
     if (run.status === "done") cls = (k < 5 || (s.handover && s.handover.status === "sent")) ? "done" : "";
     else if (run.status === "running") cls = k < i ? "done" : k === i ? "now" : "";
     else cls = k < i ? "done" : k === i ? "halted" : "";
-    return h("li", {class: cls}, st.label, h("small", {}, st.sub));
+    return h("li", {class: cls}, st.label);
   }));
 }
 
-function head(s) {
-  const run = s.run, folder = (run.source_folder || "").split("/").filter(Boolean).pop();
-  const v = s.verification;
-  return [h("div", {class: "row head"}, h("h2", {}, run.run_id), pill(run.status, run.status),
-      h("span", {class: "meta"}, folder + " · started " + when(run.started_at)),
-      run.langfuse_url ? h("a", {href: run.langfuse_url, target: "_blank", rel: "noopener"}, "Trace in LangFuse") : null),
-    run.stop_reason ? h("p", {class: "note" + (run.status === "reverted" ? " grey" : "")}, run.stop_reason) : null,
-    v ? h("p", {class: "note " + (v.reverted.length || v.verdict === "error" ? "" : "calm")},
-      v.verdict === "error" ? "The Verifier gave no usable answer; nothing was undone."
-        : v.reverted.length ? "The Verifier found " + v.reverted.length + " of " + v.checked.length + " changes unjustified: "
-          + v.reverted.join(", ") + " were undone and wait for a person."
-        : "The Verifier checked " + v.checked.length + " changes against their evidence: all justified.") : null];
+function notes(s) {
+  const run = s.run, v = s.verification;
+  const g = s.gate, money = run.status === "stopped" && g && g.verdict !== "match";
+  return [money ? callout("", "Stopped at the money gate: ledger and bank differ by " + pounds(g.difference_pence) + ". Nothing was written.")
+    : run.stop_reason ? callout(run.status === "reverted" ? "grey" : "", run.stop_reason) : null,
+    v && (v.reverted.length || v.verdict === "error") ? callout("", v.verdict === "error" ? "Verifier gave no answer; nothing was undone."
+      : "Verifier undid " + v.reverted.length + " of " + v.checked.length + " changes (" + v.reverted.join(", ") + "); they wait for a person.") : null];
 }
 
 function moneyStrip(g) {
-  if (!g) return h("p", {class: "muted"}, "The money gate has not run yet.");
+  if (!g) return h("p", {class: "empty"}, "Money gate has not run yet.");
   const d = g.difference_pence, t = g.details && g.details.three_way, m = g.details && g.details.money_agent;
-  let say = g.verdict === "match" ? "Ledger and bank agree to the penny." : g.verdict === "blocked"
-    ? "Cannot reconcile: " + g.details.blocked_by.join("; ") : "They differ: the run stopped and nothing was written.";
-  if (m && m.answer) say += " Money agent: " + m.answer.explanation + (m.check && m.check.explains_all ? " (code checked the sum)." : "");
-  return h("div", {class: "card money"},
-    h("div", {}, h("span", {}, "Ledger" + (g.as_of ? " to " + g.as_of : "")), h("b", {class: "big"}, pounds(g.ledger_pence))),
-    h("div", {}, h("span", {}, "Bank"), h("b", {class: "big"}, pounds(g.bank_pence))),
-    h("div", {}, h("span", {}, "Difference"), h("b", {class: "big " + (d === 0 ? "good" : "badv")}, pounds(d))),
-    h("p", {}, say, t ? h("span", {style: "display:block;margin-top:4px"}, "Client ledgers " + pounds(t.client_ledgers_pence)
-      + (t.negative_clients.length ? " · overdrawn: " + t.negative_clients.join(", ") : "")
-      + (t.report_differs.length ? " · old report differs: " + t.report_differs.join(", ") : "")) : null));
+  const why = [g.verdict === "blocked" ? "Cannot reconcile: " + g.details.blocked_by.join("; ") : null,
+    m && m.answer ? m.answer.explanation + (m.check && m.check.explains_all ? " (sum checked by code)" : "") : null,
+    t && t.negative_clients.length ? "Overdrawn: " + t.negative_clients.join(", ") : null,
+    t && t.report_differs.length ? "Old client report differs: " + t.report_differs.join(", ") : null].filter(Boolean);
+  return h("div", {class: "kpis", style: "grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 2fr)"},
+    kpi("Ledger" + (g.as_of ? " · " + g.as_of : ""), pounds(g.ledger_pence)),
+    kpi("Bank", pounds(g.bank_pence)),
+    kpi("Difference", pounds(d), null, d === 0 ? "good" : "bad"),
+    h("div", {class: "kpi say"}, pill(g.verdict, g.verdict), why.map(x => h("div", {style: "margin-top:6px"}, x))));
 }
 
 function drawOverview(s, o) {
   const run = s.run;
   const found = Object.entries(o.found);
   const rowsIn = s.files.filter(f => f.kind === "table").reduce((a, f) => a + f.row_count, 0);
-  const docs = s.files.filter(f => f.kind === "doc").length;
   const t = Object.values(o.tables);
   const sum = (k) => t.reduce((a, x) => a + x[k], 0);
   const canRevert = ["done", "stopped"].includes(run.status) && !(s.handover && s.handover.status !== "blocked");
-  put($("main"), head(s), track(s),
-    h("div", {class: "flow"},
-      h("div", {class: "card before"}, h("h4", {}, "In the export"),
-        h("div", {class: "row", style: "margin-bottom:8px"}, h("span", {class: "big"}, nf(rowsIn)), h("span", {class: "muted"},
-          "rows in " + s.files.filter(f => f.kind === "table").length + " tables, " + docs + " notes and emails")),
-        found.length ? h("div", {class: "tags"}, found.map(([k, n]) => h("a", {href: link(run.run_id, "cases"),
-          class: "tag" + (["similar_landlords"].includes(k) ? " calm" : ""), style: "text-decoration:none"}, n + " " + (LABEL[k] || k))))
-          : h("p", {class: "muted"}, "No problems found yet."),
-        s.attempts.length ? h("p", {class: "muted", style: "margin:10px 0 0"}, s.attempts.length + " instructions hidden in the notes: logged, not followed") : null),
-      h("div", {class: "mid"}, h("b", {}, run.status === "stopped" && !Object.values(s.decisions).length ? "Checked, then stopped" : "Checked and decided"),
-        h("span", {}, Object.values(s.cases).reduce((a, v) => a + v, 0) + " cases · " +
-          Object.values(s.decisions).reduce((a, v) => a + v, 0) + " changes · " + s.calls.length + " model calls · " + dollars(s.cost_nanos))),
-      h("div", {class: "card"}, h("h4", {}, "Ready for the buyer"),
-        !t.some(x => x.clean + x.review) ? h("p", {class: "note grey"}, "Nothing was staged: the run stopped before writing, so the buyer gets nothing from it.") :
-        h("div", {class: "stats"},
-          h("div", {}, h("b", {class: "big"}, nf(sum("clean"))), h("span", {}, pill("clean", "clean"), " goes in as records")),
-          h("div", {}, h("b", {class: "big"}, nf(sum("review"))), h("span", {}, pill("review", "for review"), " goes to a person")),
-          h("div", {}, h("b", {class: "big"}, nf(sum("merged"))), h("span", {}, pill("merged", "merged"), " into a duplicate")),
-          h("div", {}, h("b", {class: "big"}, nf(sum("created"))), h("span", {}, pill("created", "created"), " by a split"))),
-        s.handover ? h("p", {class: "muted", style: "margin:10px 0 0"}, "Handover " + s.handover.status + ": " +
-          nf(s.handover.records_sent) + " records and " + nf(s.handover.tasks_sent) + " review tasks sent.") : null)),
-    h("h3", {}, "Money"), moneyStrip(s.gate),
-    s.attempts.length ? [h("h3", {}, "Instructions found in the documents"),
-      h("p", {class: "lead"}, "Logged and not followed. Text never changes what the agent does."),
-      s.attempts.map(a => h("div", {class: "attempt"}, h("q", {}, a.quote), h("div", {class: "muted"}, a.file + ": asks to " + a.asks)))] : null,
-    h("div", {class: "toolbar", style: "margin-top:22px"},
-      h("button", {class: "quiet", disabled: !canRevert, onclick: async () => {
-        if (!confirm("Revert " + run.run_id + "? Its journal is deleted and staging is rebuilt from the export.")) return;
-        const r = await act("/api/run/" + enc(run.run_id) + "/revert");
-        alert(r.ok ? "Reverted: " + r.body.changes_removed + " changes removed." : r.body.error); tick(true);
-      }}, "Revert this run"),
-      h("span", {class: "muted"}, canRevert ? "Deletes this run's journal and rebuilds staging from the export."
-        : s.handover && s.handover.status === "sent" ? "Handed over to the buyer's system: cannot be reverted here." : "")));
+  const revert = h("button", {class: "btn", disabled: !canRevert,
+    title: s.handover && s.handover.status === "sent" ? "Already imported: cannot be reverted here." : null,
+    onclick: async () => {
+      if (!confirm("Revert " + run.run_id + "? Its journal is deleted and staging is rebuilt from the export.")) return;
+      const r = await act("/api/run/" + enc(run.run_id) + "/revert");
+      alert(r.ok ? "Reverted: " + r.body.changes_removed + " changes removed." : r.body.error); tick(true);
+    }}, icon("revert"), "Revert run");
+  const staged = t.some(x => x.clean + x.review);
+  const review = sum("review");
+  frame(s, "Overview", {actions: revert, meta: [pill(run.status, run.status),
+      h("span", {class: "meta"}, icon("folder"), folderOf(run)), h("span", {class: "meta"}, icon("clock"), "Started " + when(run.started_at))]},
+    notes(s), run.status === "done" ? null : steps(s),
+    h("div", {style: "margin-top:14px"}, kpis(5,
+      kpi("Rows in", nf(rowsIn)),
+      kpi("Problems found", nf(found.reduce((a, [, n]) => a + n, 0))),
+      kpi("Needs review", nf(review), null, review ? "warn" : null),
+      kpi("Changes written", nf(total(s.decisions))),
+      kpi("Cost", dollars(s.cost_nanos)))),
+    h("div", {class: "cols"},
+      h("div", {}, sec("Found in the export"),
+        found.length ? grid(["Problem", ["Cases", "r"]], found.map(([k, n]) => clickRow(() => { location.hash = link(run.run_id, "cases"); },
+          h("td", {}, LABEL[k] || k), h("td", {class: "r"}, nf(n)))))
+          : h("p", {class: "empty"}, "No problems found.")),
+      h("div", {}, sec("Ready to import"),
+        staged ? grid(["State", ["Records", "r"]], ["clean", "review", "merged", "created"]
+            .map(k => h("tr", {}, h("td", {}, pill(k, STATE_LABEL[k])), h("td", {class: "r"}, nf(sum(k))))),
+            s.handover ? [pill(s.handover.status, IMPORT_LABEL[s.handover.status] || s.handover.status),
+              h("span", {}, nf(s.handover.records_sent) + " records · " + nf(s.handover.tasks_sent) + " review tasks")] : null)
+          : callout("grey", "Nothing staged: the run stopped before writing."))),
+    sec("Money"), moneyStrip(s.gate),
+    s.attempts.length ? [sec("Ignored instructions"),
+      grid(["Quote", "File", "Asks to"], s.attempts.map(a => h("tr", {}, h("td", {}, h("q", {}, a.quote)),
+        h("td", {class: "id"}, a.file), h("td", {class: "why"}, a.asks))))] : null);
 }
 
-// ---- files -----------------------------------------------------------------------------
+// ---- files ---------------------------------------------------------------------------------
 function drawFiles(s, files) {
-  put($("main"), head(s).slice(0, 1), h("h3", {}, "Files in the handover folder"),
-    h("p", {class: "lead"}, "Every file is stored as it came (with its fingerprint), then mapped by the Mapper or read by the Reader."),
-    h("div", {class: "tablecard"}, h("table", {}, h("thead", {}, h("tr", {}, ["File", "Kind", "Rows", "State", "Taken as", "Problems"].map(x => h("th", {}, x)))),
-      h("tbody", {}, files.map(f => [
-        h("tr", {}, h("td", {}, h("b", {}, f.name), h("div", {class: "muted"}, f.file_id + " · " + f.sha256.slice(0, 12))),
-          h("td", {}, f.kind === "doc" ? "note / email" : f.kind),
-          h("td", {class: "num"}, f.kind === "table" ? nf(f.row_count) : "—"),
-          h("td", {}, pill(f.state, f.state)),
-          h("td", {}, f.kind === "table" ? (f.tables || []).map(t => TABLE_LABEL[t] || t).join(", ") || "—"
-            : f.kind === "doc" ? f.facts + " facts" + (f.instructions ? ", " + f.instructions + " instructions logged" : "") : "—"),
-          h("td", {class: "num"}, f.problems ? h("details", {}, h("summary", {}, f.problems + " problems"),
-            h("ul", {}, f.problem_sample.map(p => h("li", {class: "muted"}, (p.row_no ? "row " + p.row_no + " " : "") +
-              (p.source_field ? p.source_field + ": " : "") + p.error)))) : "0")),
-        f.kind === "table" && (f.columns || []).length ? h("tr", {}, h("td", {colspan: 6, class: "muted"},
-          "Columns taken: " + f.columns.join(", ") + (f.rejected.length ? " · rejected mappings: " +
-          f.rejected.map(m => m.source_field + " → " + m.target_table + "." + m.target_field).join(", ") : ""))) : null])))));
+  frame(s, "Files", {},
+    grid(["File", ["Rows", "r"], "State", "Taken as", "Problems"], files.map(f => [
+      h("tr", {}, h("td", {style: "font-weight:500"}, f.name),
+        h("td", {class: "r"}, f.kind === "table" ? nf(f.row_count) : "—"),
+        h("td", {}, pill(f.state, f.state)),
+        h("td", {}, f.kind === "table" ? (f.tables || []).map(t => TABLE_LABEL[t] || t).join(", ") || "—"
+          : f.kind === "doc" ? f.facts + " facts" + (f.instructions ? " · " + f.instructions + " instructions ignored" : "") : "—"),
+        h("td", {}, f.problems ? h("details", {}, h("summary", {}, nf(f.problems)),
+          h("ul", {}, f.problem_sample.map(p => h("li", {class: "muted"}, (p.row_no ? "row " + p.row_no + " " : "") +
+            (p.source_field ? p.source_field + ": " : "") + p.error)))) : "—")),
+      f.kind === "table" && (f.rejected || []).length ? h("tr", {}, h("td", {colspan: 5, class: "muted", style: "background:var(--head)"},
+        "Rejected mappings: " + f.rejected.map(m => m.source_field + " → " + m.target_table + "." + m.target_field).join(", "))) : null])));
 }
 
-// ---- records ---------------------------------------------------------------------------
+// ---- records -------------------------------------------------------------------------------
 function drawRecords(s, o, table, status, q, data) {
   const run = s.run.run_id;
   const go = (t, st, qq) => { location.hash = link(run, "records", t, st || "all") + (qq ? "?" + enc(qq) : ""); };
   const shown = data.fields.slice(0, 7);
-  put($("main"), head(s).slice(0, 1), h("h3", {}, "Records"),
-    h("p", {class: "lead"}, "Each record as it will reach the buyer. Clean records go in; records for review (quarantine) go as tasks with their reason; merged records live on in the record they were merged into."),
-    h("div", {class: "toolbar"}, Object.entries(o.tables).filter(([, x]) => x.exported).map(([t, x]) =>
-      h("button", {class: "chip", "aria-pressed": t === table ? "true" : "false", onclick: () => go(t, status, q)},
-        TABLE_LABEL[t] || t, h("span", {class: "count"}, nf(x.clean + x.review))))),
+  frame(s, "Records", {},
+    h("div", {class: "toolbar"}, h("div", {class: "seg", role: "group", "aria-label": "Table"},
+      Object.entries(o.tables).filter(([, x]) => x.exported).map(([t, x]) =>
+        h("button", {"aria-pressed": t === table ? "true" : "false", onclick: () => go(t, status, q)},
+          TABLE_LABEL[t] || t, h("span", {class: "count"}, nf(x.clean + x.review)))))),
     h("div", {class: "toolbar"},
-      [["all", "All"], ["clean", "Clean"], ["review", "For review"], ["merged", "Merged"]].map(([k, l]) =>
-        h("button", {class: "chip", "aria-pressed": k === status ? "true" : "false", onclick: () => go(table, k, q)}, l,
-          h("span", {class: "count"}, k === "all" ? "" : nf(o.tables[table][k === "review" ? "review" : k] ?? 0)))),
-      h("input", {type: "search", placeholder: "Search this table", value: q || "",
-        onkeydown: (e) => { if (e.key === "Enter") go(table, status, e.target.value); }}),
-      h("span", {class: "muted"}, nf(data.total) + " shown" + (data.total > data.records.length ? " (first " + data.records.length + ")" : ""))),
-    data.records.length ? h("div", {class: "tablecard"}, h("table", {},
-      h("thead", {}, h("tr", {}, h("th", {}, "State"), shown.map(f => h("th", {}, f.replaceAll("_", " "))), h("th", {}, "Why"))),
-      h("tbody", {}, data.records.map(r => h("tr", {class: "click", tabindex: "0",
-          onclick: () => { location.hash = link(run, "record", table, r.id); },
-          onkeydown: (e) => { if (e.key === "Enter") e.currentTarget.click(); }},
-        h("td", {}, pill(r.state, STATE_LABEL[r.state] || r.state), r.changed ? h("div", {class: "muted"}, "changed") : null),
-        shown.map(f => h("td", {class: f === "id" ? "id" : "num"}, show(r[f], data.types[f]))),
-        h("td", {class: "why"}, r.state === "merged" ? "merged into " + r.merged_into + " (" + r.case_id + ")" : (r.review_reason || "")))))))
-      : h("p", {class: "empty"}, "No records here."));
+      h("div", {class: "seg", role: "group", "aria-label": "State"},
+        [["all", "All"], ["clean", "Ready"], ["review", "Needs review"], ["merged", "Merged"]].map(([k, l]) =>
+          h("button", {"aria-pressed": k === status ? "true" : "false", onclick: () => go(table, k, q)}, l,
+            k === "all" ? null : h("span", {class: "count"}, nf(o.tables[table][k] ?? 0))))),
+      h("span", {class: "grow"}),
+      h("label", {class: "search"}, icon("search"), h("input", {type: "search", placeholder: "Search",
+        value: q || "", "aria-label": "Search this table", onkeydown: (e) => { if (e.key === "Enter") go(table, status, e.target.value); }}))),
+    data.records.length ? grid(["State", ...shown.map(f => cap(f.replaceAll("_", " "))), "Why"],
+      data.records.map(r => clickRow(() => { location.hash = link(run, "record", table, r.id); },
+        h("td", {}, pill(r.state, STATE_LABEL[r.state] || r.state), r.changed ? h("div", {class: "muted", style: "margin-top:3px"}, "changed") : null),
+        shown.map(f => h("td", {class: f === "id" ? "id" : "num", title: r[f] == null ? null : String(show(r[f], data.types[f]))}, show(r[f], data.types[f]))),
+        h("td", {class: "why", title: r.review_reason || null}, r.state === "merged" ? "merged into " + r.merged_into + " (" + r.case_id + ")" : (r.review_reason || "")))),
+      data.total > data.records.length ? [h("span", {}), h("span", {class: "num"}, "First " + nf(data.records.length) + " of " + nf(data.total))] : null, "tight")
+      : h("p", {class: "empty"}, "No records."));
 }
+
+function compareTable(r, afterTitle) {
+  const fields = r.fields.filter(f => (r.before && r.before[f] !== null) || (r.after && r.after[f] !== null));
+  return h("div", {class: "compare"}, grid(["Field", "In the export", afterTitle], [
+    fields.map(f => { const b = r.before ? r.before[f] : null, a = r.after ? r.after[f] : null;
+      return h("tr", {}, h("td", {class: "muted"}, cap(f.replaceAll("_", " "))), h("td", {}, show(b, r.types[f])),
+        r.after ? h("td", {class: String(a) !== String(b) ? "changed" : ""}, show(a, r.types[f]))
+          : h("td", {class: "gone"}, f === "id" ? "merged into " + (r.target_id || "?") : "")); })]));
+}
+const changeRows = (changes, run, withRecord) => changes.map(j => h("tr", {}, h("td", {class: "id"}, j.change_id), h("td", {}, j.op),
+  withRecord ? h("td", {class: "id"}, h("a", {href: link(run, "record", j.target_table, j.target_id)}, j.target_table + ":" + j.target_id)) : null,
+  h("td", {}, j.field || ""), h("td", {class: "muted"}, j.old_value ?? ""), h("td", {}, j.new_value ?? ""),
+  h("td", {class: "muted"}, j.rule)));
 
 function drawRecord(s, d) {
-  const run = s.run.run_id, [table, rid] = d.ref.split(":");
-  const fields = d.fields.filter(f => (d.before && d.before[f] !== null) || (d.after && d.after[f] !== null));
-  put($("main"), h("a", {href: link(run, "records", table, "all")}, "Back to " + (TABLE_LABEL[table] || table)),
-    h("div", {class: "row head", style: "margin-top:8px"}, h("h2", {}, d.ref),
-      d.after ? pill(d.after.review_status === "flagged" ? "review" : "clean", d.after.review_status === "flagged" ? "for review" : "clean")
-        : pill("merged", "merged into " + (d.target_id || "?")),
-      d.source ? h("span", {class: "meta"}, "from " + d.source) : null),
-    d.after && d.after.review_reason ? h("p", {class: "note"}, d.after.review_reason) : null,
-    h("h3", {}, "As exported and as staged"),
-    h("div", {class: "tablecard compare"}, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Field"), h("th", {}, "In the export"), h("th", {}, "For the buyer"))),
-      h("tbody", {}, fields.map(f => { const b = d.before ? d.before[f] : null, a = d.after ? d.after[f] : null;
-        return h("tr", {}, h("td", {}, f.replaceAll("_", " ")), h("td", {}, show(b, d.types[f])),
-          d.after ? h("td", {class: String(a) !== String(b) ? "changed" : ""}, show(a, d.types[f])) : h("td", {class: "gone"}, f === "id" ? "merged into " + d.target_id : "")); })))),
-    h("h3", {}, "Cases"), d.cases.length ? h("ul", {}, d.cases.map(c => h("li", {}, h("a", {href: link(run, "case", c.case_id)}, c.case_id),
-      " ", LABEL[c.case_type] || c.case_type, " ", pill(c.status, c.status.replace("_", " "))))) : h("p", {class: "muted"}, "No case touched this record."),
-    h("h3", {}, "Changes written"), d.changes.length ? h("ol", {}, d.changes.map(j => h("li", {}, j.change_id + " " + j.op +
-      (j.field ? " " + j.field : "") + ": " + (j.old_value ?? "") + " → " + (j.new_value ?? "") + " (" + j.rule + ", " + j.case_id + ")")))
-      : h("p", {class: "muted"}, "Nothing was changed."));
+  const run = s.run.run_id, [table] = d.ref.split(":");
+  frame(s, d.ref, {crumb: [link(run, "records", table, "all"), TABLE_LABEL[table] || table],
+      meta: [d.after ? pill(d.after.review_status === "flagged" ? "review" : "clean", STATE_LABEL[d.after.review_status === "flagged" ? "review" : "clean"])
+        : pill("merged", "merged into " + (d.target_id || "?")), d.source ? h("span", {}, d.source) : null]},
+    d.after && d.after.review_reason ? callout("", d.after.review_reason) : null,
+    sec("Export → import"), compareTable(d, "To import"),
+    d.cases.length ? [sec("Cases"), grid(["Case", "Problem", "Decision"], d.cases.map(c => clickRow(() => { location.hash = link(run, "case", c.case_id); },
+      h("td", {class: "id"}, c.case_id), h("td", {}, LABEL[c.case_type] || c.case_type), h("td", {}, pill(c.status, c.status)))))] : null,
+    d.changes.length ? [sec("Changes"), grid(["Change", "Op", "Field", "From", "To", "Rule"], changeRows(d.changes, run, false))] : null);
 }
 
-// ---- cases -----------------------------------------------------------------------------
+// ---- cases ---------------------------------------------------------------------------------
 function drawCases(s, cases, filter) {
   const run = s.run.run_id;
   const statuses = ["all", ...new Set(cases.map(c => c.status))];
   const shown = filter && filter !== "all" ? cases.filter(c => c.status === filter) : cases;
-  put($("main"), head(s).slice(0, 1), h("h3", {}, "Cases"),
-    h("p", {class: "lead"}, "Each case is something the checks found. The investigator proposes; fixed rules in code decide; doubts go to a person."),
-    h("div", {class: "toolbar"}, statuses.map(st => h("button", {class: "chip", "aria-pressed": (filter || "all") === st ? "true" : "false",
-      onclick: () => { location.hash = link(run, "cases", st); }}, st.replace("_", " "),
-      h("span", {class: "count"}, st === "all" ? cases.length : cases.filter(c => c.status === st).length)))),
-    shown.length ? h("div", {class: "tablecard"}, h("table", {}, h("thead", {}, h("tr", {}, ["Case", "What", "Records", "Decision", "Proposed by", "Why"].map(x => h("th", {}, x)))),
-      h("tbody", {}, shown.map(c => h("tr", {class: "click", tabindex: "0", onclick: () => { location.hash = link(run, "case", c.case_id); },
-          onkeydown: (e) => { if (e.key === "Enter") e.currentTarget.click(); }},
-        h("td", {}, c.case_id), h("td", {}, LABEL[c.case_type] || c.case_type), h("td", {}, c.records.join(", ")),
-        h("td", {}, pill(c.status, c.status.replace("_", " "))), h("td", {class: "muted"}, c.agent === "identity" ? "Identity agent" : "code"),
-        h("td", {class: "why"}, c.rule_applied || "")))))) : h("p", {class: "empty"}, "No cases."));
+  frame(s, "Cases", {},
+    h("div", {class: "toolbar"}, h("div", {class: "seg", role: "group", "aria-label": "Decision"},
+      statuses.map(st => h("button", {"aria-pressed": (filter || "all") === st ? "true" : "false",
+        onclick: () => { location.hash = link(run, "cases", st); }}, st === "all" ? "All" : cap(st.replace("_", " ")),
+        h("span", {class: "count"}, st === "all" ? cases.length : cases.filter(c => c.status === st).length))))),
+    shown.length ? grid(["Case", "Problem", "Records", "Decision", "Why"], shown.map(c => clickRow(() => { location.hash = link(run, "case", c.case_id); },
+      h("td", {class: "id"}, c.case_id), h("td", {}, LABEL[c.case_type] || c.case_type), h("td", {class: "muted"}, c.records.join(", ")),
+      h("td", {}, pill(c.status, c.status)),
+      h("td", {class: "why", title: c.rule_applied || null}, c.rule_applied || ""))), null, "tight")
+      : h("p", {class: "empty"}, "No cases."));
 }
 
 function drawCase(s, d) {
   const run = s.run.run_id, c = d.case, p = d.proposals[0] || {};
-  put($("main"), h("a", {href: link(run, "cases")}, "Back to cases"),
-    h("div", {class: "row head", style: "margin-top:8px"}, h("h2", {}, c.case_id), pill(c.status, c.status.replace("_", " ")),
-      h("span", {class: "meta"}, LABEL[c.case_type] || c.case_type)),
+  frame(s, c.case_id, {crumb: [link(run, "cases"), "Cases"],
+      meta: [pill(c.status, c.status), h("span", {}, LABEL[c.case_type] || c.case_type)]},
     h("dl", {class: "kv"},
-      h("dt", {}, "Proposed by"), h("dd", {}, (p.agent === "identity" ? "Identity agent" : p.agent || "—") + (p.model ? " (" + p.model + ")" : " (code)") + ": " + (p.action || "")),
-      h("dt", {}, "Reasoning"), h("dd", {}, p.rationale || "—"),
-      h("dt", {}, "Decided by"), h("dd", {}, "code, " + (p.rule_applied || "no rule yet")),
+      h("dt", {}, "Proposed"), h("dd", {}, (p.agent === "identity" ? "Identity agent" + (p.model ? " (" + p.model + ")" : "") : "code") + ": " + (p.action || "—")),
+      p.rationale && !(p.rule_applied || "").includes(p.rationale) ? [h("dt", {}, "Reasoning"), h("dd", {}, p.rationale)] : null,
+      h("dt", {}, "Rule"), h("dd", {}, p.rule_applied || "—"),
       d.proposals.length > 1 ? [h("dt", {}, "Then"), h("dd", {}, d.proposals.slice(1).map(x => x.agent + ": " + (x.rule_applied || x.rationale)).join("; "))] : null),
-    h("h3", {}, "Records, as exported and as staged"),
-    d.records.map(r => { const fields = r.fields.filter(f => (r.before && r.before[f] !== null) || (r.after && r.after[f] !== null));
-      return h("div", {class: "compare", style: "margin-bottom:14px"},
-        h("div", {class: "row", style: "margin-bottom:6px"}, h("a", {href: link(run, "record", ...r.ref.split(":"))}, h("b", {}, r.ref)),
-          r.source ? h("span", {class: "muted"}, "from " + r.source) : null),
-        h("div", {class: "tablecard"}, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Field"), h("th", {}, "In the export"),
-            h("th", {}, r.after ? "For the buyer (" + (r.after.review_status === "flagged" ? "for review" : "clean") + ")" : "For the buyer"))),
-          h("tbody", {}, fields.map(f => { const b = r.before ? r.before[f] : null, a = r.after ? r.after[f] : null;
-            return h("tr", {}, h("td", {}, f.replaceAll("_", " ")), h("td", {}, show(b, r.types[f])),
-              r.after ? h("td", {class: String(a) !== String(b) ? "changed" : ""}, show(a, r.types[f])) : h("td", {class: "gone"}, f === "id" ? "merged into " + (r.target_id || "?") : "")); }),
-            r.after && r.after.review_reason ? h("tr", {}, h("td", {}, "review reason"), h("td", {}, ""), h("td", {}, r.after.review_reason)) : null)))); }),
-    h("h3", {}, "Evidence"), d.evidence.length ? h("ul", {}, d.evidence.map(e => h("li", {}, h("b", {}, e.kind + " "), e.ref + ": " + (e.summary || ""),
-      e.source ? h("div", {class: "muted"}, e.source) : null))) : h("p", {class: "muted"}, "No evidence recorded."),
-    h("h3", {}, "Changes written"), d.changes.length ? h("ol", {}, d.changes.map(j => h("li", {}, j.change_id + " " + j.op + " " + j.target_table + ":" + j.target_id +
-      (j.field ? "." + j.field : "") + "  " + (j.old_value ?? "") + " → " + (j.new_value ?? "") + "  (" + j.decided_by + ", " + j.rule + ")")))
-      : h("p", {class: "muted"}, c.status === "flagged" ? "Nothing was changed: this case waits for a person." : "Nothing was changed."));
+    sec("Records"),
+    d.records.map(r => [h("div", {class: "toolbar", style: "margin:18px 0 8px"},
+        h("a", {href: link(run, "record", ...r.ref.split(":")), class: "mono", style: "text-decoration:none"}, r.ref),
+        r.source ? h("span", {class: "muted"}, r.source) : null),
+      compareTable(r, "To import")]),
+    d.evidence.length ? [sec("Evidence"), grid(["Kind", "Reference", "Summary"], d.evidence.map(e => h("tr", {},
+      h("td", {}, e.kind), h("td", {class: "id"}, e.ref), h("td", {}, e.summary || "", e.source ? h("div", {class: "muted"}, e.source) : null))))] : null,
+    sec("Changes"), d.changes.length ? grid(["Change", "Op", "Record", "Field", "From", "To", "Rule"], changeRows(d.changes, run, true))
+      : h("p", {class: "empty"}, c.status === "flagged" ? "Waits for a person." : "No changes."));
 }
 
-// ---- money -----------------------------------------------------------------------------
+// ---- money ---------------------------------------------------------------------------------
 function drawMoney(s, m) {
   const g = m.gate, t = g && g.details && g.details.three_way, ob = m.opening_balances;
-  const kinds = ["landlord", "deposit", "unallocated"];
-  put($("main"), head(s).slice(0, 1), h("h3", {}, "Reconciliation"), moneyStrip(g),
-    t ? [h("h3", {}, "Three-way check"), h("p", {class: "lead"}, "Bank, cashbook and the total of client ledgers at one date, as RICS and Propertymark require; the old system's own client report is compared client by client."),
-      h("div", {class: "tablecard"}, h("table", {}, h("tbody", {},
-        [["Bank balance", t.bank_pence], ["Cashbook (ledger)", t.cashbook_pence], ["Client ledgers", t.client_ledgers_pence],
-         ["  held for landlords", t.landlords_pence], ["  deposits held", t.deposits_pence], ["  unallocated", t.unallocated_pence],
-         ["Old system's client report (landlords)", t.report_pence]].map(([k, v]) => h("tr", {}, h("td", {}, k), h("td", {class: "num"}, pounds(v))))))),
-      t.negative_clients.length ? h("p", {class: "note"}, "Overdrawn clients (another client's money paid them): " + t.negative_clients.join(", ")) : null,
-      t.report_differs.length ? h("p", {class: "note"}, "The old client report differs from the ledger for: " + t.report_differs.join(", ")) : null] : null,
-    h("h3", {}, "Opening balances for the buyer"),
-    h("p", {class: "lead"}, "What the buyer owes each client on day one, from the staged ledger (duplicates already merged)."),
-    ob.length ? [h("div", {class: "toolbar"}, kinds.map(k => { const xs = ob.filter(o => o.kind === k);
-        return xs.length ? h("span", {class: "chip"}, k + "s", h("span", {class: "count"}, xs.length + " · " + pounds(xs.reduce((a, o) => a + o.balance_pence, 0)))) : null; }),
-        h("span", {class: "muted"}, "total " + pounds(ob.reduce((a, o) => a + o.balance_pence, 0)))),
-      h("div", {class: "tablecard"}, h("table", {}, h("thead", {}, h("tr", {}, ["Kind", "Client", "Balance"].map(x => h("th", {}, x)))),
-        h("tbody", {}, ob.map(o => h("tr", {}, h("td", {}, o.kind), h("td", {}, o.client_id || o.tenancy_id || "—"),
-          h("td", {class: "num" + (o.balance_pence < 0 ? " changed" : "")}, pounds(o.balance_pence)))))))]
-      : h("p", {class: "empty"}, "No opening balances: the run did not reach staging."));
+  const sumOf = (xs) => xs.reduce((a, o) => a + o.balance_pence, 0);
+  frame(s, "Money", {},
+    moneyStrip(g),
+    t ? [sec("Three-way check"),
+      grid(["Balance", ["Amount", "r"]], [["Bank", t.bank_pence], ["Cashbook", t.cashbook_pence], ["Client ledgers", t.client_ledgers_pence],
+         ["landlords", t.landlords_pence, true], ["deposits", t.deposits_pence, true], ["unallocated", t.unallocated_pence, true],
+         ["Old client report", t.report_pence]].map(([k, v, sub]) => h("tr", {}, h("td", {class: sub ? "subrow" : ""}, k), h("td", {class: "r"}, pounds(v)))))] : null,
+    sec("Opening balances"),
+    ob.length ? [h("div", {style: "margin-bottom:14px"}, kpis(4, [["landlord", "Landlords"], ["deposit", "Deposits"], ["unallocated", "Unallocated"]]
+        .map(([k, l]) => kpi(l, pounds(sumOf(ob.filter(o => o.kind === k))))), kpi("Total", pounds(sumOf(ob))))),
+      grid(["Kind", "Client", ["Balance", "r"]], ob.map(o => h("tr", {}, h("td", {}, o.kind),
+        h("td", {class: "id"}, o.client_id || o.tenancy_id || "—"),
+        h("td", {class: "r" + (o.balance_pence < 0 ? " changed" : "")}, pounds(o.balance_pence)))))]
+      : h("p", {class: "empty"}, "Not staged."));
 }
 
-// ---- model calls, journal ----------------------------------------------------------------
+// ---- model calls, journal --------------------------------------------------------------------
 function drawCalls(s) {
-  put($("main"), head(s).slice(0, 1), h("h3", {}, "Model calls"),
-    h("p", {class: "lead"}, "Every task given to a model, as it ended: tools used, tokens and cost. Each has a JSON trace in traces/."),
-    s.calls.length ? h("div", {class: "tablecard"}, h("table", {}, h("thead", {}, h("tr", {}, ["Role", "Model", "Steps", "Tools used", "Tokens", "Cost", "Result"].map(x => h("th", {}, x)))),
-      h("tbody", {}, s.calls.slice().reverse().map(c => h("tr", {}, h("td", {}, c.role), h("td", {}, c.provider + ":" + c.model),
-        h("td", {class: "num"}, c.steps), h("td", {}, c.tool_calls.length ? c.tool_calls.join(", ") : "—"),
-        h("td", {class: "num"}, nf(c.prompt_tokens + c.completion_tokens)), h("td", {class: "num"}, dollars(c.cost_nanos)),
-        h("td", {}, c.ok ? pill("clean", "answered") : pill("bad", c.error || "failed")))))))
-      : h("p", {class: "empty"}, "No model calls in this run (saved Mapper answers were used)."));
+  const tokens = s.calls.reduce((a, c) => a + c.prompt_tokens + c.completion_tokens, 0);
+  const failed = s.calls.filter(c => !c.ok).length;
+  frame(s, "Model calls", {},
+    s.calls.length ? [h("div", {style: "margin-bottom:14px"}, kpis(4, kpi("Calls", nf(s.calls.length)),
+        kpi("Failed", nf(failed), null, failed ? "bad" : null), kpi("Tokens", nf(tokens)), kpi("Cost", dollars(s.cost_nanos)))),
+      grid(["Role", "Model", "Tools", ["Tokens", "r"], ["Cost", "r"], failed ? "Error" : null].filter(Boolean), s.calls.slice().reverse().map(c => h("tr", {},
+        h("td", {style: "font-weight:500"}, c.role), h("td", {class: "id", style: "font-weight:500"}, c.model),
+        h("td", {class: "muted", title: c.tool_calls.join(", ") || null}, c.tool_calls.length ? c.tool_calls.join(", ") : "—"),
+        h("td", {class: "r"}, nf(c.prompt_tokens + c.completion_tokens)), h("td", {class: "r"}, dollars(c.cost_nanos)),
+        failed ? h("td", {}, c.ok ? "" : pill("bad", c.error || "failed")) : null)), null, "tight")]
+      : h("p", {class: "empty"}, "No model calls."));
 }
 function drawJournal(s, changes) {
   const run = s.run.run_id;
-  put($("main"), head(s).slice(0, 1), h("h3", {}, "Journal"),
-    h("p", {class: "lead"}, "Every change, who decided it and by which rule. Staging is the export plus this journal; deleting it reverts the run."),
-    changes.length ? h("div", {class: "tablecard"}, h("table", {}, h("thead", {}, h("tr", {}, ["Change", "Case", "Op", "Record", "Field", "From", "To", "Rule"].map(x => h("th", {}, x)))),
-      h("tbody", {}, changes.map(j => h("tr", {}, h("td", {}, j.change_id), h("td", {}, h("a", {href: link(run, "case", j.case_id)}, j.case_id)),
-        h("td", {}, j.op), h("td", {}, h("a", {href: link(run, "record", j.target_table, j.target_id)}, j.target_table + ":" + j.target_id)),
-        h("td", {}, j.field || ""), h("td", {class: "muted"}, j.old_value ?? ""), h("td", {}, j.new_value ?? ""), h("td", {class: "muted"}, j.rule))))))
-      : h("p", {class: "empty"}, "No changes written."));
+  frame(s, "Journal", {},
+    changes.length ? grid(["Change", "Case", "Op", "Record", "Field", "From", "To", "Rule"], changes.map(j => h("tr", {}, h("td", {class: "id"}, j.change_id),
+      h("td", {class: "id"}, h("a", {href: link(run, "case", j.case_id)}, j.case_id)),
+      h("td", {}, j.op), h("td", {class: "id"}, h("a", {href: link(run, "record", j.target_table, j.target_id)}, j.target_table + ":" + j.target_id)),
+      h("td", {}, j.field || ""), h("td", {class: "muted"}, j.old_value ?? ""), h("td", {}, j.new_value ?? ""), h("td", {class: "muted", title: j.rule}, j.rule))),
+      null, "tight")
+      : h("p", {class: "empty"}, "No changes."));
 }
 
-// ---- loop ------------------------------------------------------------------------------
+// ---- loop ----------------------------------------------------------------------------------
 async function tick(force) {
   clearTimeout(S.timer);
   try {
