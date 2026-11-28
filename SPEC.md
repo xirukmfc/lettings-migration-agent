@@ -484,6 +484,50 @@ One page, no frontend framework. It only shows what is in the database.
 
 Tracing: LangFuse if keys are set, and always a local JSON trace in `traces/`.
 
+### To review: a person decides (draft 2026-11-29, not built yet)
+
+The work list of a person, one item per decision to make. Records and Cases stay as they
+are: what will be imported, and what was found and how it was decided (the audit).
+
+**What is on the list.** Every case with status `flagged`, and every staged record that is
+`flagged` with no flagged case of its own (a parse problem in its row, a ledger entry after
+the last bank statement). One item per case; a records-only item per record. Each item
+shows: the problem in plain words, the records it touches (before and after), the evidence,
+what code or the agent recommends and why, and the choices below.
+
+**Choices are fixed per kind of case.** A person picks one; there is no free editing of a
+value. Code checks that the choice is one the item offered and that every value it writes
+is one the evidence holds (an amount, a record of ours, a survivor).
+
+| Case | Choices |
+|---|---|
+| Duplicate or look-alike records, Flat 2 / 2A | the same: merge, keeping one (pick it) / not the same: keep apart |
+| Deposit amounts differ | take amount A / take amount B (the amounts in the evidence) |
+| Tenancy past its end date | it ended / it is still live |
+| Linked to ours, a field differs | per field: keep ours / take the export's value; for bank details only with "confirmed with the client" ticked |
+| May already be ours / matches two of ours | it is our OL-… (one of those found) / a new client |
+| Register or document cases (company not active, not on the register, register silent, EPC expired, document not read) | seen: import as it is / hold |
+| Client money risks (landlord overdrawn, old report differs, deposit not protected) | seen, risk accepted: import as it is / hold |
+| Records-only items | import as it is / hold |
+
+Every item also offers **hold**: the record is not imported and stays on the list as held.
+
+**Who and how it is written.** No accounts (§16): the person types a name once on the
+screen; each decision carries that name and the time. A decision goes through the
+orchestrator (rules 6, 14): it writes journal rows with `decided_by = person:<name>` and
+`rule = SPEC §13 To review: <choice>`, closes the case as `applied` (or `held`), and
+rebuilds staging; the decided records become clean. A decision can be taken back until
+the records are imported. A person's decision is the only way a filled field of ours is
+overwritten (§9); the import logs it with its before-image like any other write.
+
+**Import of what was decided.** After the first import the run is Partially imported. The
+button "Import reviewed (N)" sends only the records decided since, through the same §8 and
+§9 guards and version checks. When nothing waits but held records, the run is Imported
+(with "N held"); when nothing is held either, Imported.
+
+**Out of scope.** Free editing of values, several people at once, comments on items.
+Eval runs do not use this list (they are unattended); tests cover every choice.
+
 ## 14. Build order
 
 | When | What | Done when |
