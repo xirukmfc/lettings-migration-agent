@@ -12,7 +12,7 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import checks, facts, intake, investigate, journal, money_gate, normalize, rules, staging
+from . import checks, facts, handover, intake, investigate, journal, money_gate, normalize, rules, staging
 
 
 @dataclass
@@ -28,6 +28,7 @@ class RunResult:
     cases: list[tuple[str, str, str]] | None = None  # (case_id, case_type, status)
     llm_calls: list[tuple] | None = None              # (role, provider:model, ok, cost_nanos, error)
     read: facts.ReadResult | None = None
+    handover: dict | None = None                       # the handovers row, if the run reached phase 6
 
 
 def new_run_id(con: sqlite3.Connection) -> str:
@@ -55,9 +56,12 @@ def save_llm_calls(con: sqlite3.Connection, run_id: str, llm) -> None:
 
 
 def run_folder(con: sqlite3.Connection, folder: Path, now: str,
-               mapper: normalize.MapperFn | None = None, llm=None, reader=None) -> RunResult:
+               mapper: normalize.MapperFn | None = None, llm=None, reader=None,
+               target: handover.Target | None = None, killed=lambda: False) -> RunResult:
     """Process one handover folder; see `_run_folder`."""
-    res = _run_folder(con, folder, now, mapper, llm, reader)
+    res = _run_folder(con, folder, now, mapper, llm, reader, target, killed)
+    row = con.execute("SELECT * FROM handovers WHERE run_id = ?", (res.run_id,)).fetchone()
+    res.handover = dict(row) if row else None
     res.llm_calls = llm_list(con, res.run_id)
     res.read = facts_count(con, res.run_id)
     return res
@@ -86,7 +90,8 @@ def read_docs(con: sqlite3.Connection, run_id: str, reader) -> facts.ReadResult:
 
 
 def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
-                mapper: normalize.MapperFn | None = None, llm=None, reader=None) -> RunResult:
+                mapper: normalize.MapperFn | None = None, llm=None, reader=None,
+                target: handover.Target | None = None, killed=lambda: False) -> RunResult:
     """Process one handover folder. `now` is passed in (CLAUDE.md rule 17).
 
     Without a mapper the run stops after intake: it is never 'done' without the money gate."""
@@ -176,9 +181,35 @@ def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
             con.execute("UPDATE runs SET status = 'reverted', stop_reason = ? WHERE run_id = ?", (reason, run_id))
         return RunResult(run_id, "reverted", files, parsed, gate, reason, staged, cons, case_list(con, run_id))
 
+    # SPEC §3 phase 6: handover, behind the SPEC §8 guard. Without a target the run ends at staging.
+    if target is not None:
+        why = handover.guard(gate.passed, cons.ok, killed())
+        if why:
+            reason = "handover blocked: " + "; ".join(why)
+            save_handover(con, run_id, target, "blocked", handover.Sent(), reason)
+            stop(con, run_id, reason)
+            return RunResult(run_id, "stopped", files, parsed, gate, reason, staged, cons, case_list(con, run_id))
+        try:
+            sent = handover.send(con, run_id, target, killed)
+        except handover.HandoverFailed as e:
+            reason = f"handover failed: {e}"
+            save_handover(con, run_id, target, "failed", handover.Sent(), reason)
+            stop(con, run_id, reason)
+            return RunResult(run_id, "stopped", files, parsed, gate, reason, staged, cons, case_list(con, run_id))
+        save_handover(con, run_id, target, "sent", sent,
+                      f"{sum(sent.records.values())} records, {sent.tasks} review tasks")
+
     with con:
         con.execute("UPDATE runs SET status = 'done' WHERE run_id = ?", (run_id,))
     return RunResult(run_id, "done", files, parsed, gate, None, staged, cons, case_list(con, run_id))
+
+
+def save_handover(con: sqlite3.Connection, run_id: str, target: handover.Target, status: str,
+                  sent: handover.Sent, detail: str) -> None:
+    with con:
+        con.execute("INSERT OR REPLACE INTO handovers (run_id, target, status, records_sent, tasks_sent, detail) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (run_id, target.name, status, sum(sent.records.values()), sent.tasks, detail))
 
 
 # --- phases 3 to 5 ----------------------------------------------------------------------

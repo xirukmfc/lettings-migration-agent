@@ -140,10 +140,10 @@ def test_package_b_stops_with_the_planted_difference(generated):
 
 # --- the command line makes the result hard to miss ------------------------------------
 
-def test_cli_ends_with_the_result_and_exit_code(generated, tmp_path, capsys):
+def test_cli_ends_with_the_result_and_exit_code(generated, tmp_path, capsys, sandbox_url):
     from letmiga.cli import main
     db_path = str(tmp_path / "t.db")
-    base = ["run", "--field-map", str(FIXTURE), "--db", db_path]
+    base = ["run", "--field-map", str(FIXTURE), "--db", db_path, "--target", sandbox_url]
     assert main(base[:1] + [str(generated / "format1" / "handover_A")] + base[1:]) == 0
     assert capsys.readouterr().out.strip().splitlines()[-1] == "DONE run-0001"
     assert main(base[:1] + [str(generated / "format1" / "handover_B")] + base[1:]) == 1

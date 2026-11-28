@@ -213,9 +213,12 @@ def copy_without_docs(src: Path, dst: Path) -> None:
 
 
 def run_one(folder: Path, mapper, llm=None, reader=None) -> tuple[sqlite3.Connection, str]:
+    from .handover import local_target
+    from .sandbox import Store
     con = db.connect(":memory:")
-    try:
-        res = orchestrator.run_folder(con, folder, NOW, mapper, llm=llm, reader=reader)
+    try:  # each eval run hands over to its own in-memory sandbox, never to a real one
+        res = orchestrator.run_folder(con, folder, NOW, mapper, llm=llm, reader=reader,
+                                      target=local_target(Store()))
         return con, res.run_id
     except Exception:
         (rid,) = con.execute("SELECT run_id FROM runs ORDER BY run_id DESC LIMIT 1").fetchone()

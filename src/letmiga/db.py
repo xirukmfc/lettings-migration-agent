@@ -176,6 +176,16 @@ CREATE TABLE IF NOT EXISTS llm_calls (
     PRIMARY KEY (run_id, call_id)
 );
 
+-- Phase 6 handover, one row per run that reached it. SPEC §8: the irreversible action.
+CREATE TABLE IF NOT EXISTS handovers (
+    run_id       TEXT PRIMARY KEY REFERENCES runs(run_id),
+    target       TEXT NOT NULL,
+    status       TEXT NOT NULL CHECK (status IN ('sent', 'blocked', 'failed')),
+    records_sent INTEGER NOT NULL,
+    tasks_sent   INTEGER NOT NULL,
+    detail       TEXT NOT NULL
+);
+
 -- Money gate result, one row per run. SPEC §7 Reconciliation; added 2026-11-28 for the report.
 -- as_of / ledger / bank / difference are for the first statement date that fails, else the last one.
 CREATE TABLE IF NOT EXISTS money_gate (

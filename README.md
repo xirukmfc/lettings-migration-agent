@@ -17,9 +17,15 @@ Generate the test packages, then start the watcher and drop a folder into `inbox
 
 ```
 uv run python -m letmiga.generator --format format1 --out generated
-uv run letmiga watch
-cp -r generated/format1/handover_A inbox/     # in another terminal
+uv run letmiga sandbox                        # terminal 1: the buyer's system (target sandbox)
+uv run letmiga watch                          # terminal 2: the agent
+cp -r generated/format1/handover_A inbox/     # terminal 3: drop a folder
+curl http://127.0.0.1:8765/summary            # what arrived
 ```
+
+Clean records go to the sandbox; each flagged record goes as a review task with its reason.
+The handover is blocked unless the money reconciles, the conservation check passes and
+the kill switch is off.
 
 The watcher takes a folder once it has stopped changing for 3 seconds. Same content
 again is skipped; changed content is a new run. Stop it with Ctrl+C.

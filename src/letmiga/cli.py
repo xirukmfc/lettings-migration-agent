@@ -11,6 +11,7 @@ from . import db, normalize, orchestrator, watch
 
 DEFAULT_DB = Path("state/letmiga.db")
 DEFAULT_INBOX = Path("inbox")
+DEFAULT_PORT = 8765
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -26,7 +27,12 @@ def main(argv: list[str] | None = None) -> int:
     e.add_argument("--format", default="format1")
     e.add_argument("--no-history", action="store_true", help="do not append to eval/history.csv")
     e.add_argument("-v", "--verbose", action="store_true", help="one line per planted error")
+    sb = sub.add_parser("sandbox", help="start the target sandbox: the buyer's system (SPEC §9)")
+    sb.add_argument("--port", type=int, default=DEFAULT_PORT)
+    sb.add_argument("--db", type=Path, default=Path("state/sandbox.db"))
     for p in (run, w):
+        p.add_argument("--target", default=None,
+                       help=f"target sandbox URL (default $LETMIGA_TARGET or http://127.0.0.1:{DEFAULT_PORT})")
         p.add_argument("--db", type=Path, default=DEFAULT_DB)
         p.add_argument("--field-map", type=Path,
                        help="saved Mapper responses (JSON); stand-in until the Mapper exists")
@@ -34,11 +40,25 @@ def main(argv: list[str] | None = None) -> int:
                    help="saved Mapper responses (JSON); stand-in until the Mapper exists")
     args = ap.parse_args(argv)
 
+    if args.cmd == "sandbox":
+        from . import sandbox
+        server = sandbox.serve(args.port, args.db)
+        print(f"target sandbox on http://127.0.0.1:{args.port}  (storage {args.db}); Ctrl+C to stop")
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            print("sandbox stopped")
+        return 0
+
     if args.cmd == "eval":
         from . import evaluate  # reads the answer file; agent code never imports it
         return evaluate.main(args.format, args.field_map, not args.no_history, args.verbose)
 
     con = db.connect(args.db)
+    import os
+    from . import handover
+    target = handover.http_target(args.target or os.environ.get("LETMIGA_TARGET")
+                                  or f"http://127.0.0.1:{DEFAULT_PORT}")
     try:
         mapper, client = make_mapper(args.field_map, session=watch.utc_now().replace(":", "").replace("+0000", "Z"))
     except Exception as e:  # e.g. no LLM key: say so plainly, write nothing
@@ -51,13 +71,14 @@ def main(argv: list[str] | None = None) -> int:
         signal.signal(signal.SIGINT, signal.default_int_handler)
         try:
             watch.watch(con, args.inbox, mapper, report, interval=args.interval, settle=args.settle, llm=client,
-                        reader=make_reader(client))
+                        reader=make_reader(client), target=target)
         except KeyboardInterrupt:
             print("stopped watching")
         return 0
 
     # Wall-clock time is read here, at the edge, and passed in (CLAUDE.md rule 17).
-    res = orchestrator.run_folder(con, args.folder, watch.utc_now(), mapper, llm=client, reader=make_reader(client))
+    res = orchestrator.run_folder(con, args.folder, watch.utc_now(), mapper, llm=client, reader=make_reader(client),
+                                  target=target)
     print(f"db {args.db}")
     return report(res)
 
@@ -124,6 +145,10 @@ def report(res: orchestrator.RunResult) -> int:
     if res.conservation:
         c = res.conservation
         print(f"conservation: {c.line()} -> {'ok' if c.ok else 'FAILED'}")
+    if res.handover:
+        h = res.handover
+        print(f"handover to {h['target']}: {h['status']}, {h['records_sent']} records, "
+              f"{h['tasks_sent']} review tasks")
     # The result goes last, where it is seen. Exit code 1 when the run did not finish.
     print()
     if res.status in ("stopped", "reverted"):

@@ -14,3 +14,16 @@ def _no_network(url, headers, body):
 def offline(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(llm, "http_transport", _no_network)
     monkeypatch.setattr(llm, "TRACE_DIR", tmp_path_factory.mktemp("traces"))
+
+
+@pytest.fixture
+def sandbox_url(tmp_path):
+    """A real target sandbox on a free local port, for tests of the HTTP handover."""
+    import threading
+    from letmiga import sandbox
+    server = sandbox.serve(0, tmp_path / "sandbox.db")
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+    server.server_close()
