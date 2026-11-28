@@ -58,9 +58,10 @@ def run_package(generated, pkg):
 def test_package_a_is_staged_whole_and_conserved(generated):
     con, res = run_package(generated, "A")
     assert res.status == "done"
+    created = dict(con.execute("SELECT target_table, COUNT(*) FROM journal WHERE op = 'create' GROUP BY 1").fetchall())
     for t in schema.TABLES:
         n_norm = con.execute(f"SELECT COUNT(*) FROM norm_{t}").fetchone()[0]
-        assert res.staged.clean[t] + res.staged.flagged[t] + res.staged.merged[t] == n_norm, t
+        assert res.staged.clean[t] + res.staged.flagged[t] + res.staged.merged[t] == n_norm + created.get(t, 0), t
     c = res.conservation
     (raw,) = con.execute("SELECT SUM(row_count) FROM raw_files WHERE kind = 'table'").fetchone()
     assert c.ok and c.records_in == raw == c.moved + c.merged + c.flagged
@@ -72,7 +73,9 @@ def test_package_a_staged_values_are_norm_plus_journal(generated):
     """Every staged value is the norm value, unless the journal changed exactly that field."""
     con, _ = run_package(generated, "A")
     changed = {(t, i, f): json.loads(new) for t, i, f, new in con.execute(
-        "SELECT target_table, target_id, field, new_value FROM journal WHERE op = 'repoint'")}
+        "SELECT target_table, target_id, field, new_value FROM journal WHERE op IN ('repoint', 'set_field')")}
+    created = {(t, i): json.loads(new) for t, i, new in con.execute(
+        "SELECT target_table, target_id, new_value FROM journal WHERE op = 'create'")}
     merged = {(t, i) for t, i in con.execute("SELECT target_table, target_id FROM journal WHERE op = 'merge'")}
     assert changed and merged
     for t, fields in schema.TABLES.items():
@@ -83,13 +86,17 @@ def test_package_a_staged_values_are_norm_plus_journal(generated):
                 continue
             for f in ["source_file", "source_row"] + list(fields):
                 assert stg[r["id"]][f] == changed.get((t, r["id"], f), r[f]), (t, r["id"], f)
+        for (ct, i), rec in created.items():
+            if ct == t:
+                assert {f: stg[i][f] for f in rec} == rec, (t, i)
 
 
 def test_package_a_id_map_covers_every_record(generated):
     con, _ = run_package(generated, "A")
     (n_map,) = con.execute("SELECT COUNT(*) FROM id_map").fetchone()
     n_norm = sum(con.execute(f"SELECT COUNT(*) FROM norm_{t}").fetchone()[0] for t in schema.TABLES)
-    assert n_map == n_norm  # absorbed records map to their survivor
+    (n_created,) = con.execute("SELECT COUNT(*) FROM journal WHERE op = 'create'").fetchone()
+    assert n_map == n_norm + n_created  # absorbed records map to their survivor
 
 
 def test_package_b_never_reaches_staging(generated):
@@ -191,6 +198,10 @@ def journal_row(con, change_id, op, table, target, field, old, new):
     (("CH-0001", "repoint", "ledger", "E1", "tenancy_id", "T-9", "T-1"), "journal expects 'T-9'"),
     (("CH-0001", "repoint", "ledger", "E-404", "tenancy_id", None, "T-1"), "do not exist"),
     (("CH-0001", "merge", "ledger", "E-404", None, "E-404", "E1"), "do not exist"),
+    (("CH-0001", "merge", "ledger", "E1", None, "E1", "E-404"), "survivor"),
+    (("CH-0001", "set_field", "ledger", "E1", "colour", None, "red"), "no field"),
+    (("CH-0001", "create", "ledger", "E1", None, None, {"id": "E1"}), "already exists"),
+    (("CH-0001", "create", "ledger", "E9", None, None, {"id": "E8"}), "whole record"),
 ])
 def test_build_refuses_a_journal_that_does_not_fit(tmp_path, row, why):
     con, _ = run_with(tmp_path, {"l.csv": LEDGER, "b.csv": BANK}, {"l.csv": LEDGER_MAP, "b.csv": BANK_MAP})

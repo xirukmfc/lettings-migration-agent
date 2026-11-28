@@ -447,3 +447,99 @@ def test_unit_variant_end_to_end_flag_reaches_staging(tmp_path):
     assert rows["P1"][0] == rows["P2"][0] == "flagged"
     assert "P2 has never been let" in rows["P2"][1]
     assert con.execute("SELECT COUNT(*) FROM journal").fetchone()[0] == 0
+
+
+# --- SPEC §11 #5: two people in one name cell ------------------------------------------
+
+from letmiga.checks import is_full_name, joint_tenants, split_names  # noqa: E402
+
+
+@pytest.mark.parametrize("cell,names", [
+    ("Alice Brown & Bob Brown", ["Alice Brown", "Bob Brown"]),
+    ("Alice Brown and Bob Brown", ["Alice Brown", "Bob Brown"]),
+    ("Alice Brown + Bob Brown & Cy Lee", ["Alice Brown", "Bob Brown", "Cy Lee"]),
+    ("Alice Brown", ["Alice Brown"]),
+    ("Alexander Anderson", ["Alexander Anderson"]),  # 'and' inside a word is not a joiner
+])
+def test_split_names(cell, names):
+    assert split_names(cell) == names
+
+
+def test_full_name_check():
+    assert is_full_name("Chidi Moss") and is_full_name("Mary-Jane O'Neil")
+    assert is_full_name("Mrs Smith")  # two words: enough to stand as a name
+    assert not is_full_name("Mr") and not is_full_name("Smith Sons Ltd")
+
+
+def test_joint_cell_is_a_split_case():
+    [f] = joint_tenants([{"id": "TN-1", "full_name": "Samuel Bailey & Chidi Moss"},
+                         {"id": "TN-2", "full_name": "Ann Lee"}])
+    assert f.case_type == "joint_tenant_cell" and f.records == ["tenants:TN-1"]
+    assert f.details["names"] == ["Samuel Bailey", "Chidi Moss"] and f.conflicts == []
+    body = stand_in(f, {})
+    assert body["action"] == "split" and rules.identity_problems(body, f) == []
+
+
+def test_mr_and_mrs_cannot_be_split():
+    [f] = joint_tenants([{"id": "TN-1", "full_name": "Mr & Mrs Smith"}])
+    assert f.conflicts == ["not a full name: 'Mr'"]
+    assert rules.identity_problems(stand_in(f, {}), f) == ["confidence low"]
+
+
+def test_split_rule():
+    assert rules.split("Samuel Bailey & Chidi Moss", ["Samuel Bailey", "Chidi Moss"]).apply
+    d = rules.split("Samuel Bailey & Chidi Moss", ["Samuel Bailey", "Chidi Moss", "Ghost Person"])
+    assert not d.apply and "Ghost Person" in d.reason  # a split never invents a person
+    assert not rules.split("Samuel Bailey", ["Samuel Bailey"]).apply
+
+
+def run_tenants(tmp_path, cell):
+    maps = {
+        "t.csv": {"file_kind": "tenants", "mappings": [
+            M("Ref", "tenants.id"), M("Name", "tenants.full_name"), M("Email", "tenants.email"),
+            M("Tenancy", "tenancy_tenants.tenancy_id"), M("Ref", "tenancy_tenants.tenant_id"),
+            M("Lead", "tenancy_tenants.is_lead")]},
+    } | {k: MAPS[k] for k in ("e.csv", "b.csv")}
+    files = {"t.csv": f"Ref,Name,Email,Tenancy,Lead\nTN-1,{cell},s@x.com,T-1,Y\nTN-2,Ann Lee,a@x.com,T-2,Y\n",
+             "e.csv": "Ref,Date,Owner,Amount\nE1,01/05/2026,,1.00\n", "b.csv": "Date,Balance\n01/05/2026,1.00\n"}
+    for n, t in files.items():
+        (tmp_path / n).write_text(t)
+    con = db.connect(":memory:")
+    return con, orchestrator.run_folder(con, tmp_path, NOW, lambda name, h, s: maps.get(name))
+
+
+def test_split_end_to_end_two_people_one_tenancy(tmp_path):
+    con, res = run_tenants(tmp_path, "Samuel Bailey & Chidi Moss")
+    assert res.status == "done" and res.cases == [("C-0001", "joint_tenant_cell", "applied")]
+    people = [tuple(r) for r in con.execute("SELECT id, full_name, email FROM stg_tenants ORDER BY id")]
+    assert people == [("TN-1", "Samuel Bailey", "s@x.com"), ("TN-1-2", "Chidi Moss", None), ("TN-2", "Ann Lee", "a@x.com")]
+    links = [tuple(r) for r in con.execute(
+        "SELECT tenancy_id, tenant_id, is_lead FROM stg_tenancy_tenants WHERE tenancy_id = 'T-1' ORDER BY tenant_id")]
+    assert links == [("T-1", "TN-1", 1), ("T-1", "TN-1-2", 0)]
+    # lineage: the new person points back to the same source row
+    src = {i: (f, r) for i, f, r in con.execute("SELECT id, source_file, source_row FROM stg_tenants")}
+    assert src["TN-1-2"] == src["TN-1"]
+    ops = [r[0] for r in con.execute("SELECT op FROM journal ORDER BY change_id")]
+    assert ops == ["set_field", "create", "create"]
+    c = res.conservation
+    assert c.ok and (c.records_in, c.moved) == (4, 4)  # 2 tenant rows + ledger + bank, each counted once
+
+
+def test_unsplittable_cell_is_flagged_and_kept_whole(tmp_path):
+    con, res = run_tenants(tmp_path, "Mr & Mrs Smith")
+    assert res.cases == [("C-0001", "joint_tenant_cell", "flagged")]
+    row = con.execute("SELECT full_name, review_status, review_reason FROM stg_tenants WHERE id = 'TN-1'").fetchone()
+    assert row["full_name"] == "Mr & Mrs Smith" and row["review_status"] == "flagged"
+    assert "not a full name" in row["review_reason"]
+
+
+def test_package_a_has_150_tenants_after_split_and_146_after_rollback(generated):
+    from letmiga import staging
+    con = db.connect(":memory:")
+    orchestrator.run_folder(con, generated / "format1" / "handover_A", NOW, normalize.fixture_mapper(FIXTURE))
+    assert con.execute("SELECT COUNT(*) FROM stg_tenants").fetchone()[0] == 150
+    assert con.execute("SELECT COUNT(*) FROM stg_tenants WHERE full_name LIKE '%&%'").fetchone()[0] == 0
+    with con:
+        con.execute("DELETE FROM journal")
+        staging.build(con, "run-0001", [])
+    assert con.execute("SELECT COUNT(*) FROM stg_tenants").fetchone()[0] == 146

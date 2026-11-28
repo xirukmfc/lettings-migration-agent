@@ -24,6 +24,7 @@ class Finding:
     evidence: list[Evidence] = field(default_factory=list)
     strong_keys: list[str] = field(default_factory=list)  # strong keys the records share
     conflicts: list[str] = field(default_factory=list)    # what speaks against them being one
+    details: dict = field(default_factory=dict)            # check-specific data for the proposer and rule
 
 
 def _clusters(ids: list[str], links: list[tuple[str, str]]) -> list[list[str]]:
@@ -223,6 +224,40 @@ def unit_variants(properties: list[dict], tenancies: list[dict]) -> list[Finding
     return findings
 
 
+JOINERS = re.compile(r"\s*(?:&|\+|\band\b)\s*", re.I)
+NOT_A_PERSON = {"ltd", "limited", "plc", "llp", "sons", "co", "company", "trust", "estate"}
+
+
+def split_names(cell: str) -> list[str]:
+    """'Alice Brown & Bob Brown' -> ['Alice Brown', 'Bob Brown']. Parts are kept word for word."""
+    return [p for p in JOINERS.split(cell.strip()) if p]
+
+
+def is_full_name(part: str) -> bool:
+    ws = re.findall(r"[A-Za-z'\-]+", part)
+    return len(ws) >= 2 and not ({w.lower() for w in ws} & NOT_A_PERSON)
+
+
+def joint_tenants(tenants: list[dict]) -> list[Finding]:
+    """SPEC §11 #5. One tenant record whose name cell holds two or more people, joined by
+    '&', '+' or 'and'. Each part must be a full name; 'Mr & Mrs Smith' cannot be split."""
+    findings = []
+    for r in tenants:
+        cell = r.get("full_name") or ""
+        parts = split_names(cell)
+        if len(parts) < 2:
+            continue
+        not_full = [p for p in parts if not is_full_name(p)]
+        findings.append(Finding(
+            "joint_tenant_cell", [f"tenants:{r['id']}"],
+            [Evidence("row", f"tenants:{r['id']}", f"name cell {cell!r} holds {len(parts)} names")],
+            strong_keys=[],
+            conflicts=[f"not a full name: {p!r}" for p in not_full],
+            details={"cell": cell, "names": parts},
+        ))
+    return findings
+
+
 def run(con, run_id: str) -> list[Finding]:
     """All checks built so far, in a fixed order."""
     landlords = [dict(r) for r in con.execute(
@@ -232,6 +267,9 @@ def run(con, run_id: str) -> list[Finding]:
     tenancies = [dict(r) for r in con.execute(
         "SELECT * FROM norm_tenancies WHERE run_id = ? ORDER BY id", (run_id,))]
     dupes = duplicate_landlords(landlords)
+    tenants = [dict(r) for r in con.execute(
+        "SELECT * FROM norm_tenants WHERE run_id = ? ORDER BY id", (run_id,))]
     return (dupes + similar_landlords(landlords, dupes)
             + duplicate_properties(properties, tenancies, same_landlord_groups(dupes))
-            + unit_variants(properties, tenancies))
+            + unit_variants(properties, tenancies)
+            + joint_tenants(tenants))

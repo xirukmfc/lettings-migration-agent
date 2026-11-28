@@ -5,8 +5,10 @@ back. Staging is rebuilt from norm_* plus these rows (SPEC §4), so a run is rol
 back by deleting its journal rows and rebuilding.
 
 Ops:
-  merge    target record is absorbed into new_value (the survivor)
-  repoint  a ref field of target record changes from old_value to new_value
+  merge      target record is absorbed into new_value (the survivor)
+  repoint    a ref field of target record changes from old_value to new_value
+  set_field  a field of target record changes from old_value to new_value
+  create     a new record; new_value holds all its fields, incl. source_file and source_row
 """
 
 import json
@@ -65,3 +67,41 @@ def link_counts(con: sqlite3.Connection, run_id: str, table: str) -> dict[str, i
                 (run_id,)):
             counts[f"{table}:{rid}"] = counts.get(f"{table}:{rid}", 0) + n
     return counts
+
+
+def _free_id(con, run_id: str, table: str, wanted: str) -> str:
+    """An id not used in norm_ nor created earlier in this run's journal."""
+    rid, n = wanted, 1
+    while (con.execute(f"SELECT 1 FROM norm_{table} WHERE run_id = ? AND id = ?", (run_id, rid)).fetchone()
+           or con.execute("SELECT 1 FROM journal WHERE run_id = ? AND op = 'create' AND target_table = ? "
+                          "AND target_id = ?", (run_id, table, rid)).fetchone()):
+        n += 1
+        rid = f"{wanted}.{n}"
+    return rid
+
+
+def split_person(con: sqlite3.Connection, run_id: str, case_id: str, record: str, names: list[str],
+                 decided_by: str, rule: str, at: str) -> list[str]:
+    """One tenant record holding several people becomes one record per person.
+    The first person keeps the record (and its email, phone and lead flag); each other
+    person is a new tenant with the same tenancies, not lead. SPEC §11 #5."""
+    table, rid = record.split(":", 1)
+    rec = dict(con.execute(f"SELECT * FROM norm_{table} WHERE run_id = ? AND id = ?", (run_id, rid)).fetchone())
+    changes = [write(con, run_id, case_id, "set_field", table, rid, "full_name", rec["full_name"], names[0],
+                     decided_by, rule, at)]
+    links = [dict(r) for r in con.execute(
+        "SELECT * FROM norm_tenancy_tenants WHERE run_id = ? AND tenant_id = ? ORDER BY id", (run_id, rid))]
+    for k, name in enumerate(names[1:], start=2):
+        new_id = _free_id(con, run_id, table, f"{rid}-{k}")
+        person = {f: None for f in schema.TABLES[table]} | {
+            "id": new_id, "full_name": name, "source_file": rec["source_file"], "source_row": rec["source_row"]}
+        changes.append(write(con, run_id, case_id, "create", table, new_id, None, None, person,
+                             decided_by, rule, at))
+        for link in links:
+            link_id = _free_id(con, run_id, "tenancy_tenants", f"{link['id']}-{k}")
+            new_link = {f: link[f] for f in schema.TABLES["tenancy_tenants"]} | {
+                "id": link_id, "tenant_id": new_id, "is_lead": 0,
+                "source_file": link["source_file"], "source_row": link["source_row"]}
+            changes.append(write(con, run_id, case_id, "create", "tenancy_tenants", link_id, None, None, new_link,
+                                 decided_by, rule, at))
+    return changes

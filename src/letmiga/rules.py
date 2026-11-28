@@ -43,6 +43,19 @@ def keep_separate(strong_keys: list[str]) -> Decision:
     return Decision(True, rule, "no strong key matches: kept separate")
 
 
+def split(cell: str, names: list[str]) -> Decision:
+    """SPEC §7 Status and structure: the evidence is inside the export (the cell itself)
+    -> apply, log the basis. Each new name must appear word for word in the cell, so a
+    split never invents a person."""
+    rule = "SPEC §7 Status and structure"
+    if len(names) < 2:
+        return Decision(False, rule, "nothing to split")
+    invented = [n for n in names if not n.strip() or n not in cell]
+    if invented:
+        return Decision(False, rule, "names not in the cell: " + ", ".join(repr(n) for n in invented))
+    return Decision(True, rule, f"cell {cell!r} holds {len(names)} names")
+
+
 def identity_problems(body: dict, finding) -> list[str]:
     """SPEC §6 Identity code checks that do not depend on the action's rule.
     Every evidence ref must be one the case really has; low confidence becomes a flag."""
@@ -53,6 +66,8 @@ def identity_problems(body: dict, finding) -> list[str]:
         problems.append(f"evidence not in the case: {', '.join(unknown)}")
     if body.get("confidence") == "low":
         problems.append("confidence low")
+    if body.get("action") == "split" and len(body.get("records", [])) != 1:
+        problems.append("a split takes exactly one record")
     if body.get("action") == "merge":
         if body.get("survivor") not in body.get("records", []):
             problems.append("survivor is not one of the records")

@@ -185,17 +185,25 @@ def decide(con: sqlite3.Connection, run_id: str, proposals: list[Proposal], now:
             d = rules.merge(body["records"], f.strong_keys, f.conflicts)
         elif body["action"] == "keep_separate":
             d = rules.keep_separate(f.strong_keys)
+        elif body["action"] == "split":
+            into = next((c["into"] for c in body.get("changes", []) if c.get("field") == "full_name"), [])
+            d = rules.split(f.details.get("cell", ""), into)
         elif body["action"] == "flag":
             d = rules.Decision(False, "SPEC §6 Identity flag", body["rationale"])
         else:
             d = rules.Decision(False, "SPEC §7", f"action {body['action']!r} has no rule yet")
-        if p.problems:  # a failed code check always flags; the reason keeps the rule's own words too
-            reasons = p.problems + ([d.reason] if not d.apply else [])
-            d = rules.Decision(False, "SPEC §6 code checks", "; ".join(reasons))
+        if p.problems:  # a failed code check always flags; the reason keeps what the check found
+            rule_words = [d.reason] if not d.apply else []
+            found = [c for c in f.conflicts if not any(c in w for w in rule_words)]
+            d = rules.Decision(False, "SPEC §6 code checks", "; ".join(p.problems + found + rule_words))
         if not d.apply:
             outcome, status = "flagged", "flagged"
         elif body["action"] == "merge":
             journal.merge(con, run_id, p.case.case_id, body["records"], body["survivor"], "code", d.rule, now)
+            outcome, status = "applied", "applied"
+        elif body["action"] == "split":
+            into = next(c["into"] for c in body["changes"] if c.get("field") == "full_name")
+            journal.split_person(con, run_id, p.case.case_id, body["records"][0], into, "code", d.rule, now)
             outcome, status = "applied", "applied"
         else:  # keep_separate: a decision with no change to any record
             outcome, status = "accepted", "no_action"

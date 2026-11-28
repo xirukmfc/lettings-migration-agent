@@ -16,6 +16,18 @@ def choose_survivor(records: list[str], links: dict[str, int]) -> str:
 
 def rules_identity(f: Finding, links: dict[str, int]) -> dict:
     """Stand-in for the Identity agent (SPEC §6 Identity response)."""
+    if f.case_type == "joint_tenant_cell":
+        names = f.details["names"]
+        return {
+            "action": "split",
+            "records": f.records,
+            "survivor": None,
+            "changes": [{"field": "full_name", "into": names}],
+            "rationale": f"name cell holds {len(names)} people: " + "; ".join(names),
+            "evidence": [{"kind": e.kind, "ref": e.ref, "supports": "for"} for e in f.evidence],
+            "confidence": "low" if f.conflicts else "high",
+            "missing": None,
+        }
     if f.case_type == "unit_variant":
         # both units let -> two flats; a unit never let may be a second entry of the other
         flag = bool(f.conflicts)

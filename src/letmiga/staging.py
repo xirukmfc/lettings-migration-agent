@@ -60,22 +60,54 @@ def case_flags(con: sqlite3.Connection, run_id: str) -> dict[tuple[str, str], li
     return flags
 
 
-def replay(con: sqlite3.Connection, run_id: str):
-    """Journal -> (absorbed: (table, id) -> survivor id, overrides: (table, id) -> {field: value})."""
+def load_norm(con: sqlite3.Connection, run_id: str) -> dict[str, dict[str, dict]]:
+    """table -> id -> record (lineage fields plus schema fields), in a stable order."""
+    state: dict[str, dict[str, dict]] = {}
+    for table, fields in schema.TABLES.items():
+        cols = ["source_file", "source_row"] + list(fields)
+        state[table] = {r[2]: dict(zip(cols, r)) for r in con.execute(
+            f"SELECT {', '.join(cols)} FROM norm_{table} WHERE run_id = ? ORDER BY source_file, source_row, id",
+            (run_id,))}
+    return state
+
+
+def replay(con: sqlite3.Connection, run_id: str, state: dict[str, dict[str, dict]]) -> dict[tuple[str, str], str]:
+    """Apply the journal to the norm records in change order. Every step is checked
+    against the record as it is at that moment; a row that does not fit stops the build.
+    Returns absorbed: (table, id) -> survivor id."""
     absorbed: dict[tuple[str, str], str] = {}
-    overrides: dict[tuple[str, str], dict] = defaultdict(dict)
     for change_id, op, table, rid, fld, old, new in con.execute(
         "SELECT change_id, op, target_table, target_id, field, old_value, new_value FROM journal "
         "WHERE run_id = ? ORDER BY change_id", (run_id,)
     ):
         old, new = json.loads(old), json.loads(new)
+        recs = state.get(table)
+        if recs is None:
+            raise JournalMismatch(f"{change_id}: unknown table {table!r}")
+        if op == "create":
+            if rid in recs or (table, rid) in absorbed:
+                raise JournalMismatch(f"{change_id}: {table}:{rid} already exists")
+            if not isinstance(new, dict) or new.get("id") != rid:
+                raise JournalMismatch(f"{change_id}: create needs the whole record")
+            recs[rid] = {c: new.get(c) for c in ["source_file", "source_row"] + list(schema.TABLES[table])}
+            continue
+        if rid not in recs:
+            raise JournalMismatch(f"{change_id}: journal changes records that do not exist: {table}:{rid}")
         if op == "merge":
+            if new not in recs or new == rid:
+                raise JournalMismatch(f"{change_id}: survivor {table}:{new} does not exist")
             absorbed[(table, rid)] = new
-        elif op == "repoint":
-            overrides[(table, rid)][fld] = (change_id, old, new)
+            del recs[rid]
+        elif op in ("repoint", "set_field"):
+            if fld not in schema.TABLES[table] or fld == "id":
+                raise JournalMismatch(f"{change_id}: {table} has no field {fld!r} to change")
+            if recs[rid][fld] != old:
+                raise JournalMismatch(f"{change_id}: {table}:{rid}.{fld} is {recs[rid][fld]!r}, "
+                                      f"journal expects {old!r}")
+            recs[rid][fld] = new
         else:
             raise JournalMismatch(f"{change_id}: unknown op {op!r}")
-    return absorbed, overrides
+    return absorbed
 
 
 def build(con: sqlite3.Connection, run_id: str, unconfirmed_ledger: list[str]) -> StageResult:
@@ -83,57 +115,41 @@ def build(con: sqlite3.Connection, run_id: str, unconfirmed_ledger: list[str]) -
     clear(con, run_id)
     flags = row_flags(con, run_id)
     by_case = case_flags(con, run_id)
-    absorbed, overrides = replay(con, run_id)
+    state = load_norm(con, run_id)
+    absorbed = replay(con, run_id, state)
     unconfirmed = set(unconfirmed_ledger)
     res = StageResult()
-    seen: set[tuple[str, str]] = set()
 
     for table, fields in schema.TABLES.items():
         cols = ["source_file", "source_row"] + list(fields)
-        rows = con.execute(
-            f"SELECT {', '.join(cols)} FROM norm_{table} WHERE run_id = ? ORDER BY source_file, source_row, id",
-            (run_id,),
-        ).fetchall()
-        clean = flagged = merged = 0
-        for r in rows:
-            rec = dict(zip(cols, r))
-            key = (table, rec["id"])
-            seen.add(key)
-            if key in absorbed:
-                survivor = absorbed[key]
-                if (table, survivor) in absorbed:
-                    raise JournalMismatch(f"{table}:{rec['id']} merged into {survivor}, which is merged too")
-                con.execute("INSERT INTO id_map (run_id, source_table, source_id, target_id) VALUES (?, ?, ?, ?)",
-                            (run_id, table, rec["id"], survivor))
-                merged += 1
-                continue
-            for fld, (change_id, old, new) in overrides.get(key, {}).items():
-                if rec[fld] != old:
-                    raise JournalMismatch(f"{change_id}: {table}:{rec['id']}.{fld} is {rec[fld]!r}, "
-                                          f"journal expects {old!r}")
-                rec[fld] = new
-
+        all_cols = ["run_id"] + cols + ["review_status", "review_reason"]
+        clean = flagged = 0
+        for rid, rec in state[table].items():
             reasons = list(flags.get((rec["source_file"], rec["source_row"]), []))
-            reasons += by_case.get(key, [])
-            if table == "ledger" and rec["id"] in unconfirmed:
+            reasons += by_case.get((table, rid), [])
+            if table == "ledger" and rid in unconfirmed:
                 reasons.append(UNCONFIRMED)  # SPEC §7 Reconciliation, decisions 2026-11-28
             status = "flagged" if reasons else "clean"
-            all_cols = ["run_id"] + cols + ["review_status", "review_reason"]
             con.execute(
                 f"INSERT INTO stg_{table} ({', '.join(all_cols)}) VALUES ({', '.join('?' * len(all_cols))})",
                 [run_id] + [rec[c] for c in cols] + [status, "; ".join(reasons) or None],
             )
             con.execute("INSERT INTO id_map (run_id, source_table, source_id, target_id) VALUES (?, ?, ?, ?)",
-                        (run_id, table, rec["id"], rec["id"]))
+                        (run_id, table, rid, rid))
             if reasons:
                 flagged += 1
             else:
                 clean += 1
+        merged = 0
+        for (t, rid), survivor in absorbed.items():
+            if t != table:
+                continue
+            while (t, survivor) in absorbed:  # merged into a record that was merged later
+                survivor = absorbed[(t, survivor)]
+            con.execute("INSERT INTO id_map (run_id, source_table, source_id, target_id) VALUES (?, ?, ?, ?)",
+                        (run_id, table, rid, survivor))
+            merged += 1
         res.clean[table], res.flagged[table], res.merged[table] = clean, flagged, merged
-
-    missing = sorted((set(absorbed) | set(overrides)) - seen)
-    if missing:
-        raise JournalMismatch(f"journal changes records that do not exist: {missing[:5]}")
     return res
 
 
@@ -144,6 +160,7 @@ class Conservation:
     records_in: int       # raw rows in table files
     moved: int            # rows whose staged records are all clean
     merged: int           # rows whose records were all absorbed into another record
+    # (a row split into several people is still one row in: it counts once, as moved or flagged)
     flagged: int          # rows with at least one flagged staged record
     rejected: int         # rows of files with no accepted mapping: not migrated, reported
     lost: list[tuple[str, int]] = field(default_factory=list)   # rows that vanished
@@ -170,6 +187,11 @@ def conservation(con: sqlite3.Connection, run_id: str) -> Conservation:
     ).fetchall()
     merged_ids = {(t, i) for t, i in con.execute(
         "SELECT target_table, target_id FROM journal WHERE run_id = ? AND op = 'merge'", (run_id,))}
+    created: dict[str, list[tuple[str, str, int]]] = defaultdict(list)  # table -> (id, file, row)
+    for t, i, new in con.execute(
+            "SELECT target_table, target_id, new_value FROM journal WHERE run_id = ? AND op = 'create'", (run_id,)):
+        rec = json.loads(new)
+        created[t].append((i, rec.get("source_file"), rec.get("source_row")))
 
     # what became of each norm record: merged, or its staged status, or nothing (lost)
     per_row: dict[tuple[str, int], list[str]] = defaultdict(list)
@@ -185,7 +207,9 @@ def conservation(con: sqlite3.Connection, run_id: str) -> Conservation:
                 per_row[(f, r)].append("merged")
             else:
                 per_row[(f, r)].append(staged.get(i, "lost"))
-        if n_norm - n_merged != len(staged):
+        for i, f, r in created[t]:  # a created record belongs to the row it was split from
+            per_row[(f, r)].append(staged.get(i, "lost"))
+        if n_norm - n_merged + len(created[t]) != len(staged):
             mismatch[t] = (n_norm, n_merged, len(staged))
 
     c = Conservation(len(raw), 0, 0, 0, 0, table_mismatch=mismatch)
