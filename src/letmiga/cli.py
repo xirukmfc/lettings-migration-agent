@@ -1,4 +1,4 @@
-"""letmiga run <folder>  — process one handover folder."""
+"""letmiga run <folder>  — process one handover folder. Exit code 1 when the run stopped."""
 
 import argparse
 from datetime import datetime, timezone
@@ -25,9 +25,7 @@ def main(argv: list[str] | None = None) -> int:
     mapper = normalize.fixture_mapper(args.field_map) if args.field_map else None
     res = orchestrator.run_folder(con, args.folder, now, mapper)
 
-    print(f"{res.run_id}: {res.status}, {len(res.files)} files, db {args.db}")
-    if res.stop_reason:
-        print(f"  stop: {res.stop_reason}")
+    print(f"{res.run_id}, {len(res.files)} files, db {args.db}")
     for f in res.files:
         rows = f"{f.row_count} rows" if f.kind == "table" else f.kind
         print(f"  {f.file_id}  {f.name:<32} {rows}")
@@ -49,4 +47,10 @@ def main(argv: list[str] | None = None) -> int:
                   f"not confirmed by the bank")
         for b in g.blocked_by:
             print(f"  blocked: {b}")
+    # The result goes last, where it is seen. Exit code 1 when the run stopped.
+    print()
+    if res.status == "stopped":
+        print(f"STOPPED {res.run_id}: {res.stop_reason}")
+        return 1
+    print(f"DONE {res.run_id}")
     return 0

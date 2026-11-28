@@ -136,3 +136,18 @@ def test_package_b_stops_with_the_planted_difference(generated):
     row = con.execute("SELECT * FROM money_gate").fetchone()
     assert (row["passed"], row["verdict"]) == (0, "no_match")
     assert (row["ledger_pence"], row["bank_pence"]) == (answers["ledger_total_pence"], answers["bank_pence"])
+
+
+# --- the command line makes the result hard to miss ------------------------------------
+
+def test_cli_ends_with_the_result_and_exit_code(generated, tmp_path, capsys):
+    from letmiga.cli import main
+    db_path = str(tmp_path / "t.db")
+    base = ["run", "--field-map", str(FIXTURE), "--db", db_path]
+    assert main(base[:1] + [str(generated / "format1" / "handover_A")] + base[1:]) == 0
+    assert capsys.readouterr().out.strip().splitlines()[-1] == "DONE run-0001"
+    assert main(base[:1] + [str(generated / "format1" / "handover_B")] + base[1:]) == 1
+    last = capsys.readouterr().out.strip().splitlines()[-1]
+    assert last.startswith("STOPPED run-0002: money gate no_match") and "difference 25000p" in last
+    assert main(["run", str(generated / "format1" / "handover_A"), "--db", db_path]) == 1
+    assert "money gate not run" in capsys.readouterr().out.strip().splitlines()[-1]

@@ -43,7 +43,6 @@ def rows_of(con, run_id, name) -> list[dict]:
 
 def test_package_a_every_row_and_doc_is_stored_as_is(con, package_a):
     res = orchestrator.run_folder(con, package_a, NOW)
-    assert res.status == "done"
 
     for path in sorted(package_a.rglob("*.csv")):
         name = path.relative_to(package_a).as_posix()
@@ -72,7 +71,16 @@ def test_run_row_records_folder_and_passed_in_time(con, tmp_path):
     write(tmp_path, "a.csv", "x,y\n1,2\n")
     res = orchestrator.run_folder(con, tmp_path, NOW)
     run = con.execute("SELECT * FROM runs WHERE run_id = ?", (res.run_id,)).fetchone()
-    assert (run["source_folder"], run["started_at"], run["status"]) == (str(tmp_path), NOW, "done")
+    assert (run["source_folder"], run["started_at"]) == (str(tmp_path), NOW)
+
+
+def test_run_without_mapper_stops_never_done(con, tmp_path):
+    # SPEC §7 Reconciliation: no run is 'done' without the money gate
+    write(tmp_path, "a.csv", "x,y\n1,2\n")
+    res = orchestrator.run_folder(con, tmp_path, NOW)
+    run = con.execute("SELECT status, stop_reason FROM runs").fetchone()
+    assert res.status == run["status"] == "stopped"
+    assert "money gate not run" in run["stop_reason"]
 
 
 def test_each_run_gets_its_own_id_and_rows(con, tmp_path):

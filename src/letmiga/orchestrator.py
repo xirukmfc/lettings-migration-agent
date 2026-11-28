@@ -37,7 +37,7 @@ def run_folder(con: sqlite3.Connection, folder: Path, now: str,
                mapper: normalize.MapperFn | None = None) -> RunResult:
     """Process one handover folder. `now` is passed in (CLAUDE.md rule 17).
 
-    Without a mapper the run ends after intake."""
+    Without a mapper the run stops after intake: it is never 'done' without the money gate."""
     folder = Path(folder)
     if not folder.is_dir():
         raise NotADirectoryError(folder)
@@ -57,9 +57,10 @@ def run_folder(con: sqlite3.Connection, folder: Path, now: str,
         raise
 
     if mapper is None:
-        with con:
-            con.execute("UPDATE runs SET status = 'done' WHERE run_id = ?", (run_id,))
-        return RunResult(run_id, "done", files)
+        # A run is never 'done' without the money gate (SPEC §7 Reconciliation).
+        reason = "no mapper: tables not parsed, money gate not run"
+        stop(con, run_id, reason)
+        return RunResult(run_id, "stopped", files, stop_reason=reason)
 
     try:
         with con:  # SPEC §3 phase 2 writes field_map and norm_* together
