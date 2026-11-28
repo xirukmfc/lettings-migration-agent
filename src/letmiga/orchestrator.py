@@ -26,6 +26,7 @@ class RunResult:
     staged: staging.StageResult | None = None
     conservation: staging.Conservation | None = None
     cases: list[tuple[str, str, str]] | None = None  # (case_id, case_type, status)
+    llm_calls: list[tuple] | None = None              # (role, provider:model, ok, cost_nanos, error)
 
 
 def new_run_id(con: sqlite3.Connection) -> str:
@@ -38,8 +39,30 @@ def stop(con: sqlite3.Connection, run_id: str, reason: str) -> None:
         con.execute("UPDATE runs SET status = 'stopped', stop_reason = ? WHERE run_id = ?", (reason, run_id))
 
 
+def save_llm_calls(con: sqlite3.Connection, run_id: str, llm) -> None:
+    """The client keeps usage in memory; only the orchestrator writes it (rule 6)."""
+    if llm is None:
+        return
+    with con:
+        for c in llm.drain():
+            con.execute(
+                """INSERT INTO llm_calls (run_id, call_id, role, provider, model, steps, prompt_tokens,
+                   completion_tokens, cost_nanos, ok, error, trace, tool_calls)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (run_id, c.call_id, c.role, c.provider, c.model, c.steps, c.prompt_tokens, c.completion_tokens,
+                 c.cost_nanos, int(c.ok), c.error, c.trace, json.dumps(c.tool_calls)))
+
+
 def run_folder(con: sqlite3.Connection, folder: Path, now: str,
-               mapper: normalize.MapperFn | None = None) -> RunResult:
+               mapper: normalize.MapperFn | None = None, llm=None) -> RunResult:
+    """Process one handover folder; see `_run_folder`."""
+    res = _run_folder(con, folder, now, mapper, llm)
+    res.llm_calls = llm_list(con, res.run_id)
+    return res
+
+
+def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
+                mapper: normalize.MapperFn | None = None, llm=None) -> RunResult:
     """Process one handover folder. `now` is passed in (CLAUDE.md rule 17).
 
     Without a mapper the run stops after intake: it is never 'done' without the money gate."""
@@ -67,12 +90,16 @@ def run_folder(con: sqlite3.Connection, folder: Path, now: str,
         stop(con, run_id, reason)
         return RunResult(run_id, "stopped", files, stop_reason=reason)
 
+    if llm is not None:
+        llm.begin_run(run_id)
     try:
         with con:  # SPEC §3 phase 2 writes field_map and norm_* together
             parsed = normalize.run(con, run_id, mapper)
     except Exception as e:
+        save_llm_calls(con, run_id, llm)
         stop(con, run_id, f"parse failed: {type(e).__name__}: {e}")
         raise
+    save_llm_calls(con, run_id, llm)
 
     # SPEC §3 phases 3 and 4: checks open cases, the investigator proposes.
     try:
@@ -220,6 +247,12 @@ def decide(con: sqlite3.Connection, run_id: str, proposals: list[Proposal], now:
         con.execute("UPDATE proposals SET outcome = ?, rule_applied = ? WHERE run_id = ? AND proposal_id = ?",
                     (outcome, f"{d.rule}: {d.reason}", run_id, p.proposal_id))
         con.execute("UPDATE cases SET status = ? WHERE run_id = ? AND case_id = ?", (status, run_id, p.case.case_id))
+
+
+def llm_list(con: sqlite3.Connection, run_id: str) -> list[tuple]:
+    return [(r, f"{p}:{m}", bool(ok), c, e) for r, p, m, ok, c, e in con.execute(
+        "SELECT role, provider, model, ok, cost_nanos, error FROM llm_calls WHERE run_id = ? ORDER BY call_id",
+        (run_id,))]
 
 
 def case_list(con: sqlite3.Connection, run_id: str) -> list[tuple[str, str, str]]:

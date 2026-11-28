@@ -149,5 +149,13 @@ def test_cli_ends_with_the_result_and_exit_code(generated, tmp_path, capsys):
     assert main(base[:1] + [str(generated / "format1" / "handover_B")] + base[1:]) == 1
     last = capsys.readouterr().out.strip().splitlines()[-1]
     assert last.startswith("STOPPED run-0002: money gate no_match") and "difference 25000p" in last
-    assert main(["run", str(generated / "format1" / "handover_A"), "--db", db_path]) == 1
-    assert "money gate not run" in capsys.readouterr().out.strip().splitlines()[-1]
+
+
+
+def test_cli_without_field_map_and_without_key_says_so(generated, tmp_path, capsys, monkeypatch):
+    from letmiga import llm
+    from letmiga.cli import main
+    monkeypatch.setattr(llm, "load_env", lambda *a, **k: {})  # no keys at all
+    code = main(["run", str(generated / "format1" / "handover_A"), "--db", str(tmp_path / "t.db")])
+    assert code == 1
+    assert "no LLM key" in capsys.readouterr().out.strip().splitlines()[-1]

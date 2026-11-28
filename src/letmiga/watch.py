@@ -86,7 +86,7 @@ def watch(con: sqlite3.Connection, inbox: Path, mapper: normalize.MapperFn | Non
           report: Callable[[orchestrator.RunResult], None], log: Callable[[str], None] = print,
           interval: float = 2.0, settle: float = 3.0,
           clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
-          now_iso: Callable[[], str] = utc_now, max_ticks: int | None = None) -> None:
+          now_iso: Callable[[], str] = utc_now, max_ticks: int | None = None, llm=None) -> None:
     """Poll the inbox until interrupted. One folder failing never stops the watcher."""
     inbox.mkdir(parents=True, exist_ok=True)
     w = Watcher(inbox, settle, known_fingerprints(con))
@@ -96,7 +96,7 @@ def watch(con: sqlite3.Connection, inbox: Path, mapper: normalize.MapperFn | Non
         for folder, fp in w.tick(clock()):
             log(f"new folder: {folder}")
             try:
-                report(orchestrator.run_folder(con, folder, now_iso(), mapper))
+                report(orchestrator.run_folder(con, folder, now_iso(), mapper, llm=llm))
             except Exception as e:  # the orchestrator has already marked the run stopped
                 log(f"FAILED {folder}: {type(e).__name__}: {e}")
             w.seen.add(fp)  # tried once; a changed folder gets a new fingerprint

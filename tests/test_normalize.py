@@ -182,7 +182,18 @@ def test_wrong_transform_for_type_is_reported(tmp_path):
     _, res = run_with(tmp_path, {"d.csv": "Ref,Amt\nD1,1450.00\n"},
                       {"d.csv": {"file_kind": "deposits", "mappings": [m("Ref", "deposits.id"),
                                                                        m("Amt", "deposits.amount")]}})
-    assert "integer" in res.parse.problems[0].error
+    # SPEC §6 trial load: a transform that cannot read most cells is rejected as a mapping
+    assert any("trial load failed: 1 of 1 cells unreadable" in p.error for p in res.parse.problems)
+    assert any(p.error == "required field not covered" and p.value == "deposits.tenancy_id"
+               for p in res.parse.problems)
+
+
+def test_one_bad_cell_does_not_fail_the_trial_load(tmp_path):
+    lines = "Ref,Amount\n" + "".join(f"E{i},{i}.00\n" for i in range(1, 10)) + "E10,ten pounds\n"
+    con, res = run_with(tmp_path, {"l.csv": lines}, {"l.csv": {"file_kind": "ledger", "mappings": [
+        m("Ref", "ledger.id"), m("Amount", "ledger.amount", "pounds_to_pence")]}})
+    assert con.execute("SELECT status FROM field_map WHERE source_field = 'Amount'").fetchone()[0] == "accepted"
+    assert [p.row_no for p in res.parse.problems if p.source_field == "Amount"] == [10]
 
 
 def test_file_without_mapping_is_reported(tmp_path):

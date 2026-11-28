@@ -157,6 +157,25 @@ CREATE TABLE IF NOT EXISTS id_map (
     PRIMARY KEY (run_id, source_table, source_id)
 );
 
+-- LLM usage, one row per task given to a role (SPEC §8 live monitoring: tokens and cost).
+-- Written by the orchestrator from the client's records. Cost in integer nano-dollars.
+CREATE TABLE IF NOT EXISTS llm_calls (
+    run_id            TEXT NOT NULL,
+    call_id           TEXT NOT NULL,
+    role              TEXT NOT NULL,
+    provider          TEXT NOT NULL,
+    model             TEXT NOT NULL,
+    steps             INTEGER NOT NULL,
+    prompt_tokens     INTEGER NOT NULL,
+    completion_tokens INTEGER NOT NULL,
+    cost_nanos        INTEGER NOT NULL,
+    ok                INTEGER NOT NULL,
+    error             TEXT,
+    trace             TEXT,
+    tool_calls        TEXT NOT NULL,
+    PRIMARY KEY (run_id, call_id)
+);
+
 -- Money gate result, one row per run. SPEC §7 Reconciliation; added 2026-11-28 for the report.
 -- as_of / ledger / bank / difference are for the first statement date that fails, else the last one.
 CREATE TABLE IF NOT EXISTS money_gate (

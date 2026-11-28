@@ -124,10 +124,10 @@ def test_a_failing_folder_does_not_stop_the_watcher(inbox, monkeypatch):
     put(inbox / "good", "a.csv", "x,y\n1,2\n")
     real = orchestrator.run_folder
 
-    def flaky(con, folder, now, mapper=None):
+    def flaky(con, folder, now, mapper=None, llm=None):
         if folder.name == "bad":
             raise RuntimeError("boom")
-        return real(con, folder, now, mapper)
+        return real(con, folder, now, mapper, llm=llm)
 
     monkeypatch.setattr(watch.orchestrator, "run_folder", flaky)
     con = db.connect(":memory:")

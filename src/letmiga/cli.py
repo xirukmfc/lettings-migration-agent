@@ -39,22 +39,37 @@ def main(argv: list[str] | None = None) -> int:
         return evaluate.main(args.format, args.field_map, not args.no_history, args.verbose)
 
     con = db.connect(args.db)
-    mapper = normalize.fixture_mapper(args.field_map) if args.field_map else None
+    try:
+        mapper, client = make_mapper(args.field_map, session=watch.utc_now().replace(":", "").replace("+0000", "Z"))
+    except Exception as e:  # e.g. no LLM key: say so plainly, write nothing
+        print(f"STOPPED before start: {e}")
+        return 1
     if args.cmd == "watch":
         # Lines reach a log file at once, and a plain `kill` stops the watcher like Ctrl+C.
         sys.stdout.reconfigure(line_buffering=True)
         signal.signal(signal.SIGTERM, signal.default_int_handler)
         signal.signal(signal.SIGINT, signal.default_int_handler)
         try:
-            watch.watch(con, args.inbox, mapper, report, interval=args.interval, settle=args.settle)
+            watch.watch(con, args.inbox, mapper, report, interval=args.interval, settle=args.settle, llm=client)
         except KeyboardInterrupt:
             print("stopped watching")
         return 0
 
     # Wall-clock time is read here, at the edge, and passed in (CLAUDE.md rule 17).
-    res = orchestrator.run_folder(con, args.folder, watch.utc_now(), mapper)
+    res = orchestrator.run_folder(con, args.folder, watch.utc_now(), mapper, llm=client)
     print(f"db {args.db}")
     return report(res)
+
+
+def make_mapper(field_map: Path | None, session: str | None = None):
+    """Saved Mapper answers (offline, tests) or the Mapper agent through the LLM client."""
+    if field_map:
+        return normalize.fixture_mapper(field_map), None
+    from . import llm
+    from .agents.mapper import LLMMapper
+    client = llm.LLMClient()
+    client.session = session
+    return LLMMapper(client), client
 
 
 def report(res: orchestrator.RunResult) -> int:
@@ -62,6 +77,11 @@ def report(res: orchestrator.RunResult) -> int:
     for f in res.files:
         rows = f"{f.row_count} rows" if f.kind == "table" else f.kind
         print(f"  {f.file_id}  {f.name:<32} {rows}")
+    if res.llm_calls:
+        cost = sum(c[3] for c in res.llm_calls) / 1e9
+        print(f"llm: {len(res.llm_calls)} calls, ${cost:.4f}")
+        for role, model, ok, _, err in res.llm_calls:
+            print(f"  {role:<9} {model:<28} {'ok' if ok else 'FAILED ' + str(err)}")
     if res.parse:
         print("normalised:")
         for table, n in res.parse.counts.items():

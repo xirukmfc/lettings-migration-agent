@@ -1,0 +1,256 @@
+"""The LLM client and the Mapper role, offline: a fake transport stands in for the API.
+CLAUDE.md rules 5 (no secrets in traces), 15 (one client), 18 (offline); SPEC §5, §6."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from letmiga import db, llm, normalize, orchestrator
+from letmiga.agents import mapper as mapper_role
+from letmiga.generator.cli import main as generate
+
+SECRET_O = "sk-openai-test-secret-0000000000"
+SECRET_D = "sk-deepseek-test-secret-11111111"
+ENV = {"OPENAI_API_KEY": SECRET_O, "DEEPSEEK_API_KEY": SECRET_D}
+FIXTURE = Path(__file__).parent / "fixtures" / "format1_field_map.json"
+NOW = "2026-11-28T12:00:00+00:00"
+
+
+def reply(content=None, tool_calls=None, pin=100, pout=20):
+    msg = {"role": "assistant", "content": content}
+    if tool_calls:
+        msg["tool_calls"] = tool_calls
+    return 200, {"choices": [{"message": msg}], "usage": {"prompt_tokens": pin, "completion_tokens": pout}}
+
+
+class Fake:
+    """Answers in order; records every request."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.requests = []
+
+    def __call__(self, url, headers, body):
+        self.requests.append({"url": url, "headers": headers, "body": json.loads(json.dumps(body))})
+        a = self.answers.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return a
+
+
+def client(fake, env=ENV, tmp_path=None, sleeps=None):
+    return llm.LLMClient(env=dict(env), transport=fake, trace_dir=tmp_path,
+                         sleep=(sleeps.append if sleeps is not None else (lambda s: None)))
+
+
+ok = lambda a: [] if isinstance(a, dict) and a.get("x") == 1 else ["x must be 1"]
+
+
+# --- config, keys, models ---------------------------------------------------------------
+
+def test_roles_use_their_configured_models():
+    c = client(Fake())
+    assert c.model_for("mapper") == ("openai", "gpt-4.1-mini")
+    assert c.model_for("identity") == ("deepseek", "deepseek-flash")
+
+
+def test_without_openai_key_every_role_falls_back_to_deepseek():
+    c = client(Fake(), env={"DEEPSEEK_API_KEY": SECRET_D})
+    assert {c.model_for(r) for r in c.config["roles"]} == {("deepseek", "deepseek-flash")}
+
+
+def test_without_any_key_the_client_says_so():
+    with pytest.raises(llm.LLMError, match="no LLM key"):
+        client(Fake(), env={})
+
+
+def test_load_env_reads_dotenv_and_the_environment_wins(tmp_path):
+    f = tmp_path / ".env"
+    f.write_text("# comment\nA=1\nB='two'\nC=\"3\"\n\nbroken line\n")
+    assert llm.load_env(f, environ={"A": "env"}) | {} == {"A": "env", "B": "two", "C": "3"}
+
+
+def test_prompts_live_in_files():
+    assert "{{SCHEMA}}" in llm.prompt("mapper")
+    text = mapper_role.render_prompt(6)
+    assert "ledger.amount (pence)" in text and "{{" not in text
+
+
+# --- ask_json ---------------------------------------------------------------------------
+
+def test_valid_answer_and_usage(tmp_path):
+    fake = Fake(reply('{"x": 1}', pin=1000, pout=100))
+    c = client(fake, tmp_path=tmp_path)
+    c.begin_run("run-0001")
+    assert c.ask_json("mapper", "sys", "user", ok) == {"x": 1}
+    [call] = c.drain()
+    assert (call.ok, call.steps, call.prompt_tokens, call.completion_tokens) == (True, 1, 1000, 100)
+    assert call.cost_nanos == 1000 * 400 + 100 * 1600          # gpt-4.1-mini $0.40 / $1.60 per 1M
+    body = fake.requests[0]["body"]
+    assert body["model"] == "gpt-4.1-mini" and body["temperature"] == 0
+    assert body["response_format"] == {"type": "json_object"} and body["seed"] == 20261127
+    assert fake.requests[0]["url"] == "https://api.openai.com/v1/chat/completions"
+
+
+def test_invalid_answer_gets_exactly_one_retry():
+    fake = Fake(reply("not json"), reply('{"x": 1}'))
+    c = client(fake)
+    assert c.ask_json("mapper", "s", "u", ok) == {"x": 1}
+    assert "not valid" in fake.requests[1]["body"]["messages"][-1]["content"]
+
+
+def test_invalid_twice_raises_and_is_recorded():
+    c = client(Fake(reply('{"x": 2}'), reply('{"x": 3}')))
+    with pytest.raises(llm.InvalidOutput, match="x must be 1"):
+        c.ask_json("mapper", "s", "u", ok)
+    [call] = c.drain()
+    assert not call.ok and "x must be 1" in call.error and call.steps == 2
+
+
+def test_server_errors_are_retried_with_backoff():
+    sleeps = []
+    c = client(Fake((503, {}), OSError("reset"), reply('{"x": 1}')), sleeps=sleeps)
+    assert c.ask_json("mapper", "s", "u", ok) == {"x": 1}
+    assert sleeps == [1, 2]
+
+
+def test_unavailable_after_three_tries():
+    c = client(Fake((503, {}), (502, {}), (429, {})))
+    with pytest.raises(llm.LLMError, match="unavailable after 3 tries"):
+        c.ask_json("mapper", "s", "u", ok)
+
+
+def test_refused_request_is_not_retried_and_never_shows_the_key():
+    c = client(Fake((401, {"error": {"message": f"Incorrect API key provided: {SECRET_O}"}})))
+    with pytest.raises(llm.LLMError) as e:
+        c.ask_json("mapper", "s", "u", ok)
+    assert SECRET_O not in str(e.value) and "***" in str(e.value)
+
+
+def tool_call(name, args, i="t1"):
+    return {"id": i, "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
+
+
+def test_tool_calls_run_and_results_go_back_to_the_model():
+    seen = []
+    fake = Fake(reply(None, [tool_call("echo", {"v": 5})]), reply('{"x": 1}'))
+    c = client(fake)
+    assert c.ask_json("mapper", "s", "u", ok, tools=[{}], tool_impl={"echo": lambda v: seen.append(v) or {"v": v}}) \
+        == {"x": 1}
+    assert seen == [5]
+    tool_msg = fake.requests[1]["body"]["messages"][-1]
+    assert tool_msg["role"] == "tool" and json.loads(tool_msg["content"]) == {"v": 5}
+
+
+def test_bad_tool_call_returns_an_error_to_the_model_not_a_crash():
+    fake = Fake(reply(None, [tool_call("nope", {}), tool_call("echo", {"wrong": 1}, "t2")]), reply('{"x": 1}'))
+    c = client(fake)
+    c.ask_json("mapper", "s", "u", ok, tools=[{}], tool_impl={"echo": lambda v: v})
+    results = [json.loads(m["content"]) for m in fake.requests[1]["body"]["messages"] if m["role"] == "tool"]
+    assert "unknown tool" in results[0]["error"] and "TypeError" in results[1]["error"]
+
+
+def test_step_limit():
+    loop = [reply(None, [tool_call("echo", {"v": i}, f"t{i}")]) for i in range(10)]
+    c = client(Fake(*loop))
+    with pytest.raises(llm.StepLimit, match="step limit 6"):
+        c.ask_json("mapper", "s", "u", ok, tools=[{}], tool_impl={"echo": lambda v: v})
+
+
+def test_trace_is_written_and_has_no_secret(tmp_path):
+    c = client(Fake(reply(f'{{"x": 1, "leak": "{SECRET_D}"}}')), tmp_path=tmp_path)
+    c.session = "s1"
+    c.begin_run("run-0007")
+    c.ask_json("mapper", "s", "u", lambda a: [])
+    [path] = list((tmp_path / "s1_run-0007").glob("*.json"))
+    text = path.read_text()
+    assert SECRET_D not in text and SECRET_O not in text and "***" in text
+    t = json.loads(text)
+    assert t["role"] == "mapper" and t["usage"]["ok"] and len(t["steps"]) == 1
+
+
+# --- the Mapper role --------------------------------------------------------------------
+
+def good_answer():
+    return {"file_kind": "ledger", "mappings": [
+        {"source_field": "Ref", "target": "ledger.id", "transform": "none", "confidence": 0.9}],
+        "split_by": None, "unmapped_fields": []}
+
+
+@pytest.mark.parametrize("change,why", [
+    ({"file_kind": "spaceships"}, "file_kind"),
+    ({"mappings": "Ref"}, "mappings must be a list"),
+    ({"mappings": [{"source_field": "Ref", "target": "", "transform": "none", "confidence": 1}]}, "target"),
+    ({"mappings": [{"source_field": "Ref", "target": "ledger.id", "transform": "none", "confidence": 2}]},
+     "confidence"),
+    ({"split_by": "role"}, "split_by"),
+])
+def test_mapper_answer_format_is_checked(change, why):
+    assert any(why in p for p in mapper_role.validate(good_answer() | change))
+
+
+def test_mapper_valid_answer_passes():
+    assert mapper_role.validate(good_answer()) == []
+
+
+def test_try_mapping_counts_cells_that_fail():
+    rows = [{"Amount": "1.00"}, {"Amount": "x"}, {"Amount": "3.50"}]
+    [r] = mapper_role.trial([{"source_field": "Amount", "target": "ledger.amount", "transform": "pounds_to_pence"}],
+                            rows)
+    assert (r["converted"], r["failed"]) == (2, 1) and r["examples_failed"][0]["value"] == "x"
+    [r] = mapper_role.trial([{"source_field": "Amount", "target": "ledger.colour", "transform": "none"}], rows)
+    assert "not in schema" in r["rejected"]
+
+
+@pytest.fixture(scope="module")
+def generated(tmp_path_factory) -> Path:
+    out = tmp_path_factory.mktemp("gen")
+    assert generate(["--format", "format1", "--out", str(out)]) == 0
+    return out
+
+
+class FixtureModel:
+    """A fake model that answers each Mapper task with the saved answer for that file,
+    after one sample_rows call: the whole agent path without the network."""
+
+    def __init__(self):
+        self.saved = json.loads(FIXTURE.read_text())
+        self.calls = 0
+
+    def __call__(self, url, headers, body):
+        self.calls += 1
+        msgs = body["messages"]
+        if msgs[-1]["role"] == "user":  # first step: ask for more rows
+            return reply(None, [tool_call("sample_rows", {"offset": 20, "limit": 50})])
+        name = msgs[1]["content"].split("\n", 1)[0].removeprefix("File name: ")
+        assert len(json.loads(msgs[-1]["content"])) <= 20  # the tool caps the sample
+        return reply(json.dumps(self.saved[name]))
+
+
+def test_llm_mapper_end_to_end_matches_the_saved_map(generated):
+    model = FixtureModel()
+    c = llm.LLMClient(env=dict(ENV), transport=model, trace_dir=None)
+    con = db.connect(":memory:")
+    res = orchestrator.run_folder(con, generated / "format1" / "handover_A", NOW, mapper_role.LLMMapper(c), llm=c)
+    assert res.status == "done" and res.parse.problems == []
+    ref = db.connect(":memory:")
+    orchestrator.run_folder(ref, generated / "format1" / "handover_A", NOW, normalize.fixture_mapper(FIXTURE))
+    for t in ("landlords", "ledger", "tenancies", "stg_ledger"):
+        table = t if t.startswith("stg_") else f"norm_{t}"
+        assert [tuple(r) for r in con.execute(f"SELECT * FROM {table} ORDER BY id")] == \
+               [tuple(r) for r in ref.execute(f"SELECT * FROM {table} ORDER BY id")]
+    rows = con.execute("SELECT role, provider, model, steps, ok, tool_calls FROM llm_calls").fetchall()
+    assert len(rows) == 7 and all(tuple(r)[:5] == ("mapper", "openai", "gpt-4.1-mini", 2, 1) for r in rows)
+    assert all(json.loads(r["tool_calls"]) == ["sample_rows"] for r in rows)
+    assert res.llm_calls and all(ok for _, _, ok, _, _ in res.llm_calls)
+
+
+def test_mapper_failure_leaves_the_file_unmapped_and_the_run_safe(generated):
+    c = llm.LLMClient(env=dict(ENV), transport=Fake(*[(503, {})] * 30), trace_dir=None, sleep=lambda s: None)
+    con = db.connect(":memory:")
+    res = orchestrator.run_folder(con, generated / "format1" / "handover_A", NOW, mapper_role.LLMMapper(c), llm=c)
+    assert res.status == "stopped" and "money gate blocked" in res.stop_reason
+    assert {p.error for p in res.parse.problems} == {"file not mapped"}
+    errors = [e for (e,) in con.execute("SELECT error FROM llm_calls")]
+    assert len(errors) == 7 and all("unavailable" in e for e in errors)

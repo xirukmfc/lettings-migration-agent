@@ -26,7 +26,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import db, intake, normalize, orchestrator
+from . import db, intake, orchestrator
 from .generator.cli import main as generate
 
 HISTORY = Path("eval/history.csv")
@@ -212,17 +212,17 @@ def copy_without_docs(src: Path, dst: Path) -> None:
         shutil.copy2(p, out)
 
 
-def run_one(folder: Path, mapper) -> tuple[sqlite3.Connection, str]:
+def run_one(folder: Path, mapper, llm=None) -> tuple[sqlite3.Connection, str]:
     con = db.connect(":memory:")
     try:
-        res = orchestrator.run_folder(con, folder, NOW, mapper)
+        res = orchestrator.run_folder(con, folder, NOW, mapper, llm=llm)
         return con, res.run_id
     except Exception:
         (rid,) = con.execute("SELECT run_id FROM runs ORDER BY run_id DESC LIMIT 1").fetchone()
         return con, rid
 
 
-def evaluate(fmt: str, mapper) -> Report:
+def evaluate(fmt: str, mapper, llm=None, session: str | None = None) -> Report:
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "gen"
         with contextlib.redirect_stdout(io.StringIO()):
@@ -232,9 +232,20 @@ def evaluate(fmt: str, mapper) -> Report:
         bare = Path(tmp) / "handover_A_without_notes"
         copy_without_docs(pkg["A"], bare)
 
-        runs = {"A": run_one(pkg["A"], mapper), "B": run_one(pkg["B"], mapper),
-                "A_without_notes": run_one(bare, mapper)}
+        runs = {}
+        for key, folder in (("A", pkg["A"]), ("B", pkg["B"]), ("A_without_notes", bare)):
+            if llm is not None:  # traces of the three runs go to three folders
+                llm.session = f"{session or 'eval'}-{fmt}-{key}"
+            runs[key] = run_one(folder, mapper, llm)
         rep = Report(fmt)
+        nanos, models = 0, set()
+        for con, rid in runs.values():
+            for role, provider, model, cost in con.execute(
+                    "SELECT role, provider, model, cost_nanos FROM llm_calls WHERE run_id = ?", (rid,)):
+                nanos += cost
+                models.add(f"{role}={provider}:{model}")
+        rep.cost_usd = nanos / 1e9
+        rep.models = ",".join(sorted(models)) or "none"
         cases = {k: case_outcomes(con, rid) for k, (con, rid) in runs.items()}
 
         # check 1: planted errors. #9 lives in package B, everything else in package A.
@@ -300,8 +311,11 @@ def append_history(rep: Report, path: Path = HISTORY) -> None:
 
 
 def main(fmt: str, field_map: Path | None, history: bool, verbose: bool) -> int:
-    mapper = normalize.fixture_mapper(field_map) if field_map else None
-    rep = evaluate(fmt, mapper)
+    from .cli import make_mapper
+    from .watch import utc_now
+    session = "eval-" + utc_now().replace(":", "").replace("+0000", "Z")
+    mapper, client = make_mapper(field_map, session)
+    rep = evaluate(fmt, mapper, client, session)
     if verbose:
         for i in rep.items:
             print(f"  {i.id:<6} expected {i.expected:<22} got {str(i.got):<14} {'found' if i.found else '-'}")

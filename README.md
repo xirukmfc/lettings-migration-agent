@@ -17,7 +17,7 @@ Generate the test packages, then start the watcher and drop a folder into `inbox
 
 ```
 uv run python -m letmiga.generator --format format1 --out generated
-uv run letmiga watch --field-map tests/fixtures/format1_field_map.json
+uv run letmiga watch
 cp -r generated/format1/handover_A inbox/     # in another terminal
 ```
 
@@ -27,19 +27,26 @@ again is skipped; changed content is a new run. Stop it with Ctrl+C.
 One folder without the watcher:
 
 ```
-uv run letmiga run generated/format1/handover_A --field-map tests/fixtures/format1_field_map.json
+uv run letmiga run generated/format1/handover_A
 ```
 
 The last line is `DONE`, `STOPPED` or `REVERTED` with the reason; the exit code is 1
 unless the run is done. Package A is done; package B stops at the money gate.
 The run database is `state/letmiga.db`.
 
-`--field-map` holds saved Mapper answers for format 1 until the Mapper exists.
+Models per role are in `config/models.toml`: the simple roles (Mapper, Reader, Verifier)
+on `gpt-4.1-mini` when `OPENAI_API_KEY` is set, the hard ones (Identity, Money) on
+`deepseek-flash`. With only `DEEPSEEK_API_KEY`, every role runs on DeepSeek. Each model
+task writes a JSON trace to `traces/`.
+
+`--field-map tests/fixtures/format1_field_map.json` replaces the Mapper with saved
+answers: no LLM call, no cost. The tests use it.
 
 ## Evaluate
 
 ```
-uv run letmiga eval --format format1 --field-map tests/fixtures/format1_field_map.json -v
+uv run letmiga eval --format format1 -v                                                 # with the Mapper
+uv run letmiga eval --format format1 --field-map tests/fixtures/format1_field_map.json  # offline
 ```
 
 Generates the packages, runs the pipeline on A, B and A without notes, compares with the

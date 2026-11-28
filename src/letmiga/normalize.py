@@ -52,8 +52,38 @@ def check_mapping(m: dict) -> str | None:
     return None
 
 
+TRIAL_MAX_FAIL = 0.5  # a mapping that cannot read most of its cells is wrong, not the cells
+
+
+def trial_failure(m: dict, rows: list[dict]) -> str | None:
+    """SPEC §6 Mapper code check: the trial load passes. Unreadable single cells are kept and
+    reported per row; a transform that fails on most non-empty cells is rejected."""
+    ftype = schema.field_type(m["target"])
+    filled = [r.get(m["source_field"]) for r in rows if clean(r.get(m["source_field"])) is not None]
+    if not filled:
+        return None
+    bad = 0
+    for v in filled:
+        try:
+            convert(v, m.get("transform", "none"), ftype)
+        except ValueError:
+            bad += 1
+    if bad / len(filled) > TRIAL_MAX_FAIL:
+        return f"trial load failed: {bad} of {len(filled)} cells unreadable"
+    return None
+
+
+def missing_required(file_id: str, mappings: list[Mapping]) -> list[Problem]:
+    """SPEC §6 Mapper code check: required fields are covered, per table the file fills."""
+    have: dict[str, set[str]] = defaultdict(set)
+    for m in mappings:
+        have[m.target_table].add(m.target_field)
+    return [Problem(file_id, None, None, f"{t}.{f}", "required field not covered")
+            for t, fields in sorted(have.items()) for f in schema.REQUIRED.get(t, ()) if f not in fields]
+
+
 def store_field_map(con: sqlite3.Connection, run_id: str, file_id: str, headers: list[str],
-                    response: dict) -> tuple[list[Mapping], list[Problem]]:
+                    response: dict, rows: list[dict] | None = None) -> tuple[list[Mapping], list[Problem]]:
     """Write one Mapper response to `field_map`; return the accepted mappings."""
     accepted, problems = [], []
     for m in response.get("mappings", []):
@@ -61,6 +91,8 @@ def store_field_map(con: sqlite3.Connection, run_id: str, file_id: str, headers:
         reason = check_mapping(m)
         if reason is None and src not in headers:
             reason = f"source field not in file: {src!r}"
+        if reason is None and rows:
+            reason = trial_failure(m, rows)
         table, _, field = m.get("target", "").partition(".")
         con.execute(
             """INSERT INTO field_map (run_id, file_id, source_field, target_table, target_field,
@@ -179,12 +211,22 @@ def run(con: sqlite3.Connection, run_id: str, mapper: MapperFn) -> ParseResult:
             (run_id, file_id, SAMPLE_ROWS),
         )]
         headers = list(dict.fromkeys(k for row in sample for k in row if not k.startswith(EXTRA_PREFIX)))
+        if hasattr(mapper, "set_rows"):  # a read-only view of this one file, for the Mapper's tools
+            mapper.set_rows(lambda offset, limit, f=file_id: [json.loads(d) for (d,) in con.execute(
+                "SELECT data FROM raw_rows WHERE run_id = ? AND file_id = ? ORDER BY row_no LIMIT ? OFFSET ?",
+                (run_id, f, limit, offset))])
         response = mapper(name, headers, sample)
         if not response or response.get("file_kind") == "unknown":
             problems.append(Problem(file_id, None, None, name, "file not mapped"))
             continue
-        mappings, p = store_field_map(con, run_id, file_id, headers, response)
+        rows = [json.loads(d) for (d,) in con.execute(
+            "SELECT data FROM raw_rows WHERE run_id = ? AND file_id = ? ORDER BY row_no", (run_id, file_id))]
+        mappings, p = store_field_map(con, run_id, file_id, headers, response, rows)
         problems += p
+        problems += missing_required(file_id, mappings)
+        if response.get("split_by"):
+            problems.append(Problem(file_id, None, None, json.dumps(response["split_by"]),
+                                    "split_by not supported yet: rows were not split by role"))
         c, p = normalise_file(con, run_id, file_id, headers, mappings)
         problems += p
         for t, n in c.items():

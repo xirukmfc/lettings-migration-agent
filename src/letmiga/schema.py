@@ -44,6 +44,19 @@ TABLES: dict[str, dict[str, str]] = {
     "balances": {"id": "ref", "account": "text", "statement_date": "date", "closing_balance": "pence"},
 }
 
+# SPEC §6 Mapper code check "required fields are covered": a file that fills a table must
+# fill at least these fields of it.
+REQUIRED: dict[str, tuple[str, ...]] = {
+    "landlords": ("id", "full_name"),
+    "properties": ("id",),
+    "tenants": ("full_name",),
+    "tenancies": ("id",),
+    "tenancy_tenants": ("tenancy_id", "tenant_id"),
+    "deposits": ("tenancy_id", "amount"),
+    "ledger": ("entry_date", "amount"),
+    "balances": ("closing_balance",),
+}
+
 # Which ref field points at which table. SPEC §4. Used to re-point links when records
 # are merged, and to find broken links.
 REFERENCES: dict[tuple[str, str], str] = {
