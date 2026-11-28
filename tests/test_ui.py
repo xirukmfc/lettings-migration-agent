@@ -132,3 +132,66 @@ def test_screen_reads_the_database_read_only(screen):
     con = ui.read_only(path)
     with pytest.raises(Exception):
         con.execute("DELETE FROM runs")
+
+
+# --- the redesigned screen: overview, files, records, money, journal ----------------------
+
+def test_overview_counts_every_staged_record_once(screen):
+    url, _ = screen
+    o = get(url + "/api/run/run-0001/overview")
+    assert o["found"]["duplicate_landlord"] >= 1 and o["found"]["negative_client_balance"] == 1
+    s = get(url + "/api/run/run-0001")
+    for t, x in o["tables"].items():
+        assert x["clean"] + x["review"] == sum(s["staged"].get(t, {}).values())
+    assert sum(x["merged"] for x in o["tables"].values()) == s["decisions"]["merge"]
+    assert get(url + "/api/run/run-0002/overview")["tables"]["landlords"]["clean"] == 0   # stopped: nothing staged
+
+
+def test_files_say_how_each_file_was_taken(screen):
+    url, _ = screen
+    files = {f["name"]: f for f in get(url + "/api/run/run-0001/files")["files"]}
+    assert files["landlords.csv"]["state"] == "mapped" and files["landlords.csv"]["tables"] == ["landlords"]
+    assert "Landlord Ref" in files["landlords.csv"]["columns"] and len(files["landlords.csv"]["sha256"]) == 64
+    docs = [f for f in files.values() if f["kind"] == "doc"]
+    assert docs and all("facts" in f and "instructions" in f for f in docs)
+
+
+def test_records_filter_clean_review_and_merged(screen):
+    url, _ = screen
+    base = url + "/api/run/run-0001/records/landlords"
+    review = get(base + "?status=review")["records"]
+    assert review and all(r["state"] == "review" and r["review_reason"] for r in review)
+    assert "L-001" in {r["id"] for r in review}                       # overdrawn landlord goes to a person
+    merged = get(base + "?status=merged")["records"]
+    assert merged and all(r["state"] == "merged" and r["merged_into"] and r["case_id"] for r in merged)
+    clean = get(base + "?status=clean")
+    assert all(r["state"] in ("clean", "created") for r in clean["records"])
+    assert get(base + "?status=all")["total"] == clean["total"] + len(review) + len(merged)
+    one = get(base + "?status=all&q=L-001")["records"]
+    assert [r["id"] for r in one] == ["L-001"] and one[0]["source"].startswith("landlords.csv, row")
+    assert "error" in get(url + "/api/run/run-0001/records/nope")
+
+
+def test_record_detail_shows_before_after_cases_and_changes(screen):
+    url, _ = screen
+    merged = get(url + "/api/run/run-0001/records/landlords?status=merged")["records"][0]
+    d = get(url + f"/api/run/run-0001/record/landlords/{merged['id']}")
+    assert d["after"] is None and d["target_id"] == merged["merged_into"]
+    assert d["cases"] and any(c["op"] == "merge" for c in d["changes"])
+    with pytest.raises(urllib.error.HTTPError):
+        get(url + "/api/run/run-0001/record/landlords/L-NOPE")
+
+
+def test_money_has_the_gate_and_opening_balances(screen):
+    url, _ = screen
+    m = get(url + "/api/run/run-0001/money")
+    assert m["gate"]["verdict"] == "match" and m["handover"]["status"] == "sent"
+    assert sum(o["balance_pence"] for o in m["opening_balances"]) == m["gate"]["bank_pence"]
+    assert get(url + "/api/run/run-0002/money")["opening_balances"] == []      # stopped before staging
+
+
+def test_journal_lists_every_change(screen):
+    url, _ = screen
+    changes = get(url + "/api/run/run-0001/journal")["changes"]
+    s = get(url + "/api/run/run-0001")
+    assert len(changes) == sum(s["decisions"].values()) and all(c["rule"] for c in changes)

@@ -12,7 +12,7 @@ import json
 import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote
 
 from . import schema, staging
 from .killswitch import KillSwitch
@@ -152,6 +152,124 @@ def case_detail(con, run_id: str, case_id: str) -> dict | None:
     return {"case": case, "records": records, "evidence": evidence, "proposals": proposals, "changes": changes}
 
 
+def overview(con, run_id: str) -> dict:
+    """Before and after, for the overview: what the checks found, and where every record went."""
+    found = dict(con.execute("SELECT case_type, COUNT(*) FROM cases WHERE run_id = ? GROUP BY 1 ORDER BY 2 DESC",
+                             (run_id,)).fetchall())
+    exported = {t: con.execute(f"SELECT COUNT(*) FROM norm_{t} WHERE run_id = ?", (run_id,)).fetchone()[0]
+                for t in schema.TABLES}
+    out = {"found": found, "exported": exported, "tables": {}}
+    for t in schema.TABLES:
+        st = dict(con.execute(f"SELECT review_status, COUNT(*) FROM stg_{t} WHERE run_id = ? GROUP BY 1",
+                              (run_id,)).fetchall())
+        merged = con.execute("SELECT COUNT(*) FROM journal WHERE run_id = ? AND op = 'merge' AND target_table = ?",
+                             (run_id, t)).fetchone()[0]
+        created = con.execute("SELECT COUNT(*) FROM journal WHERE run_id = ? AND op = 'create' AND target_table = ?",
+                              (run_id, t)).fetchone()[0]
+        out["tables"][t] = {"exported": exported[t], "clean": st.get("clean", 0), "review": st.get("flagged", 0),
+                            "merged": merged, "created": created}
+    return out
+
+
+def files(con, run_id: str) -> list[dict]:
+    """Every file of the folder: what it was taken for and how it went."""
+    out = []
+    for f in rows(con, "SELECT file_id, name, kind, row_count, sha256 FROM raw_files WHERE run_id = ? ORDER BY file_id",
+                  (run_id,)):
+        fm = rows(con, "SELECT source_field, target_table, target_field, transform, status FROM field_map "
+                       "WHERE run_id = ? AND file_id = ?", (run_id, f["file_id"]))
+        probs = rows(con, "SELECT row_no, source_field, value, error FROM parse_problems WHERE run_id = ? AND file_id = ? "
+                          "ORDER BY rowid LIMIT 50", (run_id, f["file_id"]))
+        (n_probs,) = con.execute("SELECT COUNT(*) FROM parse_problems WHERE run_id = ? AND file_id = ?",
+                                 (run_id, f["file_id"])).fetchone()
+        tables = sorted({m["target_table"] for m in fm if m["status"] == "accepted"})
+        if f["kind"] == "doc":
+            n_facts = con.execute("SELECT COUNT(DISTINCT substr(fact_id, 1, 7)) FROM facts WHERE run_id = ? "
+                                  "AND source_file = ? AND is_instruction = 0", (run_id, f["file_id"])).fetchone()[0]
+            n_inj = con.execute("SELECT COUNT(*) FROM facts WHERE run_id = ? AND source_file = ? AND is_instruction = 1",
+                                (run_id, f["file_id"])).fetchone()[0]
+            unread = any(p["error"] == "document not read" for p in probs)
+            state = "not read" if unread else ("read" if n_facts or n_inj else "not read yet")
+            f |= {"state": state, "facts": n_facts, "instructions": n_inj}
+        elif f["kind"] == "table":
+            state = "mapped" if tables else "not mapped"
+            f |= {"state": state, "tables": tables,
+                  "columns": sorted({m["source_field"] for m in fm if m["status"] == "accepted"}),
+                  "rejected": [m for m in fm if m["status"] == "rejected"]}
+        else:
+            f |= {"state": "kept, not parsed"}
+        f |= {"problems": n_probs, "problem_sample": probs[:10]}
+        out.append(f)
+    return out
+
+
+def records(con, run_id: str, table: str, status: str, q: str, limit: int = 300) -> dict:
+    """Records of one table as staged: clean, for review (quarantine), merged into another, created."""
+    if table not in schema.TABLES:
+        return {"error": f"no table {table!r}"}
+    fields = ["id"] + [f for f in schema.TABLES[table] if f != "id"]
+    created = {r for (r,) in con.execute("SELECT target_id FROM journal WHERE run_id = ? AND op = 'create' "
+                                         "AND target_table = ?", (run_id, table))}
+    changed = {r for (r,) in con.execute("SELECT DISTINCT target_id FROM journal WHERE run_id = ? AND target_table = ? "
+                                         "AND op IN ('set_field', 'repoint')", (run_id, table))}
+    out = []
+    if status in ("all", "clean", "review"):
+        where = {"all": "", "clean": " AND review_status = 'clean'", "review": " AND review_status = 'flagged'"}[status]
+        for r in rows(con, f"SELECT {', '.join(fields)}, source_file, source_row, review_status, review_reason "
+                           f"FROM stg_{table} WHERE run_id = ?{where} ORDER BY id", (run_id,)):
+            r["state"] = "created" if r["id"] in created else ("review" if r["review_status"] == "flagged" else "clean")
+            r["changed"] = r["id"] in changed
+            out.append(r)
+    if status in ("all", "merged"):
+        for j in rows(con, "SELECT target_id, new_value, case_id FROM journal WHERE run_id = ? AND op = 'merge' "
+                           "AND target_table = ? ORDER BY target_id", (run_id, table)):
+            n = one(con, f"SELECT {', '.join(fields)}, source_file, source_row FROM norm_{table} WHERE run_id = ? AND id = ?",
+                    (run_id, j["target_id"])) or {"id": j["target_id"]}
+            out.append(n | {"state": "merged", "merged_into": json.loads(j["new_value"]), "case_id": j["case_id"]})
+    if q:
+        ql = q.lower()
+        out = [r for r in out if any(ql in str(v).lower() for v in r.values() if v is not None)]
+    names = dict(con.execute("SELECT file_id, name FROM raw_files WHERE run_id = ?", (run_id,)).fetchall())
+    for r in out:
+        r["source"] = f"{names.get(r.get('source_file'), r.get('source_file'))}, row {r.get('source_row')}" \
+            if r.get("source_file") else None
+    return {"table": table, "fields": fields, "types": schema.TABLES[table], "total": len(out), "records": out[:limit]}
+
+
+def record_detail(con, run_id: str, table: str, rid: str) -> dict | None:
+    if table not in schema.TABLES:
+        return None
+    view = record_view(con, run_id, table, rid)
+    if view["before"] is None and view["after"] is None:
+        return None
+    view["cases"] = rows(con, "SELECT c.case_id, c.case_type, c.status FROM cases c JOIN case_records r "
+                              "ON r.run_id = c.run_id AND r.case_id = c.case_id WHERE c.run_id = ? AND r.table_name = ? "
+                              "AND r.record_id = ? ORDER BY c.case_id", (run_id, table, rid))
+    view["changes"] = rows(con, "SELECT change_id, case_id, op, field, old_value, new_value, rule FROM journal "
+                                "WHERE run_id = ? AND target_table = ? AND (target_id = ? OR new_value = ?) ORDER BY change_id",
+                           (run_id, table, rid, json.dumps(rid)))
+    return view
+
+
+def money(con, run_id: str) -> dict:
+    from .handover import opening_balances
+    g = one(con, "SELECT * FROM money_gate WHERE run_id = ?", (run_id,))
+    if g:
+        g["details"] = json.loads(g["details"])
+    try:
+        ob = opening_balances(con, run_id) if con.execute("SELECT 1 FROM stg_ledger WHERE run_id = ? LIMIT 1",
+                                                          (run_id,)).fetchone() else []
+    except Exception:
+        ob = []
+    return {"gate": g, "opening_balances": ob,
+            "handover": one(con, "SELECT * FROM handovers WHERE run_id = ?", (run_id,))}
+
+
+def journal_rows(con, run_id: str, limit: int = 500) -> list[dict]:
+    return rows(con, "SELECT change_id, case_id, op, target_table, target_id, field, old_value, new_value, decided_by, "
+                     "rule, at FROM journal WHERE run_id = ? ORDER BY change_id LIMIT ?", (run_id, limit))
+
+
 # --- HTTP -------------------------------------------------------------------------------
 
 def make_handler(db_path: Path, revert_now):
@@ -198,6 +316,23 @@ def make_handler(db_path: Path, revert_now):
                 if len(parts) == 5 and parts[:2] == ["api", "run"] and parts[3] == "case":
                     d = case_detail(con, parts[2], parts[4])
                     return self._json(200, d) if d else self._json(404, {"error": "no such case"})
+                if len(parts) == 4 and parts[:2] == ["api", "run"]:
+                    run_id, view = parts[2], parts[3]
+                    if view == "overview":
+                        return self._json(200, overview(con, run_id))
+                    if view == "files":
+                        return self._json(200, {"files": files(con, run_id)})
+                    if view == "money":
+                        return self._json(200, money(con, run_id))
+                    if view == "journal":
+                        return self._json(200, {"changes": journal_rows(con, run_id)})
+                if len(parts) == 5 and parts[:2] == ["api", "run"] and parts[3] == "records":
+                    qs = parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
+                    return self._json(200, records(con, parts[2], parts[4], qs.get("status", ["all"])[0],
+                                                   qs.get("q", [""])[0]))
+                if len(parts) == 6 and parts[:2] == ["api", "run"] and parts[3] == "record":
+                    d = record_detail(con, parts[2], parts[4], parts[5])
+                    return self._json(200, d) if d else self._json(404, {"error": "no such record"})
                 return self._json(404, {"error": f"no page {path}"})
             finally:
                 con.close()

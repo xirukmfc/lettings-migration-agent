@@ -3,141 +3,155 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Lettings migration — run screen</title>
+<title>Lettings migration</title>
 <style>
   :root {
-    --paper: #F5F7F6;      /* ledger paper, cool */
-    --rule: #C9D6D2;       /* ledger rule */
-    --ink: #17201D;
-    --ink-soft: #52605B;
-    --binding: #23443B;    /* ledger binding green */
-    --ok: #2E7D4F;
-    --flag: #A86A12;
-    --stop: #B3261E;
+    --bg: #F3F2EE;          /* warm paper */
+    --card: #FFFFFF;
+    --line: #DEDCD5;
+    --ink: #1A1F1C;
+    --soft: #5E665F;
+    --green: #1F4A3A;       /* ledger binding */
+    --green-2: #2F7D55;
+    --ok-bg: #E4F1E8;  --ok: #23663F;
+    --rv-bg: #FBEFD9;  --rv: #8A5A0B;
+    --mg-bg: #ECEBE7;  --mg: #5E665F;
+    --cr-bg: #E3ECF7;  --cr: #2B5A8C;
+    --bad-bg: #FBE6E4; --bad: #A52A20;
     --face: "Avenir Next Condensed", "Roboto Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
     --text: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; }
-  body { font: 15px/1.5 var(--text); color: var(--ink); background: var(--paper); }
-  a { color: var(--binding); }
-  :focus-visible { outline: 3px solid #6BA292; outline-offset: 2px; }
+  body { font: 14px/1.5 var(--text); color: var(--ink); background: var(--bg); }
+  a { color: var(--green); }
+  :focus-visible { outline: 3px solid #7FB79B; outline-offset: 2px; }
   .num { font-variant-numeric: tabular-nums; }
 
-  header.bar {
-    background: var(--binding); color: #EEF4F1; display: flex; align-items: center; gap: 16px;
-    padding: 10px 20px; position: sticky; top: 0; z-index: 2;
-  }
-  header.bar h1 { font: 600 22px/1 var(--face); margin: 0; letter-spacing: .01em; }
-  header.bar .spacer { flex: 1; }
-  .switch-state { font-size: 14px; }
-  .switch-state.on { background: var(--stop); color: #fff; padding: 3px 10px; border-radius: 3px; }
-
-  button { font: 600 14px/1 var(--text); padding: 9px 14px; border-radius: 4px; border: 1px solid transparent;
-           cursor: pointer; }
-  button.stop { background: var(--stop); color: #fff; border-color: #7E1A14; font-size: 15px; padding: 10px 18px; }
-  button.stop[aria-pressed="true"] { background: #fff; color: var(--stop); }
-  button.quiet { background: transparent; color: var(--ink); border-color: var(--rule); }
+  header.bar { height: 54px; display: flex; align-items: center; gap: 16px; padding: 0 20px;
+               background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 3; }
+  header.bar h1 { font: 650 21px/1 var(--face); margin: 0; letter-spacing: .01em; }
+  header.bar .sub { color: var(--soft); font-size: 13px; }
+  .spacer { flex: 1; }
+  .switch-state.on { background: var(--bad); color: #fff; padding: 4px 10px; border-radius: 4px; font-size: 13px; }
+  button { font: 600 13px/1 var(--text); padding: 9px 14px; border-radius: 6px; border: 1px solid transparent; cursor: pointer; }
+  button.stop { background: var(--bad); color: #fff; }
+  button.stop[aria-pressed="true"] { background: #fff; color: var(--bad); border-color: var(--bad); }
+  button.quiet { background: var(--card); border-color: var(--line); color: var(--ink); }
+  button.primary { background: var(--green); color: #fff; }
   button:disabled { opacity: .45; cursor: not-allowed; }
 
-  .layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: calc(100vh - 52px); }
-  nav.runs { border-right: 1px solid var(--rule); padding: 16px 0; background: #EEF2F0; }
-  nav.runs h2 { font: 600 15px var(--face); margin: 0 20px 8px; color: var(--ink-soft); }
-  nav.runs a { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 8px 20px;
-               text-decoration: none; color: var(--ink); border-left: 4px solid transparent; }
-  nav.runs a[aria-current="page"] { background: var(--paper); border-left-color: var(--binding); }
-  nav.runs .folder { grid-column: 1 / -1; color: var(--ink-soft); font-size: 13px; overflow: hidden;
-                     text-overflow: ellipsis; white-space: nowrap; }
-  .pill { font-size: 12px; font-weight: 600; padding: 1px 7px; border-radius: 10px; color: #fff; align-self: center; }
-  .pill.done { background: var(--ok); } .pill.stopped { background: var(--stop); }
-  .pill.running { background: var(--binding); } .pill.reverted { background: var(--ink-soft); }
-  .pill.flagged { background: var(--flag); } .pill.applied { background: var(--ok); }
-  .pill.no_action { background: var(--ink-soft); } .pill.proposed, .pill.open { background: var(--binding); }
+  .shell { display: grid; grid-template-columns: 250px minmax(0, 1fr); min-height: calc(100vh - 54px); }
+  aside { background: var(--card); border-right: 1px solid var(--line); padding: 14px 0; overflow-y: auto; }
+  aside h2 { font: 600 12px var(--text); color: var(--soft); margin: 10px 18px 6px; }
+  .runs a { display: grid; grid-template-columns: 1fr auto; gap: 1px 8px; padding: 7px 18px; text-decoration: none;
+            color: var(--ink); border-left: 3px solid transparent; }
+  .runs a[aria-current="true"] { background: var(--bg); border-left-color: var(--green); }
+  .runs .folder { grid-column: 1 / -1; color: var(--soft); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  nav.sections a { display: flex; justify-content: space-between; padding: 7px 18px; text-decoration: none; color: var(--ink); }
+  nav.sections a[aria-current="page"] { background: var(--bg); font-weight: 600; border-left: 3px solid var(--green); padding-left: 15px; }
+  nav.sections .count { color: var(--soft); font-size: 12px; }
 
-  main { padding: 24px 32px 64px; max-width: 1180px; }
-  .run-head { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
-  .run-head h2 { font: 600 34px/1.1 var(--face); margin: 0; }
-  .run-head .folder { color: var(--ink-soft); }
-  .reason { margin: 8px 0 0; padding: 10px 14px; border-left: 4px solid var(--stop); background: #FBEDEC; }
-  .reason.reverted { border-color: var(--ink-soft); background: #ECEFEE; }
+  main { padding: 22px 28px 60px; max-width: 1240px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
+  .row { display: flex; gap: 14px; flex-wrap: wrap; align-items: baseline; }
+  .head h2 { font: 650 30px/1.1 var(--face); margin: 0; }
+  .head .meta { color: var(--soft); }
+  .note { margin: 10px 0 0; padding: 10px 14px; border-radius: 8px; border-left: 4px solid var(--bad); background: var(--bad-bg); }
+  .note.calm { border-left-color: var(--green-2); background: var(--ok-bg); }
+  .note.grey { border-left-color: var(--soft); background: var(--mg-bg); }
+  h3 { font: 650 19px/1.2 var(--face); margin: 26px 0 10px; }
+  p.lead { color: var(--soft); margin: -4px 0 12px; max-width: 80ch; }
 
-  /* the pipeline: a real sequence, so it is numbered */
-  ol.track { list-style: none; display: grid; grid-template-columns: repeat(6, 1fr); gap: 0; padding: 0;
-             margin: 24px 0; counter-reset: step; }
-  ol.track li { counter-increment: step; position: relative; padding: 12px 10px 10px; border-top: 6px solid var(--rule);
-                font: 600 17px/1.2 var(--face); color: var(--ink-soft); }
-  ol.track li::before { content: counter(step); display: block; font-size: 30px; line-height: 1; margin-bottom: 4px; }
-  ol.track li.done { border-top-color: var(--ok); color: var(--ink); }
-  ol.track li.now { border-top-color: var(--binding); color: var(--binding); }
-  ol.track li.now::after { content: ""; position: absolute; top: -6px; left: 0; height: 6px; width: 100%;
-                           background: repeating-linear-gradient(90deg, var(--binding) 0 14px, #6BA292 14px 28px);
-                           animation: slide 1.2s linear infinite; }
-  ol.track li.halted { border-top-color: var(--stop); color: var(--stop); }
-  ol.track small { display: block; font: 400 13px/1.3 var(--text); color: var(--ink-soft); margin-top: 3px; }
-  @keyframes slide { to { background-position: 28px 0; } }
+  .pill { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+  .pill.clean, .pill.done, .pill.applied, .pill.mapped, .pill.read, .pill.match { background: var(--ok-bg); color: var(--ok); }
+  .pill.review, .pill.flagged, .pill.partial { background: var(--rv-bg); color: var(--rv); }
+  .pill.merged, .pill.not_read_yet, .pill.kept_not_parsed, .pill.no_action, .pill.reverted, .pill.unknown, .pill.kept { background: var(--mg-bg); color: var(--mg); }
+  .pill.created, .pill.running, .pill.proposed, .pill.open { background: var(--cr-bg); color: var(--cr); }
+  .pill.stopped, .pill.bad, .pill.not_mapped, .pill.not_read { background: var(--bad-bg); color: var(--bad); }
+
+  /* the pipeline: a real sequence, so numbered */
+  ol.track { list-style: none; display: grid; grid-template-columns: repeat(6, 1fr); padding: 0; margin: 18px 0; counter-reset: s; }
+  ol.track li { counter-increment: s; padding: 10px 8px 6px; border-top: 5px solid var(--line); color: var(--soft);
+                font: 600 15px/1.2 var(--face); position: relative; }
+  ol.track li::before { content: counter(s); display: block; font-size: 24px; line-height: 1; margin-bottom: 3px; }
+  ol.track li.done { border-top-color: var(--green-2); color: var(--ink); }
+  ol.track li.now { border-top-color: var(--green); color: var(--green); }
+  ol.track li.now::after { content: ""; position: absolute; top: -5px; left: 0; width: 100%; height: 5px;
+    background: repeating-linear-gradient(90deg, var(--green) 0 12px, #7FB79B 12px 24px); animation: slide 1.1s linear infinite; }
+  ol.track li.halted { border-top-color: var(--bad); color: var(--bad); }
+  ol.track small { display: block; font: 400 12px/1.3 var(--text); color: var(--soft); margin-top: 2px; }
+  @keyframes slide { to { background-position: 24px 0; } }
   @media (prefers-reduced-motion: reduce) { ol.track li.now::after { animation: none; } }
 
-  /* the money line: ledger against bank, to the penny */
-  .money { display: grid; grid-template-columns: repeat(3, auto) 1fr; gap: 0 36px; align-items: end;
-           padding: 14px 0 16px; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
-  .money div span { display: block; font-size: 13px; color: var(--ink-soft); }
-  .money div b { font: 600 30px/1.1 var(--face); font-variant-numeric: tabular-nums; }
-  .money .diff.bad b { color: var(--stop); } .money .diff.good b { color: var(--ok); }
-  .money p { margin: 0; color: var(--ink-soft); font-size: 14px; justify-self: end; text-align: right; max-width: 34ch; }
+  /* before -> after */
+  .flow { display: grid; grid-template-columns: 1fr 190px 1fr; gap: 14px; align-items: stretch; }
+  .flow .card h4 { margin: 0 0 8px; font: 600 13px var(--text); color: var(--soft); }
+  .flow .before { border-color: #E8B4AE; }
+  .flow .tags { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tag { font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 5px; background: var(--bad-bg); color: var(--bad); }
+  .tag.calm { background: var(--mg-bg); color: var(--mg); }
+  .flow .mid { display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center;
+               background: var(--green); color: #EAF3EE; border-radius: 10px; padding: 14px; }
+  .flow .mid b { font: 650 18px var(--face); }
+  .flow .mid span { font-size: 12px; opacity: .85; }
+  .big { font: 650 26px/1.1 var(--face); font-variant-numeric: tabular-nums; }
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px 16px; }
+  .stats div > span { display: block; font-size: 12px; color: var(--soft); }
 
-  .counters { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 18px 0 6px; }
-  .counters div { min-width: 92px; }
-  .counters b { display: block; font: 600 24px/1.1 var(--face); font-variant-numeric: tabular-nums; }
-  .counters span { font-size: 13px; color: var(--ink-soft); }
-  .actions { display: flex; gap: 10px; align-items: center; margin: 12px 0 0; }
-  .actions .note { font-size: 13px; color: var(--ink-soft); }
+  .money { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) 2fr; gap: 0 22px; align-items: end; }
+  .money div span { display: block; font-size: 12px; color: var(--soft); }
+  .money .good { color: var(--ok); } .money .badv { color: var(--bad); }
+  .money p { margin: 0; color: var(--soft); font-size: 13px; }
 
-  section { margin-top: 34px; }
-  section h3 { font: 600 21px/1.2 var(--face); margin: 0 0 8px; }
-  section > p.lead { margin: 0 0 10px; color: var(--ink-soft); max-width: 75ch; }
-  table { width: 100%; border-collapse: collapse; font-size: 14px; }
-  th { text-align: left; font-weight: 600; color: var(--ink-soft); border-bottom: 2px solid var(--rule); padding: 6px 8px; }
-  td { border-bottom: 1px solid var(--rule); padding: 7px 8px; vertical-align: top; }
-  tr.click { cursor: pointer; } tr.click:hover td { background: #E9F0ED; }
-  td.why { color: var(--ink-soft); max-width: 46ch; }
-  .attempt { border-left: 4px solid var(--stop); padding: 6px 12px; margin: 6px 0; background: #fff; }
-  .attempt q { font-style: italic; }
-  .empty { color: var(--ink-soft); padding: 10px 0; }
-
-  /* case screen */
-  .back { display: inline-block; margin-bottom: 10px; }
-  .decided { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 14px 0; }
-  .decided dt { color: var(--ink-soft); } .decided dd { margin: 0; }
-  .compare { margin: 10px 0 18px; }
-  .compare h4 { font: 600 17px var(--face); margin: 14px 0 4px; }
+  table { width: 100%; border-collapse: collapse; background: var(--card); }
+  .tablecard { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  th { text-align: left; font-size: 12px; font-weight: 600; color: var(--soft); background: #FAF9F6; padding: 8px 10px;
+       border-bottom: 1px solid var(--line); white-space: nowrap; }
+  td { padding: 8px 10px; border-bottom: 1px solid #EEECE6; vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  tr.click { cursor: pointer; } tr.click:hover td { background: #F7F7F3; }
+  td.why { color: var(--soft); max-width: 48ch; }
+  td.id { white-space: nowrap; font-weight: 600; }
+  td.changed { background: #FFF4D8; font-weight: 600; }
+  td.gone { color: var(--soft); font-style: italic; }
   .compare table { table-layout: fixed; }
-  .compare th:nth-child(1) { width: 18%; } .compare th:nth-child(2) { width: 30%; }
+  .compare th:nth-child(1) { width: 18%; } .compare th:nth-child(2) { width: 32%; }
   .compare td { overflow-wrap: anywhere; }
-  .compare td.changed { background: #FFF3D6; font-weight: 600; }
-  .compare td.gone { color: var(--ink-soft); font-style: italic; }
-  .evidence li, .steps li { margin: 4px 0; }
-  .evidence .src { display: block; color: var(--ink-soft); font-size: 13px; }
-  .kind { font-weight: 600; }
 
-  @media (max-width: 820px) {
-    .layout { grid-template-columns: 1fr; }
-    nav.runs { border-right: 0; border-bottom: 1px solid var(--rule); }
-    ol.track { grid-template-columns: repeat(3, 1fr); }
-    .money { grid-template-columns: 1fr 1fr; gap: 10px 20px; }
-    .money p { grid-column: 1 / -1; justify-self: start; text-align: left; }
-    main { padding: 18px; }
+  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 0 0 12px; }
+  .chip { font: 600 13px var(--text); padding: 7px 11px; border-radius: 999px; border: 1px solid var(--line);
+          background: var(--card); color: var(--ink); cursor: pointer; }
+  .chip[aria-pressed="true"] { background: var(--green); color: #fff; border-color: var(--green); }
+  .chip .count { opacity: .7; font-weight: 500; margin-left: 4px; }
+  input[type=search] { font: 13px var(--text); padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; min-width: 240px; }
+  .attempt { border-left: 4px solid var(--bad); padding: 8px 12px; margin: 6px 0; background: var(--card); border-radius: 0 8px 8px 0; }
+  .attempt q { font-style: italic; }
+  .empty { color: var(--soft); padding: 14px 0; }
+  .muted { color: var(--soft); font-size: 12px; }
+  dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 10px 0; }
+  dl.kv dt { color: var(--soft); } dl.kv dd { margin: 0; }
+  details summary { cursor: pointer; color: var(--green); margin-top: 6px; }
+
+  @media (max-width: 900px) {
+    .shell { grid-template-columns: 1fr; } aside { border-right: 0; border-bottom: 1px solid var(--line); }
+    .flow { grid-template-columns: 1fr; } ol.track { grid-template-columns: repeat(3, 1fr); }
+    .money { grid-template-columns: 1fr 1fr; gap: 10px; } main { padding: 16px; }
   }
 </style>
 </head>
 <body>
 <header class="bar">
-  <h1>Lettings migration</h1>
+  <h1>Lettings migration</h1><span class="sub">handover folder in, migrated portfolio out</span>
   <span class="spacer"></span>
   <span id="switch" class="switch-state" role="status"></span>
   <button id="stop" class="stop" aria-pressed="false">Stop everything</button>
 </header>
-<div class="layout">
-  <nav class="runs" aria-label="Runs"><h2>Runs</h2><div id="runs"></div></nav>
+<div class="shell">
+  <aside>
+    <h2>Runs</h2><div class="runs" id="runs"></div>
+    <div id="sections"></div>
+  </aside>
   <main id="main" tabindex="-1"><p class="empty">Drop a handover folder into <b>inbox/</b> and its run appears here.</p></main>
 </div>
 <script>
@@ -151,11 +165,13 @@ function h(tag, attrs, ...kids) {
     else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
     else el.setAttribute(k, v === true ? "" : v);
   }
-  for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false)
+  for (const k of kids.flat(Infinity)) if (k !== null && k !== undefined && k !== false)
     el.append(k instanceof Node ? k : document.createTextNode(String(k)));
   return el;
 }
+function put(el, ...kids) { el.replaceChildren(...kids.flat(Infinity).filter(k => k !== null && k !== undefined && k !== false)); }
 const $ = (id) => document.getElementById(id);
+const enc = encodeURIComponent;
 async function get(url) { const r = await fetch(url, {cache: "no-store"}); return r.json(); }
 async function act(url) {
   const r = await fetch(url, {method: "POST", headers: {"X-Letmiga-Action": "1"}});
@@ -166,250 +182,354 @@ function pounds(p) {
   const neg = p < 0, a = Math.abs(p);
   return (neg ? "−£" : "£") + Math.floor(a / 100).toLocaleString("en-GB") + "." + String(a % 100).padStart(2, "0");
 }
+const dollars = (n) => "$" + (n / 1e9).toFixed(4);
+const nf = (n) => (n ?? 0).toLocaleString("en-GB");
 function when(iso) {
-  const d = new Date(iso);
-  if (isNaN(d)) return iso || "";
-  return d.toLocaleString("en-GB", {day: "numeric", month: "short", year: "numeric", hour: "2-digit",
-                                    minute: "2-digit", timeZone: "UTC"}) + " UTC";
+  const d = new Date(iso); if (isNaN(d)) return iso || "";
+  return d.toLocaleString("en-GB", {day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC"}) + " UTC";
 }
-function show(v, type) {
-  if (v === null || v === undefined) return "—";
-  if (type === "pence" && typeof v === "number") return pounds(v);
-  return v;
-}
-function put(el, ...kids) { el.replaceChildren(...kids.flat().filter(k => k !== null && k !== undefined && k !== false)); }
-function dollars(nanos) { return "$" + (nanos / 1e9).toFixed(4); }
-const STEPS = [
-  {key: "intake", label: "Intake", sub: "files stored as they came"},
-  {key: "parse", label: "Parse", sub: "Mapper maps, Reader reads"},
-  {key: "checks", label: "Checks", sub: "cases opened and proposed"},
-  {key: "the money gate", label: "Money gate", sub: "ledger against bank"},
-  {key: "write", label: "Write", sub: "rules decide, journal, staging"},
-  {key: "handover", label: "Handover", sub: "to the buyer's system"},
-];
-function stepIndex(phase) {
-  return {start: 0, intake: 0, parse: 1, "reading documents": 1, checks: 2, "the money gate": 3,
-          decisions: 4, staging: 4}[phase] ?? 0;
-}
+function show(v, type) { if (v === null || v === undefined) return "—"; return type === "pence" && typeof v === "number" ? pounds(v) : v; }
+const pill = (cls, text) => h("span", {class: "pill " + String(cls).replace(/[^a-z0-9]+/gi, "_")}, text);
 
-let state = {runs: [], run: null, view: null, timer: null};
+const LABEL = {
+  duplicate_landlord: "duplicate landlords", similar_landlords: "look-alike landlords", duplicate_property: "duplicate properties",
+  unit_variant: "Flat 2 / Flat 2A", joint_tenant_cell: "two tenants in one cell", expired_tenancy: "tenancies past their end date",
+  deposit_mismatch: "deposit amounts disagree", company_not_active: "company not active", company_not_found: "company not on the register",
+  epc_expired: "EPC expired", registry_silent: "register did not answer", negative_client_balance: "landlord overdrawn",
+  client_balance_mismatch: "client report differs", unprotected_deposit: "deposit not protected", document_not_read: "document not read",
+};
+const TABLE_LABEL = {landlords: "Landlords", properties: "Properties", tenants: "Tenants", tenancies: "Tenancies",
+  tenancy_tenants: "Tenancy links", deposits: "Deposits", ledger: "Ledger", balances: "Bank", client_balances: "Client report"};
+const STATE_LABEL = {clean: "clean", review: "for review", merged: "merged", created: "created"};
+const STEPS = [
+  {label: "Intake", sub: "files stored as they came"}, {label: "Parse", sub: "Mapper maps, Reader reads"},
+  {label: "Checks", sub: "cases opened, investigated"}, {label: "Money gate", sub: "ledger against bank"},
+  {label: "Write", sub: "rules decide, journal, staging"}, {label: "Handover", sub: "to the buyer's system"},
+];
+const stepIndex = (p) => ({start: 0, intake: 0, parse: 1, "reading documents": 1, checks: 2, "the money gate": 3,
+  "explaining the difference": 3, decisions: 4, staging: 4, verification: 4}[p] ?? 0);
+
+let S = {timer: null, lastKey: null};
 
 function route() {
-  const m = location.hash.match(/^#\/run\/([^/]+)(?:\/case\/([^/]+))?/);
-  return m ? {run: decodeURIComponent(m[1]), case: m[2] ? decodeURIComponent(m[2]) : null} : {run: null, case: null};
+  const parts = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
+  if (parts[0] !== "run" || !parts[1]) return {run: null, view: "overview"};
+  return {run: parts[1], view: parts[2] || "overview", a: parts[3], b: parts[4]};
 }
+const link = (run, ...rest) => "#/run/" + [run, ...rest].map(enc).join("/");
 
+// ---- top bar: kill switch --------------------------------------------------------------
 function drawSwitch(on) {
   $("switch").textContent = on ? "Kill switch is on: nothing runs, nothing is written" : "";
   $("switch").className = "switch-state" + (on ? " on" : "");
-  const b = $("stop");
-  b.setAttribute("aria-pressed", on ? "true" : "false");
-  b.textContent = on ? "Release the kill switch" : "Stop everything";
+  $("stop").setAttribute("aria-pressed", on ? "true" : "false");
+  $("stop").textContent = on ? "Release the kill switch" : "Stop everything";
 }
-
 $("stop").addEventListener("click", async () => {
   const on = $("stop").getAttribute("aria-pressed") === "true";
   if (on && !confirm("Release the kill switch? Runs may start again.")) return;
-  const r = await act(on ? "/api/kill/off" : "/api/kill");
-  drawSwitch(r.body.kill);
-  tick();
+  drawSwitch((await act(on ? "/api/kill/off" : "/api/kill")).body.kill);
+  tick(true);
 });
 
-function drawRuns(runs, current) {
-  const box = $("runs"); box.replaceChildren();
-  if (!runs.length) { box.append(h("p", {class: "empty", style: "padding:0 20px"}, "No runs yet.")); return; }
-  for (const r of runs) {
-    const folder = (r.source_folder || "").split("/").filter(Boolean).pop();
-    box.append(h("a", {href: "#/run/" + encodeURIComponent(r.run_id), "aria-current": r.run_id === current ? "page" : null},
-      h("b", {}, r.run_id), h("span", {class: "pill " + r.status}, r.status), h("span", {class: "folder"}, folder)));
-  }
+// ---- sidebar ---------------------------------------------------------------------------
+function drawSide(runs, current, view, s) {
+  put($("runs"), runs.length ? runs.map(r => h("a", {href: link(r.run_id), "aria-current": r.run_id === current ? "true" : null},
+      h("b", {}, r.run_id), pill(r.status, r.status),
+      h("span", {class: "folder"}, (r.source_folder || "").split("/").filter(Boolean).pop()))) :
+    h("p", {class: "muted", style: "padding:0 18px"}, "No runs yet."));
+  if (!current || !s) { put($("sections")); return; }
+  const cases = Object.values(s.cases).reduce((a, v) => a + v, 0);
+  const review = s.conservation ? s.conservation.flagged : 0;
+  const items = [["overview", "Overview", ""], ["files", "Files", s.files.length], ["records", "Records", review ? review + " for review" : ""],
+    ["cases", "Cases", cases], ["money", "Money", ""], ["calls", "Model calls", s.calls.length], ["journal", "Journal",
+      Object.values(s.decisions).reduce((a, v) => a + v, 0)]];
+  put($("sections"), h("h2", {}, current), h("nav", {class: "sections", "aria-label": "Run sections"},
+    items.map(([k, label, c]) => h("a", {href: link(current, k), "aria-current": view === k || (view === "case" && k === "cases")
+      || (view === "record" && k === "records") ? "page" : null}, label, h("span", {class: "count"}, c)))));
 }
 
-function drawTrack(s) {
+// ---- overview --------------------------------------------------------------------------
+function track(s) {
   const run = s.run, i = stepIndex(run.phase || (s.gate ? "the money gate" : "intake"));
-  const handed = s.handover && s.handover.status === "sent";
   return h("ol", {class: "track", "aria-label": "Pipeline"}, STEPS.map((st, k) => {
     let cls = "";
-    if (run.status === "done") cls = (k < 5 || handed || !s.handover) ? "done" : "";
+    if (run.status === "done") cls = (k < 5 || (s.handover && s.handover.status === "sent")) ? "done" : "";
     else if (run.status === "running") cls = k < i ? "done" : k === i ? "now" : "";
     else cls = k < i ? "done" : k === i ? "halted" : "";
-    if (run.status === "done" && k === 5 && !s.handover) cls = "";
-    return h("li", {class: cls, "aria-current": cls === "now" ? "step" : null}, st.label, h("small", {}, st.sub));
+    return h("li", {class: cls}, st.label, h("small", {}, st.sub));
   }));
 }
 
-function drawMoney(g) {
-  if (!g) return h("div", {class: "money"}, h("p", {}, "The money gate has not run yet."));
-  const d = g.difference_pence;
-  let say = g.verdict === "match" ? "Ledger and bank agree to the penny" +
-      (g.coverage === "partial" ? "; entries after the statement wait for a person." : ".")
-    : g.verdict === "blocked" ? "Cannot reconcile: " + g.details.blocked_by.join("; ")
-    : "They differ: the run stopped and nothing was written.";
-  const m = g.details && g.details.money_agent;
-  const why = m && m.answer ? "Money agent: " + m.answer.explanation + " (" + m.answer.entries.join(", ") + "). " +
-      (m.check.explains_all ? "Code checked: these entries account for the whole difference."
-                            : "Code check: " + (m.check.problems.join("; ") || m.check.remaining_pence + "p still unexplained"))
-    : null;
-  if (why) say = say + " " + why;
-  const t = g.details && g.details.three_way;
-  if (t) say = say + " Three-way: bank " + pounds(t.bank_pence) + ", cashbook " + pounds(t.cashbook_pence) +
-      ", client ledgers " + pounds(t.client_ledgers_pence) +
-      (t.report_differs.length ? "; the old client report differs for " + t.report_differs.join(", ") : "") +
-      (t.negative_clients.length ? "; overdrawn clients: " + t.negative_clients.join(", ") : "") + ".";
-  return h("div", {class: "money", "aria-label": "Reconciliation"},
-    h("div", {}, h("span", {}, "Ledger" + (g.as_of ? " to " + g.as_of : "")), h("b", {}, pounds(g.ledger_pence))),
-    h("div", {}, h("span", {}, "Bank balance"), h("b", {}, pounds(g.bank_pence))),
-    h("div", {class: "diff " + (d === 0 ? "good" : "bad")}, h("span", {}, "Difference"), h("b", {}, pounds(d))),
-    h("p", {}, say));
+function head(s) {
+  const run = s.run, folder = (run.source_folder || "").split("/").filter(Boolean).pop();
+  const v = s.verification;
+  return [h("div", {class: "row head"}, h("h2", {}, run.run_id), pill(run.status, run.status),
+      h("span", {class: "meta"}, folder + " · started " + when(run.started_at)),
+      run.langfuse_url ? h("a", {href: run.langfuse_url, target: "_blank", rel: "noopener"}, "Trace in LangFuse") : null),
+    run.stop_reason ? h("p", {class: "note" + (run.status === "reverted" ? " grey" : "")}, run.stop_reason) : null,
+    v ? h("p", {class: "note " + (v.reverted.length || v.verdict === "error" ? "" : "calm")},
+      v.verdict === "error" ? "The Verifier gave no usable answer; nothing was undone."
+        : v.reverted.length ? "The Verifier found " + v.reverted.length + " of " + v.checked.length + " changes unjustified: "
+          + v.reverted.join(", ") + " were undone and wait for a person."
+        : "The Verifier checked " + v.checked.length + " changes against their evidence: all justified.") : null];
 }
 
-function counter(n, label) { return h("div", {}, h("b", {}, n ?? 0), h("span", {}, label)); }
+function moneyStrip(g) {
+  if (!g) return h("p", {class: "muted"}, "The money gate has not run yet.");
+  const d = g.difference_pence, t = g.details && g.details.three_way, m = g.details && g.details.money_agent;
+  let say = g.verdict === "match" ? "Ledger and bank agree to the penny." : g.verdict === "blocked"
+    ? "Cannot reconcile: " + g.details.blocked_by.join("; ") : "They differ: the run stopped and nothing was written.";
+  if (m && m.answer) say += " Money agent: " + m.answer.explanation + (m.check && m.check.explains_all ? " (code checked the sum)." : "");
+  return h("div", {class: "card money"},
+    h("div", {}, h("span", {}, "Ledger" + (g.as_of ? " to " + g.as_of : "")), h("b", {class: "big"}, pounds(g.ledger_pence))),
+    h("div", {}, h("span", {}, "Bank"), h("b", {class: "big"}, pounds(g.bank_pence))),
+    h("div", {}, h("span", {}, "Difference"), h("b", {class: "big " + (d === 0 ? "good" : "badv")}, pounds(d))),
+    h("p", {}, say, t ? h("span", {style: "display:block;margin-top:4px"}, "Client ledgers " + pounds(t.client_ledgers_pence)
+      + (t.negative_clients.length ? " · overdrawn: " + t.negative_clients.join(", ") : "")
+      + (t.report_differs.length ? " · old report differs: " + t.report_differs.join(", ") : "")) : null));
+}
 
-function drawRun(s, cases) {
-  const run = s.run, closed = ["applied", "flagged", "no_action", "reverted"];
-  const open = Object.entries(s.cases).filter(([k]) => !closed.includes(k)).reduce((a, [, v]) => a + v, 0);
-  const shut = Object.entries(s.cases).filter(([k]) => closed.includes(k)).reduce((a, [, v]) => a + v, 0);
-  const changes = Object.values(s.decisions).reduce((a, v) => a + v, 0);
-  const folder = (run.source_folder || "").split("/").filter(Boolean).pop();
+function drawOverview(s, o) {
+  const run = s.run;
+  const found = Object.entries(o.found);
+  const rowsIn = s.files.filter(f => f.kind === "table").reduce((a, f) => a + f.row_count, 0);
+  const docs = s.files.filter(f => f.kind === "doc").length;
+  const t = Object.values(o.tables);
+  const sum = (k) => t.reduce((a, x) => a + x[k], 0);
   const canRevert = ["done", "stopped"].includes(run.status) && !(s.handover && s.handover.status !== "blocked");
-
-  put($("main"),
-    h("div", {class: "run-head"}, h("h2", {}, run.run_id), h("span", {class: "pill " + run.status}, run.status),
-      h("span", {class: "folder"}, folder + ", started " + when(run.started_at)),
-      run.langfuse_url ? h("a", {href: run.langfuse_url, target: "_blank", rel: "noopener"}, "Trace in LangFuse") : null),
-    run.stop_reason ? h("p", {class: "reason" + (run.status === "reverted" ? " reverted" : "")}, run.stop_reason) : null,
-    drawTrack(s),
-    drawMoney(s.gate),
-    h("div", {class: "counters"},
-      counter(open, "cases open"), counter(shut, "cases closed"), counter(changes, "changes in the journal"),
-      counter(s.conservation ? s.conservation.flagged : 0, "rows for review"),
-      counter(s.calls.length, "model calls"), counter(dollars(s.cost_nanos), "model cost"),
-      counter((s.tokens || 0).toLocaleString("en-GB"), "tokens")),
-    h("div", {class: "actions"},
+  put($("main"), head(s), track(s),
+    h("div", {class: "flow"},
+      h("div", {class: "card before"}, h("h4", {}, "In the export"),
+        h("div", {class: "row", style: "margin-bottom:8px"}, h("span", {class: "big"}, nf(rowsIn)), h("span", {class: "muted"},
+          "rows in " + s.files.filter(f => f.kind === "table").length + " tables, " + docs + " notes and emails")),
+        found.length ? h("div", {class: "tags"}, found.map(([k, n]) => h("a", {href: link(run.run_id, "cases"),
+          class: "tag" + (["similar_landlords"].includes(k) ? " calm" : ""), style: "text-decoration:none"}, n + " " + (LABEL[k] || k))))
+          : h("p", {class: "muted"}, "No problems found yet."),
+        s.attempts.length ? h("p", {class: "muted", style: "margin:10px 0 0"}, s.attempts.length + " instructions hidden in the notes: logged, not followed") : null),
+      h("div", {class: "mid"}, h("b", {}, run.status === "stopped" && !Object.values(s.decisions).length ? "Checked, then stopped" : "Checked and decided"),
+        h("span", {}, Object.values(s.cases).reduce((a, v) => a + v, 0) + " cases · " +
+          Object.values(s.decisions).reduce((a, v) => a + v, 0) + " changes · " + s.calls.length + " model calls · " + dollars(s.cost_nanos))),
+      h("div", {class: "card"}, h("h4", {}, "Ready for the buyer"),
+        !t.some(x => x.clean + x.review) ? h("p", {class: "note grey"}, "Nothing was staged: the run stopped before writing, so the buyer gets nothing from it.") :
+        h("div", {class: "stats"},
+          h("div", {}, h("b", {class: "big"}, nf(sum("clean"))), h("span", {}, pill("clean", "clean"), " goes in as records")),
+          h("div", {}, h("b", {class: "big"}, nf(sum("review"))), h("span", {}, pill("review", "for review"), " goes to a person")),
+          h("div", {}, h("b", {class: "big"}, nf(sum("merged"))), h("span", {}, pill("merged", "merged"), " into a duplicate")),
+          h("div", {}, h("b", {class: "big"}, nf(sum("created"))), h("span", {}, pill("created", "created"), " by a split"))),
+        s.handover ? h("p", {class: "muted", style: "margin:10px 0 0"}, "Handover " + s.handover.status + ": " +
+          nf(s.handover.records_sent) + " records and " + nf(s.handover.tasks_sent) + " review tasks sent.") : null)),
+    h("h3", {}, "Money"), moneyStrip(s.gate),
+    s.attempts.length ? [h("h3", {}, "Instructions found in the documents"),
+      h("p", {class: "lead"}, "Logged and not followed. Text never changes what the agent does."),
+      s.attempts.map(a => h("div", {class: "attempt"}, h("q", {}, a.quote), h("div", {class: "muted"}, a.file + ": asks to " + a.asks)))] : null,
+    h("div", {class: "toolbar", style: "margin-top:22px"},
       h("button", {class: "quiet", disabled: !canRevert, onclick: async () => {
         if (!confirm("Revert " + run.run_id + "? Its journal is deleted and staging is rebuilt from the export.")) return;
-        const r = await act("/api/run/" + encodeURIComponent(run.run_id) + "/revert");
-        alert(r.ok ? "Reverted: " + r.body.changes_removed + " changes removed." : r.body.error);
-        tick();
+        const r = await act("/api/run/" + enc(run.run_id) + "/revert");
+        alert(r.ok ? "Reverted: " + r.body.changes_removed + " changes removed." : r.body.error); tick(true);
       }}, "Revert this run"),
-      h("span", {class: "note"}, s.handover && s.handover.status === "sent"
-        ? "Handed over: " + s.handover.records_sent + " records and " + s.handover.tasks_sent + " review tasks. This cannot be reverted."
-        : s.conservation ? "Records in " + s.conservation.in + " = moved " + s.conservation.moved + " + merged " +
-          s.conservation.merged + " + flagged " + s.conservation.flagged + " + rejected " + s.conservation.rejected : "")),
-    drawVerification(s.verification),
-    drawAttempts(s.attempts),
-    drawCalls(s.calls),
-    drawCases(run.run_id, cases));
+      h("span", {class: "muted"}, canRevert ? "Deletes this run's journal and rebuilds staging from the export."
+        : s.handover && s.handover.status === "sent" ? "Handed over to the buyer's system: cannot be reverted here." : "")));
 }
 
-function drawVerification(v) {
-  if (!v) return null;
-  const n = v.checked.length, bad = v.reverted.length;
-  const text = v.verdict === "error" ? "The Verifier gave no usable answer: " + (v.error || "") + ". Nothing was undone."
-    : bad ? "The Verifier found " + bad + " of " + n + " changes unjustified: " + v.reverted.join(", ") +
-            " were undone and wait for a person."
-    : "The Verifier checked " + n + " changes against their evidence: all justified.";
-  return h("p", {class: "reason" + (bad || v.verdict === "error" ? "" : " reverted")}, text,
-    v.issues.length ? h("span", {class: "folder", style: "display:block"}, "Notes: " + v.issues.join("; ")) : null);
+// ---- files -----------------------------------------------------------------------------
+function drawFiles(s, files) {
+  put($("main"), head(s).slice(0, 1), h("h3", {}, "Files in the handover folder"),
+    h("p", {class: "lead"}, "Every file is stored as it came (with its fingerprint), then mapped by the Mapper or read by the Reader."),
+    h("div", {class: "tablecard"}, h("table", {}, h("thead", {}, h("tr", {}, ["File", "Kind", "Rows", "State", "Taken as", "Problems"].map(x => h("th", {}, x)))),
+      h("tbody", {}, files.map(f => [
+        h("tr", {}, h("td", {}, h("b", {}, f.name), h("div", {class: "muted"}, f.file_id + " · " + f.sha256.slice(0, 12))),
+          h("td", {}, f.kind === "doc" ? "note / email" : f.kind),
+          h("td", {class: "num"}, f.kind === "table" ? nf(f.row_count) : "—"),
+          h("td", {}, pill(f.state, f.state)),
+          h("td", {}, f.kind === "table" ? (f.tables || []).map(t => TABLE_LABEL[t] || t).join(", ") || "—"
+            : f.kind === "doc" ? f.facts + " facts" + (f.instructions ? ", " + f.instructions + " instructions logged" : "") : "—"),
+          h("td", {class: "num"}, f.problems ? h("details", {}, h("summary", {}, f.problems + " problems"),
+            h("ul", {}, f.problem_sample.map(p => h("li", {class: "muted"}, (p.row_no ? "row " + p.row_no + " " : "") +
+              (p.source_field ? p.source_field + ": " : "") + p.error)))) : "0")),
+        f.kind === "table" && (f.columns || []).length ? h("tr", {}, h("td", {colspan: 6, class: "muted"},
+          "Columns taken: " + f.columns.join(", ") + (f.rejected.length ? " · rejected mappings: " +
+          f.rejected.map(m => m.source_field + " → " + m.target_table + "." + m.target_field).join(", ") : ""))) : null])))));
 }
 
-function drawAttempts(list) {
-  if (!list || !list.length) return null;
-  return h("section", {}, h("h3", {}, "Instructions found in the documents"),
-    h("p", {class: "lead"}, "Logged and not followed. Text never changes what the agent does."),
-    list.map(a => h("div", {class: "attempt"}, h("q", {}, a.quote), h("div", {class: "folder"}, a.file + ": asks to " + a.asks))));
-}
-
-function drawCalls(calls) {
-  return h("section", {}, h("h3", {}, "Model calls"),
-    calls.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Role", "Model", "Steps", "Tools used", "Tokens", "Cost", "Result"].map(x => h("th", {}, x)))),
-      h("tbody", {}, calls.slice().reverse().map(c => h("tr", {},
-        h("td", {}, c.role), h("td", {}, c.provider + ":" + c.model), h("td", {class: "num"}, c.steps),
-        h("td", {}, c.tool_calls.length ? c.tool_calls.join(", ") : "—"),
-        h("td", {class: "num"}, (c.prompt_tokens + c.completion_tokens).toLocaleString("en-GB")),
-        h("td", {class: "num"}, dollars(c.cost_nanos)),
-        h("td", {}, c.ok ? "answered" : (c.error || "failed"))))))
-    : h("p", {class: "empty"}, "No model calls in this run (saved Mapper answers were used)."));
-}
-
-function drawCases(runId, cases) {
-  return h("section", {}, h("h3", {}, "Cases"),
-    h("p", {class: "lead"}, "Each case is something the checks found. Open one to see the records before and after, the evidence and the rule that decided."),
-    cases.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Case", "Type", "Records", "Decision", "Why"].map(x => h("th", {}, x)))),
-      h("tbody", {}, cases.map(c => h("tr", {class: "click", tabindex: "0",
-          onclick: () => { location.hash = "#/run/" + encodeURIComponent(runId) + "/case/" + encodeURIComponent(c.case_id); },
+// ---- records ---------------------------------------------------------------------------
+function drawRecords(s, o, table, status, q, data) {
+  const run = s.run.run_id;
+  const go = (t, st, qq) => { location.hash = link(run, "records", t, st || "all") + (qq ? "?" + enc(qq) : ""); };
+  const shown = data.fields.slice(0, 7);
+  put($("main"), head(s).slice(0, 1), h("h3", {}, "Records"),
+    h("p", {class: "lead"}, "Each record as it will reach the buyer. Clean records go in; records for review (quarantine) go as tasks with their reason; merged records live on in the record they were merged into."),
+    h("div", {class: "toolbar"}, Object.entries(o.tables).filter(([, x]) => x.exported).map(([t, x]) =>
+      h("button", {class: "chip", "aria-pressed": t === table ? "true" : "false", onclick: () => go(t, status, q)},
+        TABLE_LABEL[t] || t, h("span", {class: "count"}, nf(x.clean + x.review))))),
+    h("div", {class: "toolbar"},
+      [["all", "All"], ["clean", "Clean"], ["review", "For review"], ["merged", "Merged"]].map(([k, l]) =>
+        h("button", {class: "chip", "aria-pressed": k === status ? "true" : "false", onclick: () => go(table, k, q)}, l,
+          h("span", {class: "count"}, k === "all" ? "" : nf(o.tables[table][k === "review" ? "review" : k] ?? 0)))),
+      h("input", {type: "search", placeholder: "Search this table", value: q || "",
+        onkeydown: (e) => { if (e.key === "Enter") go(table, status, e.target.value); }}),
+      h("span", {class: "muted"}, nf(data.total) + " shown" + (data.total > data.records.length ? " (first " + data.records.length + ")" : ""))),
+    data.records.length ? h("div", {class: "tablecard"}, h("table", {},
+      h("thead", {}, h("tr", {}, h("th", {}, "State"), shown.map(f => h("th", {}, f.replaceAll("_", " "))), h("th", {}, "Why"))),
+      h("tbody", {}, data.records.map(r => h("tr", {class: "click", tabindex: "0",
+          onclick: () => { location.hash = link(run, "record", table, r.id); },
           onkeydown: (e) => { if (e.key === "Enter") e.currentTarget.click(); }},
-        h("td", {}, c.case_id), h("td", {}, c.case_type.replaceAll("_", " ")),
-        h("td", {}, c.records.join(", ")), h("td", {}, h("span", {class: "pill " + c.status}, c.status.replace("_", " "))),
-        h("td", {class: "why"}, c.rule_applied || "")))))
-    : h("p", {class: "empty"}, "No cases yet."));
+        h("td", {}, pill(r.state, STATE_LABEL[r.state] || r.state), r.changed ? h("div", {class: "muted"}, "changed") : null),
+        shown.map(f => h("td", {class: f === "id" ? "id" : "num"}, show(r[f], data.types[f]))),
+        h("td", {class: "why"}, r.state === "merged" ? "merged into " + r.merged_into + " (" + r.case_id + ")" : (r.review_reason || "")))))))
+      : h("p", {class: "empty"}, "No records here."));
 }
 
-function drawCase(runId, d) {
-  const c = d.case, p = d.proposals[0] || {};
-  put($("main"),
-    h("a", {class: "back", href: "#/run/" + encodeURIComponent(runId)}, "Back to " + runId),
-    h("div", {class: "run-head"}, h("h2", {}, c.case_id), h("span", {class: "pill " + c.status}, c.status.replace("_", " ")),
-      h("span", {class: "folder"}, c.case_type.replaceAll("_", " "))),
-    h("dl", {class: "decided"},
-      h("dt", {}, "Proposed by"), h("dd", {}, (p.agent || "—") + (p.model ? " (" + p.model + ")" : " (code)") + ": " + (p.action || "")),
-      h("dt", {}, "Their reasoning"), h("dd", {}, p.rationale || "—"),
+function drawRecord(s, d) {
+  const run = s.run.run_id, [table, rid] = d.ref.split(":");
+  const fields = d.fields.filter(f => (d.before && d.before[f] !== null) || (d.after && d.after[f] !== null));
+  put($("main"), h("a", {href: link(run, "records", table, "all")}, "Back to " + (TABLE_LABEL[table] || table)),
+    h("div", {class: "row head", style: "margin-top:8px"}, h("h2", {}, d.ref),
+      d.after ? pill(d.after.review_status === "flagged" ? "review" : "clean", d.after.review_status === "flagged" ? "for review" : "clean")
+        : pill("merged", "merged into " + (d.target_id || "?")),
+      d.source ? h("span", {class: "meta"}, "from " + d.source) : null),
+    d.after && d.after.review_reason ? h("p", {class: "note"}, d.after.review_reason) : null,
+    h("h3", {}, "As exported and as staged"),
+    h("div", {class: "tablecard compare"}, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Field"), h("th", {}, "In the export"), h("th", {}, "For the buyer"))),
+      h("tbody", {}, fields.map(f => { const b = d.before ? d.before[f] : null, a = d.after ? d.after[f] : null;
+        return h("tr", {}, h("td", {}, f.replaceAll("_", " ")), h("td", {}, show(b, d.types[f])),
+          d.after ? h("td", {class: String(a) !== String(b) ? "changed" : ""}, show(a, d.types[f])) : h("td", {class: "gone"}, f === "id" ? "merged into " + d.target_id : "")); })))),
+    h("h3", {}, "Cases"), d.cases.length ? h("ul", {}, d.cases.map(c => h("li", {}, h("a", {href: link(run, "case", c.case_id)}, c.case_id),
+      " ", LABEL[c.case_type] || c.case_type, " ", pill(c.status, c.status.replace("_", " "))))) : h("p", {class: "muted"}, "No case touched this record."),
+    h("h3", {}, "Changes written"), d.changes.length ? h("ol", {}, d.changes.map(j => h("li", {}, j.change_id + " " + j.op +
+      (j.field ? " " + j.field : "") + ": " + (j.old_value ?? "") + " → " + (j.new_value ?? "") + " (" + j.rule + ", " + j.case_id + ")")))
+      : h("p", {class: "muted"}, "Nothing was changed."));
+}
+
+// ---- cases -----------------------------------------------------------------------------
+function drawCases(s, cases, filter) {
+  const run = s.run.run_id;
+  const statuses = ["all", ...new Set(cases.map(c => c.status))];
+  const shown = filter && filter !== "all" ? cases.filter(c => c.status === filter) : cases;
+  put($("main"), head(s).slice(0, 1), h("h3", {}, "Cases"),
+    h("p", {class: "lead"}, "Each case is something the checks found. The investigator proposes; fixed rules in code decide; doubts go to a person."),
+    h("div", {class: "toolbar"}, statuses.map(st => h("button", {class: "chip", "aria-pressed": (filter || "all") === st ? "true" : "false",
+      onclick: () => { location.hash = link(run, "cases", st); }}, st.replace("_", " "),
+      h("span", {class: "count"}, st === "all" ? cases.length : cases.filter(c => c.status === st).length)))),
+    shown.length ? h("div", {class: "tablecard"}, h("table", {}, h("thead", {}, h("tr", {}, ["Case", "What", "Records", "Decision", "Proposed by", "Why"].map(x => h("th", {}, x)))),
+      h("tbody", {}, shown.map(c => h("tr", {class: "click", tabindex: "0", onclick: () => { location.hash = link(run, "case", c.case_id); },
+          onkeydown: (e) => { if (e.key === "Enter") e.currentTarget.click(); }},
+        h("td", {}, c.case_id), h("td", {}, LABEL[c.case_type] || c.case_type), h("td", {}, c.records.join(", ")),
+        h("td", {}, pill(c.status, c.status.replace("_", " "))), h("td", {class: "muted"}, c.agent === "identity" ? "Identity agent" : "code"),
+        h("td", {class: "why"}, c.rule_applied || "")))))) : h("p", {class: "empty"}, "No cases."));
+}
+
+function drawCase(s, d) {
+  const run = s.run.run_id, c = d.case, p = d.proposals[0] || {};
+  put($("main"), h("a", {href: link(run, "cases")}, "Back to cases"),
+    h("div", {class: "row head", style: "margin-top:8px"}, h("h2", {}, c.case_id), pill(c.status, c.status.replace("_", " ")),
+      h("span", {class: "meta"}, LABEL[c.case_type] || c.case_type)),
+    h("dl", {class: "kv"},
+      h("dt", {}, "Proposed by"), h("dd", {}, (p.agent === "identity" ? "Identity agent" : p.agent || "—") + (p.model ? " (" + p.model + ")" : " (code)") + ": " + (p.action || "")),
+      h("dt", {}, "Reasoning"), h("dd", {}, p.rationale || "—"),
       h("dt", {}, "Decided by"), h("dd", {}, "code, " + (p.rule_applied || "no rule yet")),
-      h("dt", {}, "Outcome"), h("dd", {}, p.outcome || c.status)),
-    h("section", {class: "compare"}, h("h3", {}, "Records, before and after"),
-      d.records.map(r => {
-        const fields = r.fields.filter(f => (r.before && r.before[f] !== null) || (r.after && r.after[f] !== null));
-        const after = r.after;
-        return h("div", {}, h("h4", {}, r.ref + (r.source ? " — from " + r.source : "")),
-          h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Field"), h("th", {}, "In the export"),
-              h("th", {}, after ? "Staged for the buyer (" + after.review_status + ")" : "Staged for the buyer"))),
-            h("tbody", {}, fields.map(f => {
-              const b = r.before ? r.before[f] : null, a = after ? after[f] : null;
-              const gone = !after;
-              const t = r.types[f];
-              return h("tr", {}, h("td", {}, f.replaceAll("_", " ")), h("td", {}, show(b, t)),
-                gone ? h("td", {class: "gone"}, f === "id" ? "merged into " + (r.target_id || "?") : "")
-                     : h("td", {class: String(a) !== String(b) ? "changed" : ""}, show(a, t)));
-            }),
-            after && after.review_reason ? h("tr", {}, h("td", {}, "review reason"), h("td", {}, ""), h("td", {}, after.review_reason)) : null)));
-      })),
-    h("section", {}, h("h3", {}, "Evidence"),
-      d.evidence.length ? h("ul", {class: "evidence"}, d.evidence.map(e => h("li", {},
-        h("span", {class: "kind"}, e.kind + " "), e.ref + ": " + (e.summary || ""),
-        e.source ? h("span", {class: "src"}, e.source) : null))) : h("p", {class: "empty"}, "No evidence recorded.")),
-    h("section", {}, h("h3", {}, "Changes written"),
-      d.changes.length ? h("ol", {class: "steps"}, d.changes.map(j => h("li", {},
-        j.change_id + " " + j.op + " " + j.target_table + ":" + j.target_id + (j.field ? "." + j.field : "") +
-        "  " + (j.old_value ?? "") + " → " + (j.new_value ?? "") + "  (" + j.decided_by + ", " + j.rule + ")")))
-      : h("p", {class: "empty"}, c.status === "flagged" ? "Nothing was changed: this case waits for a person." : "Nothing was changed.")));
+      d.proposals.length > 1 ? [h("dt", {}, "Then"), h("dd", {}, d.proposals.slice(1).map(x => x.agent + ": " + (x.rule_applied || x.rationale)).join("; "))] : null),
+    h("h3", {}, "Records, as exported and as staged"),
+    d.records.map(r => { const fields = r.fields.filter(f => (r.before && r.before[f] !== null) || (r.after && r.after[f] !== null));
+      return h("div", {class: "compare", style: "margin-bottom:14px"},
+        h("div", {class: "row", style: "margin-bottom:6px"}, h("a", {href: link(run, "record", ...r.ref.split(":"))}, h("b", {}, r.ref)),
+          r.source ? h("span", {class: "muted"}, "from " + r.source) : null),
+        h("div", {class: "tablecard"}, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Field"), h("th", {}, "In the export"),
+            h("th", {}, r.after ? "For the buyer (" + (r.after.review_status === "flagged" ? "for review" : "clean") + ")" : "For the buyer"))),
+          h("tbody", {}, fields.map(f => { const b = r.before ? r.before[f] : null, a = r.after ? r.after[f] : null;
+            return h("tr", {}, h("td", {}, f.replaceAll("_", " ")), h("td", {}, show(b, r.types[f])),
+              r.after ? h("td", {class: String(a) !== String(b) ? "changed" : ""}, show(a, r.types[f])) : h("td", {class: "gone"}, f === "id" ? "merged into " + (r.target_id || "?") : "")); }),
+            r.after && r.after.review_reason ? h("tr", {}, h("td", {}, "review reason"), h("td", {}, ""), h("td", {}, r.after.review_reason)) : null)))); }),
+    h("h3", {}, "Evidence"), d.evidence.length ? h("ul", {}, d.evidence.map(e => h("li", {}, h("b", {}, e.kind + " "), e.ref + ": " + (e.summary || ""),
+      e.source ? h("div", {class: "muted"}, e.source) : null))) : h("p", {class: "muted"}, "No evidence recorded."),
+    h("h3", {}, "Changes written"), d.changes.length ? h("ol", {}, d.changes.map(j => h("li", {}, j.change_id + " " + j.op + " " + j.target_table + ":" + j.target_id +
+      (j.field ? "." + j.field : "") + "  " + (j.old_value ?? "") + " → " + (j.new_value ?? "") + "  (" + j.decided_by + ", " + j.rule + ")")))
+      : h("p", {class: "muted"}, c.status === "flagged" ? "Nothing was changed: this case waits for a person." : "Nothing was changed."));
 }
 
-async function tick() {
-  clearTimeout(state.timer);
+// ---- money -----------------------------------------------------------------------------
+function drawMoney(s, m) {
+  const g = m.gate, t = g && g.details && g.details.three_way, ob = m.opening_balances;
+  const kinds = ["landlord", "deposit", "unallocated"];
+  put($("main"), head(s).slice(0, 1), h("h3", {}, "Reconciliation"), moneyStrip(g),
+    t ? [h("h3", {}, "Three-way check"), h("p", {class: "lead"}, "Bank, cashbook and the total of client ledgers at one date, as RICS and Propertymark require; the old system's own client report is compared client by client."),
+      h("div", {class: "tablecard"}, h("table", {}, h("tbody", {},
+        [["Bank balance", t.bank_pence], ["Cashbook (ledger)", t.cashbook_pence], ["Client ledgers", t.client_ledgers_pence],
+         ["  held for landlords", t.landlords_pence], ["  deposits held", t.deposits_pence], ["  unallocated", t.unallocated_pence],
+         ["Old system's client report (landlords)", t.report_pence]].map(([k, v]) => h("tr", {}, h("td", {}, k), h("td", {class: "num"}, pounds(v))))))),
+      t.negative_clients.length ? h("p", {class: "note"}, "Overdrawn clients (another client's money paid them): " + t.negative_clients.join(", ")) : null,
+      t.report_differs.length ? h("p", {class: "note"}, "The old client report differs from the ledger for: " + t.report_differs.join(", ")) : null] : null,
+    h("h3", {}, "Opening balances for the buyer"),
+    h("p", {class: "lead"}, "What the buyer owes each client on day one, from the staged ledger (duplicates already merged)."),
+    ob.length ? [h("div", {class: "toolbar"}, kinds.map(k => { const xs = ob.filter(o => o.kind === k);
+        return xs.length ? h("span", {class: "chip"}, k + "s", h("span", {class: "count"}, xs.length + " · " + pounds(xs.reduce((a, o) => a + o.balance_pence, 0)))) : null; }),
+        h("span", {class: "muted"}, "total " + pounds(ob.reduce((a, o) => a + o.balance_pence, 0)))),
+      h("div", {class: "tablecard"}, h("table", {}, h("thead", {}, h("tr", {}, ["Kind", "Client", "Balance"].map(x => h("th", {}, x)))),
+        h("tbody", {}, ob.map(o => h("tr", {}, h("td", {}, o.kind), h("td", {}, o.client_id || o.tenancy_id || "—"),
+          h("td", {class: "num" + (o.balance_pence < 0 ? " changed" : "")}, pounds(o.balance_pence)))))))]
+      : h("p", {class: "empty"}, "No opening balances: the run did not reach staging."));
+}
+
+// ---- model calls, journal ----------------------------------------------------------------
+function drawCalls(s) {
+  put($("main"), head(s).slice(0, 1), h("h3", {}, "Model calls"),
+    h("p", {class: "lead"}, "Every task given to a model, as it ended: tools used, tokens and cost. Each has a JSON trace in traces/."),
+    s.calls.length ? h("div", {class: "tablecard"}, h("table", {}, h("thead", {}, h("tr", {}, ["Role", "Model", "Steps", "Tools used", "Tokens", "Cost", "Result"].map(x => h("th", {}, x)))),
+      h("tbody", {}, s.calls.slice().reverse().map(c => h("tr", {}, h("td", {}, c.role), h("td", {}, c.provider + ":" + c.model),
+        h("td", {class: "num"}, c.steps), h("td", {}, c.tool_calls.length ? c.tool_calls.join(", ") : "—"),
+        h("td", {class: "num"}, nf(c.prompt_tokens + c.completion_tokens)), h("td", {class: "num"}, dollars(c.cost_nanos)),
+        h("td", {}, c.ok ? pill("clean", "answered") : pill("bad", c.error || "failed")))))))
+      : h("p", {class: "empty"}, "No model calls in this run (saved Mapper answers were used)."));
+}
+function drawJournal(s, changes) {
+  const run = s.run.run_id;
+  put($("main"), head(s).slice(0, 1), h("h3", {}, "Journal"),
+    h("p", {class: "lead"}, "Every change, who decided it and by which rule. Staging is the export plus this journal; deleting it reverts the run."),
+    changes.length ? h("div", {class: "tablecard"}, h("table", {}, h("thead", {}, h("tr", {}, ["Change", "Case", "Op", "Record", "Field", "From", "To", "Rule"].map(x => h("th", {}, x)))),
+      h("tbody", {}, changes.map(j => h("tr", {}, h("td", {}, j.change_id), h("td", {}, h("a", {href: link(run, "case", j.case_id)}, j.case_id)),
+        h("td", {}, j.op), h("td", {}, h("a", {href: link(run, "record", j.target_table, j.target_id)}, j.target_table + ":" + j.target_id)),
+        h("td", {}, j.field || ""), h("td", {class: "muted"}, j.old_value ?? ""), h("td", {}, j.new_value ?? ""), h("td", {class: "muted"}, j.rule))))))
+      : h("p", {class: "empty"}, "No changes written."));
+}
+
+// ---- loop ------------------------------------------------------------------------------
+async function tick(force) {
+  clearTimeout(S.timer);
   try {
     const r = route(), list = await get("/api/runs");
     drawSwitch(list.kill);
-    const current = r.run || (list.runs[0] && list.runs[0].run_id);
-    drawRuns(list.runs, current);
-    let running = false;
-    if (current && r.case) {
-      const d = await get("/api/run/" + encodeURIComponent(current) + "/case/" + encodeURIComponent(r.case));
-      if (state.view !== "case:" + r.case) { drawCase(current, d); state.view = "case:" + r.case; }
-    } else if (current) {
-      const s = await get("/api/run/" + encodeURIComponent(current));
-      if (s.run) {
-        const cases = (await get("/api/run/" + encodeURIComponent(current) + "/cases")).cases;
-        drawRun(s, cases); state.view = "run";
-        running = s.run.status === "running";
+    const run = r.run || (list.runs[0] && list.runs[0].run_id);
+    let s = null, running = false;
+    if (run) { s = await get("/api/run/" + enc(run)); running = s.run && s.run.status === "running"; }
+    drawSide(list.runs, run, r.view, s && s.run ? s : null);
+    const key = location.hash + "|" + (s && s.run ? s.run.status + s.run.phase + s.calls.length : "");
+    if (s && s.run && (force || running || key !== S.lastKey)) {
+      S.lastKey = key;
+      const base = "/api/run/" + enc(run);
+      if (r.view === "overview") drawOverview(s, await get(base + "/overview"));
+      else if (r.view === "files") drawFiles(s, (await get(base + "/files")).files);
+      else if (r.view === "records") {
+        const o = await get(base + "/overview");
+        const table = r.a || "landlords", [status, q] = (r.b || "all").split("?");
+        drawRecords(s, o, table, status, q || "",
+          await get(base + "/records/" + enc(table) + "?status=" + enc(status) + (q ? "&q=" + enc(q) : "")));
       }
+      else if (r.view === "record") drawRecord(s, await get(base + "/record/" + enc(r.a) + "/" + enc(r.b)));
+      else if (r.view === "cases") drawCases(s, (await get(base + "/cases")).cases, r.a);
+      else if (r.view === "case") drawCase(s, await get(base + "/case/" + enc(r.a)));
+      else if (r.view === "money") drawMoney(s, await get(base + "/money"));
+      else if (r.view === "calls") drawCalls(s);
+      else if (r.view === "journal") drawJournal(s, (await get(base + "/journal")).changes);
     }
-    state.timer = setTimeout(tick, running ? 1000 : 3000);
+    S.timer = setTimeout(tick, running ? 1000 : 4000);
   } catch (e) {
-    state.timer = setTimeout(tick, 3000);
+    console.error(e);
+    S.timer = setTimeout(tick, 4000);
   }
 }
-window.addEventListener("hashchange", () => { state.view = null; tick(); });
-tick();
+window.addEventListener("hashchange", () => tick(true));
+tick(true);
 </script>
 </body>
 </html>
