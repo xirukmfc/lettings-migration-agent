@@ -170,6 +170,32 @@ def test_hidden_files_are_skipped(con, tmp_path):
     assert kinds(con, tmp_path) == {"a.csv": ("table", 1)}
 
 
+def test_title_lines_above_the_header_are_skipped_and_kept(con, tmp_path):
+    # report-style export: a title, a period line, a blank line, then the table
+    write(tmp_path, "bank.csv", 'Bank Statement Summary\nPeriod: 1 May 2026 to 20 Nov 2026\n\n'
+                                '"Account","Date","Balance"\n"Client","20 Nov 2026","£1,000.00"\n')
+    res = orchestrator.run_folder(con, tmp_path, NOW)
+    assert kinds(db.connect(":memory:"), tmp_path) == {"bank.csv": ("table", 1)}
+    assert rows_of(con, res.run_id, "bank.csv") == [{"Account": "Client", "Date": "20 Nov 2026", "Balance": "£1,000.00"}]
+    (kept,) = con.execute("SELECT text FROM raw_docs WHERE run_id = ?", (res.run_id,)).fetchone()
+    assert kept.startswith("Bank Statement Summary") and "Period" in kept
+
+
+def test_a_title_line_is_never_read_as_a_document(con, tmp_path):
+    write(tmp_path, "t.csv", "Report\n\na,b\n1,2\n")
+    write(tmp_path, "note.txt", "Just a note.\n")
+    calls = []
+    orchestrator.run_folder(con, tmp_path, NOW, mapper=lambda n, h, s: {"file_kind": "unknown", "mappings": []},
+                            reader=lambda name, text: calls.append(name))
+    assert calls == ["note.txt"]                       # the real document is read, the title line is not
+
+
+def test_a_real_row_above_stops_the_title_search(con, tmp_path):
+    # two filled cells on the first line: that is the header, not a title, so this is no table
+    write(tmp_path, "x.txt", "Dear team, hello\n\na,b,c\n1,2,3\n")
+    assert kinds(con, tmp_path) == {"x.txt": ("doc", 0)}
+
+
 # --- rows are stored as they are, nothing lost -----------------------------------------
 
 def test_cells_are_not_trimmed_or_retyped(con, tmp_path):

@@ -176,8 +176,23 @@ def test_trace_is_written_and_has_no_secret(tmp_path):
 
 def good_answer():
     return {"file_kind": "ledger", "mappings": [
-        {"source_field": "Ref", "target": "ledger.id", "transform": "none", "confidence": 0.9}],
+        {"source_field": "Ref", "target": "ledger.id", "transform": "none", "confidence": 0.9},
+        {"source_field": "Amount", "target": "ledger.amount", "transform": "pounds_to_pence", "confidence": 0.9}],
         "split_by": None, "unmapped_fields": []}
+
+
+def test_a_table_filled_with_only_its_id_is_sent_back():
+    # a contacts file whose Tenancy ID column was also taken as tenancies.id: empty tenancies
+    a = {"file_kind": "tenants", "split_by": None, "unmapped_fields": [], "mappings": [
+        {"source_field": "Contact ID", "target": "tenants.id", "transform": "none", "confidence": 1},
+        {"source_field": "Name", "target": "tenants.full_name", "transform": "none", "confidence": 1},
+        {"source_field": "Tenancy ID", "target": "tenancy_tenants.tenancy_id", "transform": "none", "confidence": 1},
+        {"source_field": "Contact ID", "target": "tenancy_tenants.tenant_id", "transform": "none", "confidence": 1},
+        {"source_field": "Tenancy ID", "target": "tenancies.id", "transform": "none", "confidence": 1}]}
+    [why] = mapper_role.validate(a)
+    assert "only tenancies.id" in why
+    a["mappings"].pop()
+    assert mapper_role.validate(a) == []
 
 
 @pytest.mark.parametrize("change,why", [

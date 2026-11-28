@@ -100,7 +100,7 @@ def read_docs(con: sqlite3.Connection, run_id: str, reader) -> facts.ReadResult:
     total = facts.ReadResult()
     records = facts.load_records(con, run_id)
     docs = con.execute("SELECT f.file_id, f.name, d.text FROM raw_docs d JOIN raw_files f USING (run_id, file_id) "
-                       "WHERE d.run_id = ? ORDER BY f.file_id", (run_id,)).fetchall()
+                       "WHERE d.run_id = ? AND f.kind = 'doc' ORDER BY f.file_id", (run_id,)).fetchall()
     answers = [(file_id, name, text, reader(name, text)) for file_id, name, text in docs]  # no write open
     for file_id, name, text, answer in answers:
         if answer is None:

@@ -16,6 +16,8 @@ from pathlib import Path
 DELIMITERS = (",", ";", "\t", "|")
 # A file is a table when most rows have as many cells as the header.
 TABLE_MIN_SHARE = 0.9
+# Title lines a report-style export may have above its header.
+MAX_PREAMBLE = 10
 # Key for cells beyond the header: '_extra_1', '_extra_2', ...
 EXTRA_PREFIX = "_extra_"
 
@@ -48,20 +50,32 @@ def decode(raw: bytes) -> str | None:
     return None
 
 
-def parse_table(text: str) -> tuple[list[str], list[list[str]]] | None:
-    """Header and rows if the text is a delimited table, else None."""
+def _filled(row: list[str]) -> int:
+    return sum(1 for c in row if c.strip())
+
+
+def parse_table(text: str) -> tuple[list[str], list[list[str]], int] | None:
+    """Header, rows and the number of title lines above the header, if the text is a
+    delimited table, else None. Report-style exports often start with a title, a period
+    line and a blank line before the header; those lines (blank or one filled cell, at
+    most MAX_PREAMBLE of them) are skipped, not taken as the header."""
     best = None
     for d in DELIMITERS:
         rows = list(csv.reader(io.StringIO(text, newline=""), delimiter=d))
-        if not rows or len(rows[0]) < 2:
-            continue
-        header, body = rows[0], rows[1:]
-        filled = [r for r in body if any(c.strip() for c in r)]
-        if not filled:
-            continue
-        share = sum(len(r) == len(header) for r in filled) / len(filled)
-        if share >= TABLE_MIN_SHARE and (best is None or len(header) > len(best[0])):
-            best = (header, body)
+        for start in range(min(MAX_PREAMBLE, len(rows) - 1) + 1):
+            if start and _filled(rows[start - 1]) > 1:
+                break                                   # a real row above: no more title lines
+            header, body = rows[start], rows[start + 1:]
+            if len(header) < 2 or _filled(header) < 2:
+                continue
+            filled = [r for r in body if any(c.strip() for c in r)]
+            if not filled:
+                continue
+            share = sum(len(r) == len(header) for r in filled) / len(filled)
+            if share >= TABLE_MIN_SHARE:
+                if best is None or len(header) > len(best[0]):
+                    best = (header, body, start)
+                break
     return best
 
 
@@ -100,10 +114,11 @@ def load_folder(con: sqlite3.Connection, run_id: str, folder: Path) -> list[Load
                 for row_no, cells in enumerate(table[1], start=1)
                 if any(c.strip() for c in cells)  # blank lines are not rows
             ]
+            preamble = "\n".join(text.splitlines()[:table[2]]) if table[2] else None
         elif text is not None:
-            kind, rows = "doc", []
+            kind, rows, preamble = "doc", [], text
         else:
-            kind, rows = "unknown", []
+            kind, rows, preamble = "unknown", [], None
 
         con.execute(
             "INSERT INTO raw_files (run_id, file_id, name, sha256, row_count, kind) VALUES (?, ?, ?, ?, ?, ?)",
@@ -113,9 +128,9 @@ def load_folder(con: sqlite3.Connection, run_id: str, folder: Path) -> list[Load
             "INSERT INTO raw_rows (run_id, file_id, row_no, data) VALUES (?, ?, ?, ?)",
             [(run_id, file_id, n, json.dumps(d, ensure_ascii=False)) for n, d in rows],
         )
-        if kind == "doc":
+        if preamble is not None:  # a document's text, or a table's title lines: kept as they came
             con.execute(
-                "INSERT INTO raw_docs (run_id, file_id, text) VALUES (?, ?, ?)", (run_id, file_id, text)
+                "INSERT INTO raw_docs (run_id, file_id, text) VALUES (?, ?, ?)", (run_id, file_id, preamble)
             )
         loaded.append(Loaded(file_id, name, kind, len(rows)))
     return loaded

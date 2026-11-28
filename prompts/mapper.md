@@ -38,7 +38,7 @@ Notes on the schema:
 
 Pick the transform from what the values look like: money written as pounds
 ("1755.00", "£1,450") needs `pounds_to_pence`; dates written day first
-("03/04/2026") need `date_dmy`; ISO dates ("2026-04-03") need `date_iso`;
+("03/04/2026", "3 Apr 2026", "3 April 2026") need `date_dmy`; ISO dates ("2026-04-03") need `date_iso`;
 a weekly rent column that must become monthly pence uses `weekly_to_monthly`.
 Text, references, yes/no, person/company, status and frequency use `none`.
 

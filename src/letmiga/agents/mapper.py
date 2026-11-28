@@ -58,7 +58,19 @@ def validate(answer) -> list[str]:
     """SPEC §6 Mapper format, plus one target per column. Content checks (schema, transforms,
     trial load) come after, in code, per mapping."""
     p = validate_format(answer)
-    return p or shared_targets(answer) or rent_period(answer)
+    return p or shared_targets(answer) or rent_period(answer) or id_only(answer)
+
+
+def id_only(answer: dict) -> list[str]:
+    """A table filled with nothing but its id makes empty records: the column is a pointer to
+    a record kept elsewhere, so it belongs in a reference field (e.g. tenancy_tenants.tenancy_id)."""
+    fields: dict[str, set[str]] = {}
+    for m in answer.get("mappings", []):
+        t, _, f = m["target"].partition(".")
+        fields.setdefault(t, set()).add(f)
+    return [f"only {t}.id is mapped from this file: that would create empty {t} records. If the column "
+            f"points at {t} kept in another file, map it to the reference field that points there instead"
+            for t, fs in sorted(fields.items()) if fs == {"id"}]
 
 
 BANK_LINES_MAX = 12  # a bank statement file holds a few account lines, not a line per client

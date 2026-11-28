@@ -42,11 +42,25 @@ def weekly_to_monthly(s: str) -> int:
     return per_month(pounds_to_pence(s), "weekly")
 
 
+_MONTHS = {m: i for i, m in enumerate(
+    ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], start=1)}
+
+
 def date_dmy(s: str) -> str:
+    """Day first: 20/11/2026, 20-11-2026, 20.11.2026, or with the month in words:
+    20 Nov 2026, 20 November 2026, 20-Nov-2026."""
     m = re.fullmatch(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})", s)
-    if not m:
+    if m:
+        return date(int(m.group(3)), int(m.group(2)), int(m.group(1))).isoformat()
+    m = re.fullmatch(r"(\d{1,2})(?:st|nd|rd|th)?[ -]([A-Za-z]{3,9})\.?[ -](\d{4})", s.strip())
+    month = _MONTHS.get(m.group(2)[:3].lower()) if m else None
+    if not m or month is None or (len(m.group(2)) > 3 and not _full_month(m.group(2), month)):
         raise ValueError(f"not a d/m/Y date: {s!r}")
-    return date(int(m.group(3)), int(m.group(2)), int(m.group(1))).isoformat()
+    return date(int(m.group(3)), month, int(m.group(1))).isoformat()
+
+
+def _full_month(word: str, month: int) -> bool:
+    return date(2000, month, 1).strftime("%B").lower().startswith(word.lower()) or word.lower() == "sept"
 
 
 def date_iso(s: str) -> str:
@@ -95,6 +109,8 @@ _FREQUENCY = {
     "monthly": "monthly", "month": "monthly", "pcm": "monthly", "per month": "monthly", "m": "monthly",
     "weekly": "weekly", "week": "weekly", "pw": "weekly", "per week": "weekly", "w": "weekly",
     "annual": "annual", "annually": "annual", "yearly": "annual", "pa": "annual", "per annum": "annual",
+    "per calendar month": "monthly", "calendar month": "monthly", "calendar monthly": "monthly",
+    "per year": "annual", "weekly rent": "weekly", "monthly rent": "monthly",
 }
 
 
