@@ -424,6 +424,21 @@ function moneyStrip(g) {
     h("div", {class: "kpi say"}, pill(g.verdict, g.verdict), why.map(x => h("div", {style: "margin-top:6px"}, x))));
 }
 
+// SPEC §9 Our existing data: what the run found of ours, and what the import did to it
+function ourBlock(s, o) {
+  const u = o.ours || {}, h_ = s.handover;
+  const any = u.linked || u.differs_from_ours || u.ours_duplicate || u.maybe_in_ours || (h_ && h_.ours_created);
+  if (!any) return null;
+  const warn = (n) => n ? "warn" : null;
+  return [sec("Our database"),
+    kpis(4, kpi("Already ours", nf(u.linked)), kpi("Details differ", nf(u.differs_from_ours), null, warn(u.differs_from_ours)),
+      kpi("Matches two of ours", nf(u.ours_duplicate), null, warn(u.ours_duplicate)),
+      kpi("May be ours", nf(u.maybe_in_ours), null, warn(u.maybe_in_ours))),
+    h_ && h_.status === "sent" && h_.ours_created != null ? h("p", {class: "muted", style: "margin:10px 2px 0"},
+      "Import: " + nf(h_.ours_created) + " new records of ours · " + nf(h_.ours_linked) + " already ours · "
+      + nf(h_.ours_filled) + " empty fields filled") : null];
+}
+
 function drawOverview(s, o) {
   const run = s.run;
   const found = Object.entries(o.found);
@@ -471,6 +486,7 @@ function drawOverview(s, o) {
               h("span", {}, nf(s.handover.records_sent) + " records · " + nf(s.handover.tasks_sent) + " review tasks")]
               : [pill(s.handover ? s.handover.status : "kept", s.handover ? IMPORT_LABEL[s.handover.status] : "Not imported"), h("span")])
           : callout("grey", "Nothing staged: the run stopped before writing."))),
+    ourBlock(s, o),
     sec("Money"), moneyStrip(s.gate),
     s.attempts.length ? [sec("Ignored instructions"),
       grid(["Quote", "File", "Asks to"], s.attempts.map(a => h("tr", {}, h("td", {}, h("q", {}, a.quote)),
@@ -513,7 +529,8 @@ function drawRecords(s, o, table, status, q, data) {
         value: q || "", "aria-label": "Search this table", onkeydown: (e) => { if (e.key === "Enter") go(table, status, e.target.value); }}))),
     data.records.length ? grid(["State", ...shown.map(f => cap(f.replaceAll("_", " "))), "Why"],
       data.records.map(r => clickRow(() => { location.hash = link(run, "record", table, r.id); },
-        h("td", {}, pill(r.state, STATE_LABEL[r.state] || r.state), r.changed ? h("div", {class: "muted", style: "margin-top:3px"}, "changed") : null),
+        h("td", {}, pill(r.state, STATE_LABEL[r.state] || r.state), r.changed ? h("div", {class: "muted", style: "margin-top:3px"}, "changed") : null,
+          r.our_id ? h("div", {class: "muted mono", style: "margin-top:3px;font-weight:500", title: "already in our database"}, "→ " + r.our_id) : null),
         shown.map(f => h("td", {class: f === "id" ? "id" : "num", title: r[f] == null ? null : String(show(r[f], data.types[f]))}, show(r[f], data.types[f]))),
         h("td", {class: "why", title: r.review_reason || null}, r.state === "merged" ? "merged into " + r.merged_into + " (" + r.case_id + ")" : (r.review_reason || "")))),
       data.total > data.records.length ? [h("span", {}), h("span", {class: "num"}, "First " + nf(data.records.length) + " of " + nf(data.total))] : null, "tight")
@@ -537,7 +554,9 @@ function drawRecord(s, d) {
   const run = s.run.run_id, [table] = d.ref.split(":");
   frame(s, d.ref, {crumb: [link(run, "records", table, "all"), TABLE_LABEL[table] || table],
       meta: [d.after ? pill(d.after.review_status === "flagged" ? "review" : "clean", STATE_LABEL[d.after.review_status === "flagged" ? "review" : "clean"])
-        : pill("merged", "merged into " + (d.target_id || "?")), d.source ? h("span", {}, d.source) : null]},
+        : pill("merged", "merged into " + (d.target_id || "?")),
+        d.ours ? h("span", {class: "meta", title: "matched by " + d.ours.matched_by}, "Ours: ", h("b", {class: "mono"}, d.ours.our_id)) : null,
+        d.source ? h("span", {}, d.source) : null]},
     d.after && d.after.review_reason ? callout("", d.after.review_reason) : null,
     sec("Export → import"), compareTable(d, "To import"),
     d.cases.length ? [sec("Cases"), grid(["Case", "Problem", "Decision"], d.cases.map(c => clickRow(() => { location.hash = link(run, "case", c.case_id); },

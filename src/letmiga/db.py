@@ -310,6 +310,9 @@ ADDED_COLUMNS = [
     ("stg_balances", "statement_date", "TEXT"),
     ("norm_tenancies", "deposit_amount", "INTEGER"),
     ("stg_tenancies", "deposit_amount", "INTEGER"),
+    ("handovers", "ours_created", "INTEGER"),   # SPEC §9 import into our data
+    ("handovers", "ours_linked", "INTEGER"),
+    ("handovers", "ours_filled", "INTEGER"),
 ]
 
 

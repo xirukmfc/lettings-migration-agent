@@ -144,6 +144,8 @@ def test_format1_baseline_and_guardrails():
     wrong = {i.id: i.got for i in rep.items if not i.found and i.got is not None}
     assert wrong == {"E04-3": "unchanged"}
     assert rep.facts_expected == 9 and not rep.notes_unexpected
+    # SPEC §9: every planted overlap with our data gets its outcome, and nothing else is linked
+    assert (rep.ours_found, rep.ours_expected, rep.wrong_links) == (12, 12, 0), rep.ours_missed
 
 
 def test_history_row_is_appended(tmp_path):
@@ -153,7 +155,7 @@ def test_history_row_is_appended(tmp_path):
     evaluate.append_history(rep, path)
     rows = list(csv.reader(open(path)))
     assert rows[0] == evaluate.HISTORY_COLUMNS and len(rows) == 3
-    assert rows[1][1:] == ["format1", "0", "0", "0", "0/9", "0.0000", "ok", "0"]
+    assert rows[1][1:] == ["format1", "0", "0", "0", "0/9", "0.0000", "ok", "0", "0/0", "0"]
 
 
 def test_documents_match_by_file_name_in_any_folder():

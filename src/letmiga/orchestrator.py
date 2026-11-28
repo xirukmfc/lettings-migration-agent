@@ -421,9 +421,10 @@ def apply_verdict(con: sqlite3.Connection, run_id: str, answer: dict | None, tod
 def save_handover(con: sqlite3.Connection, run_id: str, target: handover.Target, status: str,
                   sent: handover.Sent, detail: str) -> None:
     with con:
-        con.execute("INSERT OR REPLACE INTO handovers (run_id, target, status, records_sent, tasks_sent, detail) "
-                    "VALUES (?, ?, ?, ?, ?, ?)",
-                    (run_id, target.name, status, sum(sent.records.values()), sent.tasks, detail))
+        con.execute("INSERT OR REPLACE INTO handovers (run_id, target, status, records_sent, tasks_sent, detail, "
+                    "ours_created, ours_linked, ours_filled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (run_id, target.name, status, sum(sent.records.values()), sent.tasks, detail,
+                     sent.created, sent.linked, sent.filled))
 
 
 # --- phases 3 to 5 ----------------------------------------------------------------------

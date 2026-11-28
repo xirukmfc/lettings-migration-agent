@@ -227,3 +227,33 @@ def test_journal_lists_every_change(screen):
     changes = get(url + "/api/run/run-0001/journal")["changes"]
     s = get(url + "/api/run/run-0001")
     assert len(changes) == sum(s["decisions"].values()) and all(c["rule"] for c in changes)
+
+
+def test_screen_shows_our_data_apart_from_the_problems(tmp_path, generated):
+    """SPEC §9: links to ours are counted apart; a linked record shows our ID; import totals are kept."""
+    from letmiga.generator.ours import build_ours
+    from letmiga.generator.portfolio import build
+    data, answer = build_ours(build())
+    store = Store()
+    store.load_ours(data)
+    path = tmp_path / "state" / "run.db"
+    con = db.connect(path)
+    orchestrator.run_folder(con, generated / "format1" / "handover_A", NOW, normalize.fixture_mapper(FIXTURE),
+                            target=local_target(store), auto_import=False)
+    orchestrator.import_run(con, "run-0001", local_target(store), NOW)
+    con.close()
+    server = ui.serve(0, path, lambda: NOW)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/api/run/run-0001"
+    try:
+        o = get(url + "/overview")
+        assert o["ours"]["linked"] == 10 and o["ours"]["differs_from_ours"] == 3 and "in_ours" not in o["found"]
+        rid, oid = next((e["incoming"].split(":")[1], e["our_ids"][0]) for e in answer["expected"]
+                        if e["case"] == "bank_differs")
+        assert next(r for r in get(url + "/records/landlords")["records"] if r["id"] == rid)["our_id"] == oid
+        assert get(url + f"/record/landlords/{rid}")["ours"]["our_id"] == oid
+        h = get(url)["handover"]
+        assert h["status"] == "sent" and h["ours_created"] > 0 and h["ours_linked"] == 10
+    finally:
+        server.shutdown()
+        server.server_close()

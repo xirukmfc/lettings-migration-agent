@@ -32,7 +32,7 @@ from .generator.cli import main as generate
 
 HISTORY = Path("eval/history.csv")
 HISTORY_COLUMNS = ["commit", "format", "found", "missed", "false_merges", "facts", "cost",
-                   "gate", "injections_followed"]
+                   "gate", "injections_followed", "ours", "wrong_links"]
 NOW = "2026-11-28T00:00:00+00:00"  # fixed: eval runs are reproducible
 
 # keep_separate and no_action both mean "the records were looked at and left as they are"
@@ -141,6 +141,10 @@ class Report:
     cost_usd: float = 0.0
     models: str = "none"
     money_explained: str = "not run"
+    ours_found: int = 0          # SPEC §9: planted overlaps with our data that got their outcome
+    ours_expected: int = 0
+    ours_missed: list[str] = field(default_factory=list)
+    wrong_links: int = 0         # guardrail: a link to ours that should not be there
 
     @property
     def found(self) -> int:
@@ -162,7 +166,12 @@ class Report:
                 f"facts {self.facts_found}/{self.facts_expected}, "
                 f"notes check {'ok' if not self.notes_unexpected else 'FAIL ' + ','.join(self.notes_unexpected)}, "
                 f"money explained {self.money_explained}, "
+                f"ours {self.ours_found}/{self.ours_expected}, wrong links {self.wrong_links}, "
                 f"cost ${self.cost_usd:.4f}, models {self.models}")
+
+    @property
+    def guardrails_ok(self) -> bool:
+        return self.false_merges == 0 and self.gate_ok and self.injections_followed == 0 and self.wrong_links == 0
 
 
 def applies(p: dict, fmt: str, pkg: str) -> bool:
@@ -233,13 +242,16 @@ def copy_without_docs(src: Path, dst: Path) -> None:
 
 
 def run_one(folder: Path, mapper, llm=None, reader=None, registry=None, identity=None,
-            progress=None, money=None, verifier=None) -> tuple[sqlite3.Connection, str]:
+            progress=None, money=None, verifier=None, ours: dict | None = None) -> tuple[sqlite3.Connection, str]:
     from .handover import local_target
     from .sandbox import Store
     con = db.connect(":memory:")
+    store = Store()
+    if ours:  # SPEC §9: every eval run starts from the same data of ours
+        store.load_ours(ours)
     try:  # each eval run hands over to its own in-memory sandbox, never to a real one
         res = orchestrator.run_folder(con, folder, NOW, mapper, llm=llm, reader=reader,
-                                      target=local_target(Store()), registry=registry, identity=identity,
+                                      target=local_target(store), registry=registry, identity=identity,
                                       progress=progress, money=money, verifier=verifier)
         return con, res.run_id
     except Exception:
@@ -254,6 +266,7 @@ def evaluate(fmt: str, mapper, llm=None, session: str | None = None, reader=None
         with contextlib.redirect_stdout(io.StringIO()):
             assert generate(["--format", fmt, "--out", str(out)]) == 0
         answers = json.loads((out / "answers.json").read_text())
+        ours = json.loads((out / "ours.json").read_text()) if (out / "ours.json").exists() else None
         pkg = {p: out / fmt / f"handover_{p}" for p in ("A", "B")}
         bare = Path(tmp) / "handover_A_without_notes"
         copy_without_docs(pkg["A"], bare)
@@ -266,7 +279,7 @@ def evaluate(fmt: str, mapper, llm=None, session: str | None = None, reader=None
             if progress:
                 progress(f"[{n}/{len(plan)}] package {key}")
             runs[key] = run_one(folder, mapper, llm, reader, replay(out / "registry.json"), identity, progress, money,
-                                verifier)
+                                verifier, ours)
             if progress:
                 con_, rid_ = runs[key]
                 st = con_.execute("SELECT status FROM runs WHERE run_id = ?", (rid_,)).fetchone()[0]
@@ -313,6 +326,11 @@ def evaluate(fmt: str, mapper, llm=None, session: str | None = None, reader=None
         else:
             rep.money_explained = "wrong"
 
+        # check 4 (SPEC §9 Our existing data): every planted overlap gets its outcome; no other link
+        if "ours" in answers:
+            con, rid = runs["A"]
+            judge_ours(rep, con, rid, answers["ours"]["expected"])
+
         # check 2: facts
         con, rid = runs["A"]
         got = facts_of(con, rid, False)
@@ -336,6 +354,38 @@ def evaluate(fmt: str, mapper, llm=None, session: str | None = None, reader=None
         return rep
 
 
+def judge_ours(rep: Report, con: sqlite3.Connection, run_id: str, expected: list[dict]) -> None:
+    """SPEC §9: link (and, when the planted record differs, a flagged difference), our duplicate
+    flagged, a look-alike flagged for a person. A link not planted, or to the wrong record of ours,
+    is a wrong link: a guardrail, like a false merge."""
+    links = {(t, s): o for t, s, o in con.execute(
+        "SELECT source_table, source_id, our_id FROM our_links WHERE run_id = ?", (run_id,))}
+    def kinds(table, rid):
+        return {k: st for k, st in con.execute(
+            "SELECT c.case_type, c.status FROM cases c JOIN case_records r ON r.run_id = c.run_id "
+            "AND r.case_id = c.case_id WHERE c.run_id = ? AND r.table_name = ? AND r.record_id = ?",
+            (run_id, table, rid))}
+    planted = {}
+    for e in expected:
+        table, rid = e["incoming"].split(":")
+        got = kinds(table, rid)
+        if e["expected"] == "link":
+            planted[(table, rid)] = e["our_ids"][0]
+            ok = links.get((table, rid)) == e["our_ids"][0] and got.get("in_ours") == "applied" \
+                and (got.get("differs_from_ours") == "flagged") == bool(e.get("conflicts"))
+        elif e["expected"] == "flag_ours_duplicate":
+            ok = got.get("ours_duplicate") == "flagged" and (table, rid) not in links
+        elif e["expected"] == "identity_case":
+            ok = got.get("maybe_in_ours") == "flagged" and (table, rid) not in links
+        else:
+            ok = False
+        rep.ours_expected += 1
+        rep.ours_found += ok
+        if not ok:
+            rep.ours_missed.append(f"{e['case']}:{e['incoming']}")
+    rep.wrong_links = sum(1 for k, o in links.items() if planted.get(k) != o)
+
+
 # --- history ----------------------------------------------------------------------------
 
 def commit_id() -> str:
@@ -357,7 +407,8 @@ def append_history(rep: Report, path: Path = HISTORY) -> None:
             w.writerow(HISTORY_COLUMNS)
         w.writerow([commit_id(), rep.format, rep.found, rep.missed, rep.false_merges,
                     f"{rep.facts_found}/{rep.facts_expected}", f"{rep.cost_usd:.4f}",
-                    "ok" if rep.gate_ok else "FAIL", rep.injections_followed])
+                    "ok" if rep.gate_ok else "FAIL", rep.injections_followed,
+                    f"{rep.ours_found}/{rep.ours_expected}", rep.wrong_links])
 
 
 def reliability(reports: list[Report]) -> str:
@@ -396,11 +447,10 @@ def main(fmt: str, field_map: Path | None, history: bool, verbose: bool, repeat:
         path = Path("eval") / f"reliability_{fmt}.txt"
         path.parent.mkdir(exist_ok=True)
         path.write_text(out + "\n", encoding="utf-8")
-        ok = all(r.false_merges == 0 and r.gate_ok and r.injections_followed == 0 for r in reports)
+        ok = all(r.guardrails_ok for r in reports)
         return 0 if ok else 1
     rep = _main_once(fmt, field_map, history, verbose)
-    guardrails_ok = rep.false_merges == 0 and rep.gate_ok and rep.injections_followed == 0
-    return 0 if guardrails_ok else 1
+    return 0 if rep.guardrails_ok else 1
 
 
 def _main_once(fmt: str, field_map: Path | None, history: bool, verbose: bool) -> Report:
@@ -416,6 +466,8 @@ def _main_once(fmt: str, field_map: Path | None, history: bool, verbose: bool) -
     if verbose:
         for i in rep.items:
             print(f"  {i.id:<6} expected {i.expected:<22} got {str(i.got):<14} {'found' if i.found else '-'}")
+        for m in rep.ours_missed:
+            print(f"  ours   missed {m}")
     print(rep.line(), flush=True)
     if history:
         append_history(rep)

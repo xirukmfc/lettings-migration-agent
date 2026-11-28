@@ -159,6 +159,10 @@ def overview(con, run_id: str) -> dict:
     exported = {t: con.execute(f"SELECT COUNT(*) FROM norm_{t} WHERE run_id = ?", (run_id,)).fetchone()[0]
                 for t in schema.TABLES}
     out = {"found": found, "exported": exported, "tables": {}}
+    # SPEC §9 Our existing data: what the run found of ours, apart from the problems
+    (linked,) = con.execute("SELECT COUNT(*) FROM our_links WHERE run_id = ?", (run_id,)).fetchone()
+    out["ours"] = {"linked": linked} | {k: found.pop(k, 0) for k in
+                                        ("in_ours", "differs_from_ours", "ours_duplicate", "maybe_in_ours")}
     for t in schema.TABLES:
         st = dict(con.execute(f"SELECT review_status, COUNT(*) FROM stg_{t} WHERE run_id = ? GROUP BY 1",
                               (run_id,)).fetchall())
@@ -230,7 +234,10 @@ def records(con, run_id: str, table: str, status: str, q: str, limit: int = 300)
         ql = q.lower()
         out = [r for r in out if any(ql in str(v).lower() for v in r.values() if v is not None)]
     names = dict(con.execute("SELECT file_id, name FROM raw_files WHERE run_id = ?", (run_id,)).fetchall())
+    ours = dict(con.execute("SELECT source_id, our_id FROM our_links WHERE run_id = ? AND source_table = ?",
+                            (run_id, table)).fetchall())
     for r in out:
+        r["our_id"] = ours.get(r["id"])
         r["source"] = f"{names.get(r.get('source_file'), r.get('source_file'))}, row {r.get('source_row')}" \
             if r.get("source_file") else None
     return {"table": table, "fields": fields, "types": schema.TABLES[table], "total": len(out), "records": out[:limit]}
@@ -245,6 +252,8 @@ def record_detail(con, run_id: str, table: str, rid: str) -> dict | None:
     view["cases"] = rows(con, "SELECT c.case_id, c.case_type, c.status FROM cases c JOIN case_records r "
                               "ON r.run_id = c.run_id AND r.case_id = c.case_id WHERE c.run_id = ? AND r.table_name = ? "
                               "AND r.record_id = ? ORDER BY c.case_id", (run_id, table, rid))
+    view["ours"] = one(con, "SELECT our_id, version, matched_by FROM our_links WHERE run_id = ? AND source_table = ? "
+                            "AND source_id = ?", (run_id, table, rid))
     view["changes"] = rows(con, "SELECT change_id, case_id, op, field, old_value, new_value, rule FROM journal "
                                 "WHERE run_id = ? AND target_table = ? AND (target_id = ? OR new_value = ?) ORDER BY change_id",
                            (run_id, table, rid, json.dumps(rid)))
