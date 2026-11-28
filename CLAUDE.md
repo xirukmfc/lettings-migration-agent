@@ -51,3 +51,10 @@
 26. Guardrail numbers never get worse: false merges, money gate result, followed
     injections. A change that makes them worse is not committed.
 27. Other numbers may drop only if the commit message says why.
+
+## Format 3 (the exam)
+
+28. Format 3 materials live outside `main`: the spec in `~/letmiga-exam/`, the generator
+    work in branch `exam/format3`. A session that writes agent code (orchestrator, checks,
+    Mapper, Reader, Identity, Money, Verifier) never reads them. They merge into `main`
+    only after code freeze.
