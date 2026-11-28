@@ -30,6 +30,9 @@ def main(argv: list[str] | None = None) -> int:
     sb = sub.add_parser("sandbox", help="start the target sandbox: the buyer's system (SPEC §9)")
     sb.add_argument("--port", type=int, default=DEFAULT_PORT)
     sb.add_argument("--db", type=Path, default=Path("state/sandbox.db"))
+    u = sub.add_parser("ui", help="the run screen in the browser (SPEC §13)")
+    u.add_argument("--port", type=int, default=8700)
+    u.add_argument("--db", type=Path, default=DEFAULT_DB)
     rv = sub.add_parser("revert", help="roll back one run: delete its journal rows and rebuild staging (SPEC §4)")
     rv.add_argument("run_id")
     rv.add_argument("--db", type=Path, default=DEFAULT_DB)
@@ -55,6 +58,16 @@ def main(argv: list[str] | None = None) -> int:
             server.serve_forever()
         except KeyboardInterrupt:
             print("sandbox stopped")
+        return 0
+
+    if args.cmd == "ui":
+        from . import ui
+        server = ui.serve(args.port, args.db, watch.utc_now)
+        print(f"run screen on http://127.0.0.1:{args.port}  (database {args.db}); Ctrl+C to stop")
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            print("run screen stopped")
         return 0
 
     if args.cmd == "revert":

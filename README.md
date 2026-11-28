@@ -21,7 +21,12 @@ uv run letmiga sandbox                        # terminal 1: the buyer's system (
 uv run letmiga watch                          # terminal 2: the agent
 cp -r generated/format1/handover_A inbox/     # terminal 3: drop a folder
 curl http://127.0.0.1:8765/summary            # what arrived
+uv run letmiga ui                             # run screen: http://127.0.0.1:8700
 ```
+
+The run screen shows the phase, the money check, cases, model calls and cost as the run
+goes; each case opens to the records before and after, the evidence and the rule that
+decided. Its Stop button is the kill switch.
 
 Rollback: `uv run letmiga revert run-0001` deletes the run's journal and rebuilds staging
 from the export; refused once the run was handed over.
