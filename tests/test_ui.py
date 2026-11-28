@@ -127,6 +127,38 @@ def test_revert_button(screen):
     assert get(url + "/api/run/run-0002")["run"]["status"] == "reverted"
 
 
+def test_import_button_without_a_target_says_so(screen):
+    url, _ = screen
+    assert get(url + "/api/runs")["can_import"] is False
+    status, body = post(url + "/api/run/run-0001/import")
+    assert status == 409 and "without an import target" in body["error"]
+
+
+def test_import_button_sends_a_waiting_run_once(tmp_path, generated):
+    """SPEC §3 Import mode, manual: the run waits at staging; Import sends it, a second press is refused."""
+    path = tmp_path / "state" / "run.db"
+    con = db.connect(path)
+    store = Store()
+    orchestrator.run_folder(con, generated / "format1" / "handover_A", NOW, normalize.fixture_mapper(FIXTURE),
+                            target=local_target(store), auto_import=False)
+    con.close()
+    server = ui.serve(0, path, lambda: NOW,
+                      lambda rid: orchestrator.import_run(db.connect(path), rid, local_target(store)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        assert get(url + "/api/runs")["can_import"] is True
+        assert get(url + "/api/run/run-0001")["handover"] is None
+        status, body = post(url + "/api/run/run-0001/import")
+        assert status == 200 and body["status"] == "sent" and body["records_sent"] > 0
+        assert get(url + "/api/run/run-0001")["handover"]["status"] == "sent"
+        status, body = post(url + "/api/run/run-0001/import")
+        assert status == 409 and "already imported" in body["error"]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def test_screen_reads_the_database_read_only(screen):
     _, path = screen
     con = ui.read_only(path)

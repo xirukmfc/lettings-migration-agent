@@ -56,6 +56,11 @@ Rules:
 - The money gate sits between phase 4 and phase 5. If the ledger does not match the
   bank balance to the penny, nothing is written and the run stops.
 - Trigger: a new folder appears in `inbox/`. No button.
+- Import mode (phase 6), added 2026-11-28. `manual` (default while testing): the run ends at
+  staging as `done` and waits; a person presses Import on the run screen (or runs
+  `letmiga import <run>`). `auto` (`--import auto`): phase 6 runs at the end of the run, as
+  before; the evaluation and the demo use it. Both go through the same SPEC §8 guard. A
+  blocked or failed import is recorded and may be tried again.
 
 ## 4. Data schema
 

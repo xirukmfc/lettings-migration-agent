@@ -24,6 +24,10 @@ curl http://127.0.0.1:8765/summary            # what arrived
 uv run letmiga ui                             # run screen: http://127.0.0.1:8700
 ```
 
+Import is manual by default: a finished run waits at staging, and the Import button on the
+run screen (or `uv run letmiga import run-0001`) sends it to the sandbox. `--import auto` on
+`watch` or `run` sends it at the end of the run instead.
+
 The run screen shows the phase, the money check, cases, model calls and cost as the run
 goes; each case opens to the records before and after, the evidence and the rule that
 decided. Its Stop button is the kill switch.

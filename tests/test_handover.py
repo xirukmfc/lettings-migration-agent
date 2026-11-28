@@ -147,3 +147,39 @@ def test_handover_over_http_to_a_real_sandbox(generated, sandbox_url):
     assert summary["runs"]["run-0001"]["records"]["landlords"] == 55
     assert summary["runs"]["run-0001"]["records"]["opening_balances"] > 0
     assert summary["runs"]["run-0001"]["review_tasks"] == res.handover["tasks_sent"]
+
+
+# --- SPEC §3 Import mode, manual -----------------------------------------------------------
+
+def test_manual_mode_ends_at_staging_and_sends_nothing(generated):
+    store = Store()
+    con, res = run(generated, target=local_target(store), auto_import=False)
+    assert res.status == "done" and res.handover is None
+    assert store.handle("GET", "/summary", None)[1] == {"runs": {}}
+
+
+def test_import_sends_a_finished_run_once(generated):
+    store = Store()
+    con, res = run(generated, target=local_target(store), auto_import=False)
+    h = orchestrator.import_run(con, res.run_id, local_target(store))
+    assert h["status"] == "sent" and h["records_sent"] > 0 and h["tasks_sent"] > 0
+    assert store.handle("GET", "/summary", None)[1]["runs"][res.run_id]["review_tasks"] == h["tasks_sent"]
+    with pytest.raises(orchestrator.ImportRefused, match="already imported"):
+        orchestrator.import_run(con, res.run_id, local_target(store))
+
+
+def test_import_is_blocked_by_the_kill_switch_and_can_be_tried_again(generated):
+    store = Store()
+    con, res = run(generated, target=local_target(store), auto_import=False)
+    h = orchestrator.import_run(con, res.run_id, local_target(store), killed=lambda: True)
+    assert h["status"] == "blocked" and "kill switch is on" in h["detail"]
+    assert store.handle("GET", "/summary", None)[1] == {"runs": {}}
+    assert orchestrator.import_run(con, res.run_id, local_target(store))["status"] == "sent"
+
+
+def test_a_stopped_run_cannot_be_imported(generated):
+    store = Store()
+    con, res = run(generated, "B", target=local_target(store), auto_import=False)
+    with pytest.raises(orchestrator.ImportRefused, match="only a finished run"):
+        orchestrator.import_run(con, res.run_id, local_target(store))
+    assert store.handle("GET", "/summary", None)[1] == {"runs": {}}

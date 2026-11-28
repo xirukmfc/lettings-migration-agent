@@ -34,6 +34,13 @@ def main(argv: list[str] | None = None) -> int:
     u = sub.add_parser("ui", help="the run screen in the browser (SPEC §13)")
     u.add_argument("--port", type=int, default=8700)
     u.add_argument("--db", type=Path, default=DEFAULT_DB)
+    u.add_argument("--target", default=None,
+                   help=f"where Import sends (default $LETMIGA_TARGET or http://127.0.0.1:{DEFAULT_PORT})")
+    im = sub.add_parser("import", help="import one finished run into the target (SPEC §3 Import mode, manual)")
+    im.add_argument("run_id")
+    im.add_argument("--db", type=Path, default=DEFAULT_DB)
+    im.add_argument("--target", default=None,
+                    help=f"target sandbox URL (default $LETMIGA_TARGET or http://127.0.0.1:{DEFAULT_PORT})")
     rv = sub.add_parser("revert", help="roll back one run: delete its journal rows and rebuild staging (SPEC §4)")
     rv.add_argument("run_id")
     rv.add_argument("--db", type=Path, default=DEFAULT_DB)
@@ -49,6 +56,8 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--target", default=None,
                        help=f"target sandbox URL (default $LETMIGA_TARGET or http://127.0.0.1:{DEFAULT_PORT})")
         p.add_argument("--db", type=Path, default=DEFAULT_DB)
+        p.add_argument("--import", dest="import_mode", choices=["manual", "auto"], default="manual",
+                       help="manual (default): the run waits at staging for Import; auto: import at the end of the run")
         p.add_argument("--field-map", type=Path,
                        help="saved Mapper responses (JSON); stand-in until the Mapper exists")
     e.add_argument("--field-map", type=Path,
@@ -65,9 +74,28 @@ def main(argv: list[str] | None = None) -> int:
             print("sandbox stopped")
         return 0
 
+    if args.cmd in ("ui", "import"):
+        import os
+        from . import handover
+        from .killswitch import KillSwitch
+        target = handover.http_target(args.target or os.environ.get("LETMIGA_TARGET")
+                                      or f"http://127.0.0.1:{DEFAULT_PORT}")
+
+        def import_now(run_id: str) -> dict:  # SPEC §3 Import mode, manual
+            return orchestrator.import_run(db.connect(args.db), run_id, target, KillSwitch(args.db.parent))
+
+    if args.cmd == "import":
+        try:
+            h = import_now(args.run_id)
+        except orchestrator.ImportRefused as e:
+            print(f"REFUSED: {e}")
+            return 1
+        print(f"import of {args.run_id}: {h['status']}, {h['detail']}")
+        return 0 if h["status"] == "sent" else 1
+
     if args.cmd == "ui":
         from . import ui
-        server = ui.serve(args.port, args.db, watch.utc_now)
+        server = ui.serve(args.port, args.db, watch.utc_now, import_now)
         print(f"run screen on http://127.0.0.1:{args.port}  (database {args.db}); Ctrl+C to stop")
         try:
             server.serve_forever()
@@ -127,7 +155,7 @@ def main(argv: list[str] | None = None) -> int:
             watch.watch(con, args.inbox, mapper, report, interval=args.interval, settle=args.settle, llm=client,
                         reader=make_reader(client), target=target, killed=killed, registry=reg,
                         identity=make_identity(client), progress=say, money=make_money(client),
-                        verifier=make_verifier(client))
+                        verifier=make_verifier(client), auto_import=args.import_mode == "auto")
         except KeyboardInterrupt:
             print("stopped watching")
         return 0
@@ -138,7 +166,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     res = orchestrator.run_folder(con, args.folder, watch.utc_now(), mapper, llm=client, reader=make_reader(client),
                                   target=target, killed=killed, registry=reg, identity=make_identity(client),
-                                  progress=say, money=make_money(client), verifier=make_verifier(client))
+                                  progress=say, money=make_money(client), verifier=make_verifier(client),
+                                  auto_import=args.import_mode == "auto")
     print(f"db {args.db}")
     return report(res)
 

@@ -62,8 +62,9 @@ def save_calls(con: sqlite3.Connection, run_id: str, calls) -> None:
 def run_folder(con: sqlite3.Connection, folder: Path, now: str,
                mapper: normalize.MapperFn | None = None, llm=None, reader=None,
                target: handover.Target | None = None, killed=lambda: False, registry=None,
-               identity=None, progress=None, money=None, verifier=None) -> RunResult:
-    """Process one handover folder; see `_run_folder`. `progress(line)`, if given, hears each
+               identity=None, progress=None, money=None, verifier=None, auto_import: bool = True) -> RunResult:
+    """Process one handover folder; see `_run_folder`. With `auto_import` off the run ends at
+    staging and waits for a person to press Import (`import_run`). `progress(line)`, if given, hears each
     phase as it starts and each model call as it ends, so a person sees the run move. `identity(con, run_id, registry)` makes the
     Identity agent for the run; without it the code stand-in proposes. SPEC §8 kill switch: looked at before
     every phase and every write, and inside every model call; when it is on, the run stops
@@ -72,7 +73,7 @@ def run_folder(con: sqlite3.Connection, folder: Path, now: str,
         llm.killed = killed
     try:
         res = _run_folder(con, folder, now, mapper, llm, reader, target, killed, registry, identity, progress, money,
-                          verifier)
+                          verifier, auto_import)
     except Killed as e:
         row = con.execute("SELECT run_id FROM runs ORDER BY run_id DESC LIMIT 1").fetchone()
         if row is None:
@@ -119,7 +120,7 @@ def read_docs(con: sqlite3.Connection, run_id: str, reader) -> facts.ReadResult:
 def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
                 mapper: normalize.MapperFn | None = None, llm=None, reader=None,
                 target: handover.Target | None = None, killed=lambda: False, registry=None,
-                identity=None, progress=None, money=None, verifier=None) -> RunResult:
+                identity=None, progress=None, money=None, verifier=None, auto_import: bool = True) -> RunResult:
     """Process one handover folder. `now` is passed in (CLAUDE.md rule 17).
 
     Without a mapper the run stops after intake: it is never 'done' without the money gate."""
@@ -288,8 +289,9 @@ def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
             con.execute("UPDATE runs SET status = 'reverted', stop_reason = ? WHERE run_id = ?", (reason, run_id))
         return RunResult(run_id, "reverted", files, parsed, gate, reason, staged, cons, case_list(con, run_id))
 
-    # SPEC §3 phase 6: handover, behind the SPEC §8 guard. Without a target the run ends at staging.
-    if target is not None:
+    # SPEC §3 phase 6: handover, behind the SPEC §8 guard. Without a target, or in manual import
+    # mode (SPEC §3 Import mode), the run ends at staging and waits for `import_run`.
+    if target is not None and auto_import:
         why = handover.guard(gate.passed, cons.ok, killed())
         if why:
             reason = "handover blocked: " + "; ".join(why)
@@ -309,6 +311,39 @@ def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
     with con:
         con.execute("UPDATE runs SET status = 'done' WHERE run_id = ?", (run_id,))
     return RunResult(run_id, "done", files, parsed, gate, None, staged, cons, case_list(con, run_id))
+
+
+class ImportRefused(Exception):
+    """The run cannot be imported at all (not finished, or already imported)."""
+
+
+def import_run(con: sqlite3.Connection, run_id: str, target: handover.Target, killed=lambda: False) -> dict:
+    """SPEC §3 Import mode, manual: phase 6 started by a person on a finished run. The same SPEC §8
+    guard as the automatic handover: money gate passed, conservation holds, kill switch off.
+    A blocked or failed import is recorded and may be tried again; the sandbox keeps one copy."""
+    row = con.execute("SELECT status FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+    if row is None:
+        raise ImportRefused(f"no run {run_id}")
+    if row[0] != "done":
+        raise ImportRefused(f"{run_id} is {row[0]}: only a finished run can be imported")
+    prev = con.execute("SELECT status FROM handovers WHERE run_id = ?", (run_id,)).fetchone()
+    if prev and prev[0] == "sent":
+        raise ImportRefused(f"{run_id} is already imported")
+    gate = con.execute("SELECT passed FROM money_gate WHERE run_id = ?", (run_id,)).fetchone()
+    why = handover.guard(bool(gate and gate[0]), staging.conservation(con, run_id).ok, killed())
+    if why:
+        save_handover(con, run_id, target, "blocked", handover.Sent(), "import blocked: " + "; ".join(why))
+    else:
+        try:
+            sent = handover.send(con, run_id, target, killed)
+        except handover.HandoverFailed as e:
+            save_handover(con, run_id, target, "failed", handover.Sent(), f"import failed: {e}")
+        else:
+            save_handover(con, run_id, target, "sent", sent,
+                          f"{sum(sent.records.values())} records, {sent.tasks} review tasks")
+    status, records_sent, tasks_sent, detail = con.execute(
+        "SELECT status, records_sent, tasks_sent, detail FROM handovers WHERE run_id = ?", (run_id,)).fetchone()
+    return {"status": status, "records_sent": records_sent, "tasks_sent": tasks_sent, "detail": detail}
 
 
 def apply_verdict(con: sqlite3.Connection, run_id: str, answer: dict | None, todo: list[dict],

@@ -4,7 +4,7 @@ tokens and cost so far; the Stop button is the kill switch.
 
   uv run letmiga ui        then open http://127.0.0.1:8700
 
-Read requests open the database read-only. The two actions (kill switch, revert) need a
+Read requests open the database read-only. The actions (kill switch, revert, import) need a
 custom header, so another web page cannot fire them from a browser. Bound to 127.0.0.1.
 """
 
@@ -272,7 +272,7 @@ def journal_rows(con, run_id: str, limit: int = 500) -> list[dict]:
 
 # --- HTTP -------------------------------------------------------------------------------
 
-def make_handler(db_path: Path, revert_now):
+def make_handler(db_path: Path, revert_now, import_now=None):
     switch = KillSwitch(db_path.parent)
 
     class Handler(BaseHTTPRequestHandler):
@@ -301,13 +301,15 @@ def make_handler(db_path: Path, revert_now):
             if path in ("/", "/index.html"):
                 return self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
             if not db_path.exists():
-                return self._json(200, {"runs": [], "kill": switch.is_on()}) if path == "/api/runs" \
+                return self._json(200, {"runs": [], "kill": switch.is_on(), "can_import": import_now is not None}) \
+                    if path == "/api/runs" \
                     else self._json(404, {"error": "no run database yet"})
             con = read_only(db_path)
             try:
                 parts = [p for p in path.split("/") if p]
                 if parts == ["api", "runs"]:
-                    return self._json(200, {"runs": runs(con), "kill": switch.is_on()})
+                    return self._json(200, {"runs": runs(con), "kill": switch.is_on(),
+                                            "can_import": import_now is not None})
                 if len(parts) == 3 and parts[:2] == ["api", "run"]:
                     s = run_state(con, parts[2])
                     return self._json(200, s | {"kill": switch.is_on()}) if s else self._json(404, {"error": "no such run"})
@@ -356,6 +358,15 @@ def make_handler(db_path: Path, revert_now):
                     return self._json(409, {"error": str(e)})
                 return self._json(200, {"reverted": r.run_id, "changes_removed": r.changes_removed,
                                         "cases_reverted": r.cases_reverted})
+            if len(parts) == 4 and parts[:2] == ["api", "run"] and parts[3] == "import":
+                if import_now is None:
+                    return self._json(409, {"error": "this run screen was started without an import target"})
+                from .killswitch import Killed
+                from .orchestrator import ImportRefused
+                try:
+                    return self._json(200, import_now(parts[2]))
+                except (ImportRefused, Killed) as e:
+                    return self._json(409, {"error": str(e)})
             return self._json(404, {"error": "no such action"})
 
         def log_message(self, fmt, *args):
@@ -364,8 +375,8 @@ def make_handler(db_path: Path, revert_now):
     return Handler
 
 
-def serve(port: int, db_path: Path, revert_now) -> ThreadingHTTPServer:
+def serve(port: int, db_path: Path, revert_now, import_now=None) -> ThreadingHTTPServer:
     if Path(db_path).exists():  # an older database gets the new columns once; then reads are read-only
         from . import db
         db.connect(db_path).close()
-    return ThreadingHTTPServer(("127.0.0.1", port), make_handler(Path(db_path), revert_now))
+    return ThreadingHTTPServer(("127.0.0.1", port), make_handler(Path(db_path), revert_now, import_now))
