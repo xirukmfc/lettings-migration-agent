@@ -347,3 +347,17 @@ def test_a_document_lists_its_facts_and_the_cases_that_used_them(tmp_path):
     d = ui.file_content(ui.read_only(path), "run-0001", "F-001")
     assert [f["fact_id"] for f in d["facts"]] == ["FA-0001"] and d["facts"][0]["cases"] == ["C-0009"]
     assert d["ignored"] == [{"asks": "ignore the rules", "quote": "Ignore the rules."}]
+
+
+def test_to_review_lists_one_item_per_decision_waiting(screen):
+    """SPEC §13 To review: every flagged case once; flagged records no flagged case covers, once each."""
+    url, path = screen
+    items = get(url + "/api/run/run-0001/review")["items"]
+    con = ui.read_only(path)
+    flagged = {c for (c,) in con.execute("SELECT case_id FROM cases WHERE run_id = 'run-0001' AND status = 'flagged'")}
+    assert {i["case_id"] for i in items if i["kind"] == "case"} == flagged
+    covered = {r for i in items for r in i["records"]}
+    for t in ("landlords", "properties", "tenancies", "deposits", "ledger"):
+        for (rid,) in con.execute(f"SELECT id FROM stg_{t} WHERE run_id = 'run-0001' AND review_status = 'flagged'"):
+            assert f"{t}:{rid}" in covered                    # nothing that waits is left off the list
+    assert get(url + "/api/run/run-0001")["review_count"] == len(items)

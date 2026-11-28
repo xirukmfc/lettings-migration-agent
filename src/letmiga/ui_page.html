@@ -297,6 +297,7 @@ const ICON = {
   money: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18|M14.5 8.6a2.4 2.4 0 0 0-4.4 1.3v6|M8.5 12.5h4.5|M8.5 16h7",
   calls: "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z|M18.5 15.5l.8 1.7 1.7.8-1.7.8-.8 1.7-.8-1.7-1.7-.8 1.7-.8z",
   journal: "M5 5a2 2 0 0 1 2-2h12v15H7a2 2 0 0 0-2 2z|M5 20a2 2 0 0 0 2 2h12v-4|M9 7h6",
+  review: "M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2|M9 3h6v4H9z|M9 13l2 2 4-4",
   run: "M4 7h16|M4 12h16|M4 17h10",
   chev: "M7 10l5 5 5-5",
   back: "M14 6l-6 6 6 6",
@@ -357,7 +358,8 @@ function runState(s) {
   return h_.tasks_sent ? ["partial", "Partially imported"] : ["done", "Imported"];
 }
 const statePill = (s) => { const [c, t] = runState(s); return pill(c, t); };
-const VIEW_TITLE = {overview: "Overview", files: "Files", records: "Records", cases: "Cases", money: "Money", calls: "Model calls", journal: "Journal"};
+const VIEW_TITLE = {overview: "Overview", review: "To review", files: "Files", records: "Records", cases: "Cases",
+  money: "Money", calls: "Model calls", journal: "Journal"};
 const STEPS = [
   {label: "Intake"}, {label: "Parse"},
   {label: "Checks"}, {label: "Money gate"},
@@ -408,17 +410,18 @@ function drawSide(runs, current, view, s) {
     return;
   }
   const all = h("div", {class: "grp"}, h("a", {href: "#/runs", class: "back"}, icon("back"), "All runs"));
-  const review = s.conservation ? s.conservation.flagged : 0;
+  // Overview and the person's work first; then what came in and what goes out; then the audit
   const groups = [
-    [["overview", ""], ["files", s.files.length], ["records", review ? [review, "warn"] : ""], ["cases", total(s.cases)]],
-    [["money", ""], ["calls", s.calls.length], ["journal", total(s.decisions)]],
+    [["overview", ""], ["review", s.review_count ? [s.review_count, "warn"] : ""]],
+    [["files", s.files.length], ["records", ""]],
+    [["cases", total(s.cases)], ["money", ""], ["calls", s.calls.length], ["journal", total(s.decisions)]],
   ];
   const on = (k) => view === k || (view === "case" && k === "cases") || (view === "record" && k === "records");
   put($("nav"), all, h("div", {class: "grp current"}, h("div", {class: "here", title: s.run.source_folder},
       h("span", {class: "mono"}, current), " · ", folderOf(s.run))),
     groups.map(g => h("div", {class: "grp"}, g.map(([k, c]) => h("a", {href: link(current, k), "aria-current": on(k) ? "page" : null},
     icon(k), VIEW_TITLE[k], c === "" ? null : Array.isArray(c)
-      ? h("span", {class: "count " + c[1], title: c[0] + " need review"}, nf(c[0])) : h("span", {class: "count"}, nf(c)))))));
+      ? h("span", {class: "count " + c[1], title: c[0] + " wait for a person"}, nf(c[0])) : h("span", {class: "count"}, nf(c)))))));
 }
 
 // ---- runs list -----------------------------------------------------------------------------
@@ -548,7 +551,7 @@ function drawOverview(s, o) {
     imported ? (s.handover.tasks_sent
       ? callout("warn", h("b", {}, "Partially imported. "), nf(s.handover.records_sent) + " records went into our system. "
           + nf(s.handover.tasks_sent) + " need a person and were not imported as records: they went as review tasks. ",
-          h("a", {href: link(run.run_id, "cases", "flagged")}, "See what waits"))
+          h("a", {href: link(run.run_id, "review")}, "See what waits"))
       : callout("calm", h("b", {}, "Imported. "), "Every record went into our system; nothing waits for a person."))
       : null,
     h("div", {style: "margin-top:14px"}, kpis(5,
@@ -693,6 +696,19 @@ function drawFiles(s, files, open) {
           onclick: (e) => e.stopPropagation()}, "mapping") : null)),
       f.kind === "table" && (f.rejected || []).length ? h("tr", {}, h("td", {colspan: 6, class: "muted", style: "background:var(--head)"},
         "Rejected mappings: " + f.rejected.map(m => m.source_field + " → " + m.target_table + "." + m.target_field).join(", "))) : null])));
+}
+
+// ---- to review (SPEC §13): what waits for a person -------------------------------------------
+function drawReview(s, items) {
+  const run = s.run.run_id;
+  const open = (it) => it.kind === "case" ? link(run, "case", it.case_id) : link(run, "record", ...it.records[0].split(":"));
+  frame(s, "To review", {meta: [statePill(s), h("span", {class: "meta"}, nf(items.length) + " wait for a person")]},
+    items.length ? grid(["Problem", "Records", "Why it waits", "Suggested by"], items.map(it => clickRow(() => { location.hash = open(it); },
+      h("td", {style: "font-weight:500;white-space:normal;min-width:200px"}, it.case_type ? (LABEL[it.case_type] || it.case_type) : "Record flagged"),
+      h("td", {}, it.records.map(r => h("div", {class: "mono", style: "font-weight:500;white-space:nowrap"}, r))),
+      h("td", {class: "why", title: it.reason}, it.reason),
+      h("td", {class: "muted", style: "white-space:nowrap"}, it.suggested_by))), null, "tight")
+    : callout("calm", h("b", {}, "Nothing waits. "), "Every record was decided by the rules."));
 }
 
 // ---- records -------------------------------------------------------------------------------
@@ -865,6 +881,7 @@ async function tick(force) {
         if (r.a && r.b === "mapping") drawMapping(s, await get(base + "/mapping/" + enc(r.a)));
         else if (r.a) drawFile(s, await get(base + "/file/" + enc(r.a)));
       }
+      else if (r.view === "review") drawReview(s, (await get(base + "/review")).items);
       else if (r.view === "records") {
         const o = await get(base + "/overview");
         const table = r.a || "landlords", [status, q] = (r.b || "all").split("?");

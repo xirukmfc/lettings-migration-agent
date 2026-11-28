@@ -144,7 +144,31 @@ def run_state(con, run_id: str) -> dict | None:
         "handover": one(con, "SELECT * FROM handovers WHERE run_id = ?", (run_id,)),
         "facts": facts, "attempts": attempts,
         "verification": _verification(con, run_id),
+        "review_count": len(review_items(con, run_id)),
     }
+
+
+def review_items(con, run_id: str) -> list[dict]:
+    """SPEC §13 To review: what waits for a person. One item per flagged case, and one per flagged
+    staged record that no flagged case covers (a parse problem in its row, an unconfirmed payment)."""
+    items, covered = [], set()
+    for c in rows(con, "SELECT c.case_id, c.case_type, p.agent, p.model, p.action, p.rationale, p.rule_applied "
+                       "FROM cases c LEFT JOIN proposals p ON p.run_id = c.run_id AND p.case_id = c.case_id "
+                       "WHERE c.run_id = ? AND c.status = 'flagged' ORDER BY c.case_id", (run_id,)):
+        recs = [f"{t}:{i}" for t, i in con.execute("SELECT table_name, record_id FROM case_records WHERE run_id = ? "
+                                                   "AND case_id = ? ORDER BY 1, 2", (run_id, c["case_id"]))]
+        covered.update(recs)
+        reason = (c["rule_applied"] or "").split(": ", 1)[-1]
+        items.append({"kind": "case", "case_id": c["case_id"], "case_type": c["case_type"], "records": recs,
+                      "reason": reason, "suggested_by": "Identity agent" if c["agent"] == "identity" else "code",
+                      "recommendation": c["rationale"] if c["rationale"] and c["rationale"] not in reason else None})
+    for t in schema.TABLES:
+        for rid, why in con.execute(f"SELECT id, review_reason FROM stg_{t} WHERE run_id = ? AND review_status = 'flagged' "
+                                    f"ORDER BY id", (run_id,)):
+            if f"{t}:{rid}" not in covered:
+                items.append({"kind": "record", "case_type": None, "records": [f"{t}:{rid}"], "reason": why or "flagged",
+                              "suggested_by": "code", "recommendation": None})
+    return items
 
 
 def _verification(con, run_id: str) -> dict | None:
@@ -528,6 +552,8 @@ def make_handler(db_path: Path, revert_now, import_now=None):
                     qs = parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
                     return self._json(200, records(con, parts[2], parts[4], qs.get("status", ["all"])[0],
                                                    qs.get("q", [""])[0]))
+                if len(parts) == 4 and parts[:2] == ["api", "run"] and parts[3] == "review":
+                    return self._json(200, {"items": review_items(con, parts[2])})
                 if len(parts) == 5 and parts[:2] == ["api", "run"] and parts[3] == "mapping":
                     d = mapping(con, parts[2], parts[4])
                     return self._json(200, d) if d else self._json(404, {"error": "no such table file"})
