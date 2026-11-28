@@ -17,7 +17,8 @@ def choose_survivor(records: list[str], links: dict[str, int]) -> str:
 def rules_identity(f: Finding, links: dict[str, int]) -> dict:
     """Stand-in for the Identity agent (SPEC §6 Identity response)."""
     if f.case_type in ("company_not_active", "company_not_found", "epc_expired", "registry_silent",
-                       "negative_client_balance", "client_balance_mismatch", "unprotected_deposit"):
+                       "negative_client_balance", "client_balance_mismatch", "unprotected_deposit",
+                       "document_not_read"):
         # a register fact the export cannot settle: a person decides (SPEC §11 #11, #12; §7 Registry silent)
         return {
             "action": "flag",

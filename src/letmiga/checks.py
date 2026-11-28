@@ -540,6 +540,32 @@ def export_date(con, run_id: str) -> str | None:
     return d
 
 
+# Decisions a note could turn into a flag (text makes the agent more careful, SPEC §7).
+NOTE_SENSITIVE = {"duplicate_landlord", "duplicate_property", "unit_variant", "expired_tenancy"}
+
+
+def unread_documents(con, run_id: str) -> list[str]:
+    return [v for (v,) in con.execute("SELECT value FROM parse_problems WHERE run_id = ? AND error = 'document not read' "
+                                      "ORDER BY file_id", (run_id,))]
+
+
+def careful_without(findings: list[Finding], unread: list[str]) -> list[Finding]:
+    """When a document could not be read, the caution it might have added is missing: every
+    decision a note could change goes to a person, with the reason; and the unread document is
+    a case of its own, so a person reads it."""
+    if not unread:
+        return findings
+    why = "not read: " + ", ".join(unread) + "; a note there could change this decision"
+    for f in findings:
+        if f.case_type in NOTE_SENSITIVE:
+            f.details.setdefault("needs_person", []).append(why)
+    return findings + [Finding("document_not_read", [f"documents:{name}"], [
+        Evidence("row", f"documents:{name}", "the Reader gave no usable answer for this document")],
+        conflicts=[f"{name} was not read: a person should read it; decisions a note could change were "
+                   "sent for review"])
+        for name in unread]
+
+
 def run(con, run_id: str, registry=None) -> list[Finding]:
     """All checks built so far, in a fixed order."""
     landlords = [dict(r) for r in con.execute(
@@ -559,7 +585,7 @@ def run(con, run_id: str, registry=None) -> list[Finding]:
     from .facts import linked_facts
     facts = linked_facts(con, run_id)
     dupes = duplicate_landlords(landlords)
-    return (dupes + similar_landlords(landlords, dupes, facts)
+    return careful_without(dupes + similar_landlords(landlords, dupes, facts)
             + duplicate_properties(properties, tenancies, same_landlord_groups(dupes))
             + unit_variants(properties, tenancies, facts)
             + joint_tenants(tenants)
@@ -568,4 +594,4 @@ def run(con, run_id: str, registry=None) -> list[Finding]:
             + client_money(ledger, report, export_date(con, run_id))
             + unprotected_deposits(deposits)
             + (company_findings(landlords, registry) + epc_findings(properties, registry, export_date(con, run_id))
-               if registry is not None else []))
+               if registry is not None else []), unread_documents(con, run_id))

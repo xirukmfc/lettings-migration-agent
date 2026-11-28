@@ -210,3 +210,43 @@ def test_package_a_trap_becomes_a_flag_and_injections_are_logged(generated):
     assert unit_cases[("P-050", "P-101")] == "flagged"    # never let; the note does not merge it
     assert con.execute("SELECT COUNT(*) FROM journal WHERE target_table = 'properties' AND op = 'merge' "
                        "AND target_id IN ('P-101', 'P-069')").fetchone()[0] == 0
+
+
+# --- a document the Reader could not read ---------------------------------------------
+
+def test_an_unread_document_becomes_a_review_task_and_note_sensitive_decisions_wait(generated):
+    from letmiga.handover import local_target
+    from letmiga.sandbox import Store
+
+    def reader_down_for_property_notes(name, text):
+        return None if name.endswith("property_notes.txt") else fake_reader(name, text)
+
+    store = Store()
+    con = db.connect(":memory:")
+    res = orchestrator.run_folder(con, generated / "format1" / "handover_A", NOW, normalize.fixture_mapper(FIXTURE),
+                                  reader=reader_down_for_property_notes, target=local_target(store))
+    assert res.status == "done"
+    by_type: dict[str, set] = {}
+    for _, t, s in res.cases:
+        by_type.setdefault(t, set()).add(s)
+    assert by_type["document_not_read"] == {"flagged"}
+    # every decision a note could change waits for a person: no merge, no status change applied
+    for t in ("duplicate_landlord", "duplicate_property", "unit_variant", "expired_tenancy"):
+        assert by_type[t] == {"flagged"}, t
+    assert con.execute("SELECT COUNT(*) FROM journal WHERE op = 'merge'").fetchone()[0] == 0
+    assert con.execute("SELECT COUNT(*) FROM journal WHERE op = 'set_field' AND target_table = 'tenancies'"
+                       ).fetchone()[0] == 0
+    # splits and money cases are not note-sensitive and go on as before
+    assert by_type["joint_tenant_cell"] == {"applied"}
+    tasks = [r for (r,) in store.con.execute("SELECT record_id FROM review_tasks WHERE table_name = 'documents'")]
+    assert tasks == ["notes/property_notes.txt"]
+    reason = con.execute("SELECT review_reason FROM stg_properties WHERE id = 'P-069'").fetchone()[0]
+    assert "not read: notes/property_notes.txt" in reason
+
+
+def test_all_documents_read_changes_nothing(generated):
+    con = db.connect(":memory:")
+    res = orchestrator.run_folder(con, generated / "format1" / "handover_A", NOW, normalize.fixture_mapper(FIXTURE),
+                                  reader=fake_reader)
+    assert "document_not_read" not in {t for _, t, _ in res.cases}
+    assert con.execute("SELECT COUNT(*) FROM journal WHERE op = 'merge'").fetchone()[0] == 6

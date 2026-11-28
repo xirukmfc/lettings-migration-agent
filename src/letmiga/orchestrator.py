@@ -397,7 +397,8 @@ def open_cases(con: sqlite3.Connection, run_id: str, findings: list[checks.Findi
 # Register cases state a register's answer; there is nothing for the investigator to weigh.
 NOT_FOR_IDENTITY = {"company_not_active", "company_not_found", "epc_expired", "registry_silent",
                     # client money: facts of the ledger, never for an agent to weigh or change
-                    "negative_client_balance", "client_balance_mismatch", "unprotected_deposit"}
+                    "negative_client_balance", "client_balance_mismatch", "unprotected_deposit",
+                    "document_not_read"}
 
 
 @dataclass

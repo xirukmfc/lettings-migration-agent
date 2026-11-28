@@ -90,6 +90,14 @@ def payload(con: sqlite3.Connection, run_id: str) -> tuple[dict[str, list[dict]]
                 records.setdefault(table, []).append(rec)
             else:
                 tasks.append({"table": table, "record_id": rec["id"], "reason": r[-1] or "flagged", "record": rec})
+    # a document nobody could read goes to a person too (it is not a record, so not staged)
+    for name, reason in con.execute(
+            """SELECT r.record_id, p.rule_applied FROM cases c
+               JOIN case_records r ON r.run_id = c.run_id AND r.case_id = c.case_id
+               LEFT JOIN proposals p ON p.run_id = c.run_id AND p.case_id = c.case_id AND p.outcome = 'flagged'
+               WHERE c.run_id = ? AND c.status = 'flagged' AND r.table_name = 'documents'""", (run_id,)):
+        tasks.append({"table": "documents", "record_id": name, "reason": reason or "document not read",
+                      "record": {"document": name}})
     return records, tasks
 
 
