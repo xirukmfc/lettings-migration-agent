@@ -40,8 +40,16 @@ def one(con, sql: str, args=()) -> dict | None:
 # --- what the page asks for -------------------------------------------------------------
 
 def runs(con) -> list[dict]:
-    return rows(con, "SELECT run_id, source_folder, started_at, status, phase, stop_reason FROM runs "
-                     "ORDER BY run_id DESC")
+    """Every run with what the runs list shows: its state, import, what waits for a person, cost."""
+    out = rows(con, "SELECT r.run_id, r.source_folder, r.started_at, r.status, r.phase, r.stop_reason, "
+                    "h.status AS import_status, h.tasks_sent, "
+                    "(SELECT COUNT(*) FROM cases c WHERE c.run_id = r.run_id AND c.status = 'flagged') AS needs_review, "
+                    "(SELECT COALESCE(SUM(cost_nanos), 0) FROM llm_calls l WHERE l.run_id = r.run_id) AS cost_nanos "
+                    "FROM runs r LEFT JOIN handovers h ON h.run_id = r.run_id ORDER BY r.run_id DESC")
+    for r in out:
+        r["handover"] = {"status": r.pop("import_status"), "tasks_sent": r.pop("tasks_sent")} \
+            if r.get("import_status") else None
+    return out
 
 
 MONEY_CASES = ("negative_client_balance", "client_balance_mismatch", "deposit_mismatch", "unprotected_deposit")

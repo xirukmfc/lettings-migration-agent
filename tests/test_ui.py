@@ -315,3 +315,11 @@ def test_mapping_shows_each_column_with_its_conversion_and_what_was_not_taken(sc
     assert next(x for x in ll["matched"] if x["target"] == "landlords.kind")["becomes"] == "person"
     with pytest.raises(urllib.error.HTTPError):                    # a document has no mapping
         get(url + "/api/run/run-0001/mapping/" + files["notes/handover_email.txt"])
+
+
+def test_runs_list_says_state_import_and_what_waits(screen):
+    url, _ = screen
+    runs = {r["run_id"]: r for r in get(url + "/api/runs")["runs"]}
+    a, b = runs["run-0001"], runs["run-0002"]
+    assert a["handover"]["status"] == "sent" and a["needs_review"] > 0 and "cost_nanos" in a
+    assert b["status"] == "stopped" and b["handover"] is None and b["stop_reason"]

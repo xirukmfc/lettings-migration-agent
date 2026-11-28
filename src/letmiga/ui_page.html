@@ -52,18 +52,20 @@
   nav.nav a:hover { background: var(--hover); }
   nav.nav a[aria-current="page"] { background: #EEEEEF; }
   nav.nav .count { margin-left: auto; font-size: 12px; font-weight: 500; color: var(--faint); font-variant-numeric: tabular-nums; }
+  nav.nav a.back { color: var(--soft); font-size: 13.5px; height: 32px; }
+  nav.nav a.back:hover { color: var(--ink); }
+  nav.nav .grp.current { padding-top: 10px; }
+  nav.nav .here { font-size: 13px !important; color: var(--ink) !important; font-weight: 600; }
+  nav.nav .grp.current + .grp { border-top: 0; margin-top: 2px; padding-top: 0; }
+  nav.nav .here { font-size: 12px; color: var(--soft); padding: 0 11px 6px; white-space: nowrap; overflow: hidden;
+                  text-overflow: ellipsis; }
+  nav.nav .here .mono { font-size: 12px; color: var(--ink-2); }
   nav.nav .count.warn { color: var(--yel-ink); background: var(--yel-bg); border: 1px solid var(--yel-line);
                         padding: 0 6px; border-radius: 6px; line-height: 18px; }
   .side-empty { color: var(--faint); font-size: 13px; padding: 4px 11px; }
 
   .side-foot { border-top: 1px solid var(--line); padding: 14px 12px 16px; }
   .side-foot label { display: block; font-size: 12px; color: var(--soft); padding: 0 4px 7px; }
-  .picker { position: relative; }
-  .picker select { appearance: none; -webkit-appearance: none; width: 100%; height: 40px; padding: 0 32px 0 12px;
-                   border-radius: 9px; border: 1px solid var(--blue-line); background: var(--blue-bg); color: var(--blue-ink);
-                   font: 600 14px var(--sans); cursor: pointer; }
-  .picker svg { position: absolute; top: 12px; pointer-events: none; color: var(--blue-ink); }
-  .picker svg.chev { right: 12px; }
   .side-foot #stop { width: 100%; justify-content: center; margin-top: 10px; }
 
   .col { min-width: 0; }
@@ -228,8 +230,6 @@
     </div>
     <nav class="nav" id="nav" aria-label="Run sections"></nav>
     <div class="side-foot">
-      <label for="run">Run</label>
-      <div class="picker" id="picker"><select id="run" aria-label="Run"></select></div>
       <button id="stop" class="btn danger" aria-pressed="false"
         title="Stops every run at once: cancels model calls, forbids writes and the import. Stays on until released.">Stop everything</button>
     </div>
@@ -369,7 +369,7 @@ let S = {timer: null, lastKey: null, canImport: false, kill: false};
 
 function route() {
   const parts = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
-  if (parts[0] !== "run" || !parts[1]) return {run: null, view: "overview"};
+  if (parts[0] !== "run" || !parts[1]) return {run: null, view: "runs", a: parts[1]};
   return {run: parts[1], view: parts[2] || "overview", a: parts[3], b: parts[4]};
 }
 const link = (run, ...rest) => "#/run/" + [run, ...rest].map(enc).join("/");
@@ -399,23 +399,62 @@ $("stop").addEventListener("click", async () => {
 });
 
 // ---- sidebar -------------------------------------------------------------------------------
-$("run").addEventListener("change", (e) => { location.hash = link(e.target.value); });
 function drawSide(runs, current, view, s) {
-  const sel = $("run");
-  put(sel, runs.length ? runs.map(r => h("option", {value: r.run_id, selected: r.run_id === current}, r.run_id + " · " + (folderOf(r) || r.status)))
-    : h("option", {value: ""}, "No runs yet"));
-  sel.disabled = !runs.length;
-  if (!$("picker").querySelector("svg")) $("picker").append(icon("chev", "chev"));
-  if (!current || !s) { put($("nav")); return; }
+  // Two levels: the list of runs, then one run with its own sections and a way back
+  if (!current || !s) {
+    put($("nav"), h("div", {class: "grp"}, h("a", {href: "#/runs", "aria-current": "page"},
+      icon("run"), "Runs", h("span", {class: "count"}, nf(runs.length)))));
+    return;
+  }
+  const all = h("div", {class: "grp"}, h("a", {href: "#/runs", class: "back"}, icon("back"), "All runs"));
   const review = s.conservation ? s.conservation.flagged : 0;
   const groups = [
     [["overview", ""], ["files", s.files.length], ["records", review ? [review, "warn"] : ""], ["cases", total(s.cases)]],
     [["money", ""], ["calls", s.calls.length], ["journal", total(s.decisions)]],
   ];
   const on = (k) => view === k || (view === "case" && k === "cases") || (view === "record" && k === "records");
-  put($("nav"), groups.map(g => h("div", {class: "grp"}, g.map(([k, c]) => h("a", {href: link(current, k), "aria-current": on(k) ? "page" : null},
+  put($("nav"), all, h("div", {class: "grp current"}, h("div", {class: "here", title: s.run.source_folder},
+      h("span", {class: "mono"}, current), " · ", folderOf(s.run))),
+    groups.map(g => h("div", {class: "grp"}, g.map(([k, c]) => h("a", {href: link(current, k), "aria-current": on(k) ? "page" : null},
     icon(k), VIEW_TITLE[k], c === "" ? null : Array.isArray(c)
       ? h("span", {class: "count " + c[1], title: c[0] + " need review"}, nf(c[0])) : h("span", {class: "count"}, nf(c)))))));
+}
+
+// ---- runs list -----------------------------------------------------------------------------
+const RUN_GROUPS = [["all", "All"], ["running", "Running"], ["ready", "Ready to import"], ["imported", "Imported"],
+  ["stopped", "Stopped"], ["import_problem", "Import problem"]];
+function runGroup(r) {
+  const [c] = runState({run: r, handover: r.handover});
+  return {running: "running", proposed: "ready", partial: "imported", done: "imported",
+          blocked: "import_problem", bad: "import_problem"}[c] || "stopped";
+}
+function drawRuns(runs, filter) {
+  const q = (S.runQuery || "").toLowerCase();
+  const shown = runs.filter(r => (filter === "all" || runGroup(r) === filter)
+    && (!q || (r.run_id + " " + folderOf(r)).toLowerCase().includes(q)));
+  put($("title"), h("div", {class: "sub", style: "margin-top:0"}, h("h1", {}, "Runs"),
+    h("span", {class: "meta"}, nf(runs.length) + " runs")));
+  put($("actions"));
+  put($("main"),
+    h("div", {class: "toolbar"},
+      h("div", {class: "seg", role: "group", "aria-label": "Status"}, RUN_GROUPS.map(([k, l]) => {
+        const n = k === "all" ? runs.length : runs.filter(r => runGroup(r) === k).length;
+        return k !== "all" && !n ? null : h("button", {"aria-pressed": filter === k ? "true" : "false",
+          onclick: () => { location.hash = "#/runs/" + k; }}, l, h("span", {class: "count"}, n)); })),
+      h("span", {class: "grow"}),
+      h("label", {class: "search"}, icon("search"), h("input", {type: "search", placeholder: "Search runs", value: S.runQuery || "",
+        "aria-label": "Search runs", oninput: (e) => { S.runQuery = e.target.value; drawRuns(runs, filter);
+          const i = $("main").querySelector("input[type=search]"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }}))),
+    shown.length ? grid(["Run", "Folder", "Status", "Started", ["Needs review", "r"], ["Cost", "r"]],
+      shown.map(r => { const [c, label] = runState({run: r, handover: r.handover});
+        return clickRow(() => { location.hash = link(r.run_id); },
+          h("td", {class: "id"}, r.run_id), h("td", {title: r.source_folder}, folderOf(r)),
+          h("td", {title: r.stop_reason && r.status !== "done" ? r.stop_reason : null},
+            pill(c, r.status === "running" ? "Running · " + (r.phase || "start") : label)),
+          h("td", {class: "muted"}, when(r.started_at)),
+          h("td", {class: "r"}, r.needs_review ? h("span", {style: "color:var(--yel-ink);font-weight:600"}, nf(r.needs_review)) : "—"),
+          h("td", {class: "r"}, dollars(r.cost_nanos))); }), null, "tight")
+      : h("p", {class: "empty"}, runs.length ? "No runs match." : "Drop a handover folder into inbox/ and its run appears here."));
 }
 
 // ---- overview ------------------------------------------------------------------------------
@@ -528,7 +567,8 @@ function drawOverview(s, o) {
       h("div", {}, sec("Ready to import"),
         staged ? grid(["State", ["Records", "r"]], ["clean", "review", "merged", "created"]
             .map(k => h("tr", {}, h("td", {}, pill(k, STATE_LABEL[k])), h("td", {class: "r"}, nf(sum(k))))))
-          : callout("grey", "Nothing staged: the run stopped before writing."))),
+          : callout("grey", run.status === "running" ? "Not written yet: the run is still going."
+              : "Nothing staged: the run stopped before writing."))),
     sec("Money"), moneyStrip(s.gate), moneyCases(run.run_id, o.money_cases || []),
     s.attempts.length ? [sec("Ignored instructions"),
       grid(["Quote", "File", "Asks to"], s.attempts.map(a => h("tr", {}, h("td", {}, h("q", {}, a.quote)),
@@ -777,7 +817,14 @@ async function tick(force) {
   try {
     const r = route(), list = await get("/api/runs");
     drawSwitch(list.kill); S.canImport = !!list.can_import; S.kill = !!list.kill;
-    const run = r.run || (list.runs[0] && list.runs[0].run_id);
+    if (r.view === "runs") {   // the list of every run
+      drawSide(list.runs, null, "runs", null);
+      put($("drawer"));
+      drawRuns(list.runs, r.a || "all");
+      S.timer = setTimeout(tick, list.runs.some(x => x.status === "running") ? 1500 : 4000);
+      return;
+    }
+    const run = r.run;
     let s = null, running = false;
     if (run) { s = await get("/api/run/" + enc(run)); running = s.run && s.run.status === "running"; }
     drawSide(list.runs, run, r.view, s && s.run ? s : null);
