@@ -229,3 +229,65 @@ def test_merging_does_not_change_any_amount(generated):
                  ("balances", "closing_balance")]:
         assert con.execute(f"SELECT SUM({f}) FROM norm_{t}").fetchone() == \
                con.execute(f"SELECT SUM({f}) FROM stg_{t}").fetchone(), t
+
+
+# --- SPEC §11 #2: look alike, nothing shows they are one person ------------------------
+
+from letmiga.checks import similar_landlords, surname  # noqa: E402
+
+
+@pytest.mark.parametrize("name,out", [
+    ("Graham Ward", "ward"), ("graham  WARD", "ward"), ("Graham Ward Jr.", "ward"), ("G. Ward Snr", "ward"),
+    ("Ward", None), ("", None), (None, None),
+])
+def test_surname(name, out):
+    assert surname(name) == out
+
+
+def test_same_surname_and_postcode_without_keys_is_a_keep_separate_case():
+    a = L("L-45", full_name="Graham Ward", postcode="LE3 3RQ", email="g@x.org", bank_key="87-29-33 95067863")
+    b = L("L-46", full_name="Graham Ward", postcode="le33rq", email="g@x.net", bank_key="01-66-97 42211805")
+    [f] = similar_landlords([a, b], [])
+    assert f.case_type == "similar_landlords" and f.records == ["landlords:L-45", "landlords:L-46"]
+    assert f.strong_keys == [] and f.conflicts == ["different bank_key", "different email"]
+
+
+@pytest.mark.parametrize("b", [
+    L("L-2", full_name="Ann Ward", postcode="BS1 1AB"),             # other postcode
+    L("L-2", full_name="Ann Lee", postcode="BS1 1AA"),              # other surname
+    L("L-2", full_name="Ward", postcode="BS1 1AA"),                 # no surname to compare
+    L("L-2", full_name="Ann Ward", postcode=None),                  # no postcode
+    L("L-2", kind="company", full_name="Ward Ltd", postcode="BS1 1AA"),
+])
+def test_no_similar_case_without_both_signals(b):
+    assert similar_landlords([L("L-1", full_name="Tom Ward", postcode="BS1 1AA"), b], []) == []
+
+
+def test_pairs_already_in_a_duplicate_case_are_not_opened_again():
+    a = L("L-1", full_name="P. Barnes", postcode="BS34 6EZ", email="p@x.org")
+    b = L("L-2", full_name="Priya H Barnes", postcode="BS34 6EZ", email="P@x.org")
+    dupes = duplicate_landlords([a, b])
+    assert len(dupes) == 1 and similar_landlords([a, b], dupes) == []
+
+
+def test_keep_separate_rule():
+    assert rules.keep_separate([]).apply
+    d = rules.keep_separate(["email"])
+    assert not d.apply and "share email" in d.reason
+
+
+def test_keep_separate_end_to_end_changes_nothing(tmp_path):
+    files = {"l.csv": "Ref,Name,Postcode,Email\nL1,Graham Ward,LE3 3RQ,g@x.org\nL2,Graham Ward,LE33RQ,g@x.net\n"}
+    maps = {"l.csv": {"file_kind": "landlords", "mappings": [
+        M("Ref", "landlords.id"), M("Name", "landlords.full_name"), M("Postcode", "landlords.postcode"),
+        M("Email", "landlords.email")]}} | {k: MAPS[k] for k in ("e.csv", "b.csv")}
+    files |= {"e.csv": "Ref,Date,Owner,Amount\nE1,01/05/2026,L1,1.00\n", "b.csv": "Date,Balance\n01/05/2026,1.00\n"}
+    for n, t in files.items():
+        (tmp_path / n).write_text(t)
+    con = db.connect(":memory:")
+    res = orchestrator.run_folder(con, tmp_path, NOW, lambda name, h, s: maps.get(name))
+    assert res.status == "done" and res.cases == [("C-0001", "similar_landlords", "no_action")]
+    assert tuple(con.execute("SELECT action, outcome FROM proposals").fetchone()) == ("keep_separate", "accepted")
+    assert con.execute("SELECT COUNT(*) FROM journal").fetchone()[0] == 0
+    assert [tuple(r) for r in con.execute("SELECT id, review_status FROM stg_landlords ORDER BY id")] \
+        == [("L1", "clean"), ("L2", "clean")]

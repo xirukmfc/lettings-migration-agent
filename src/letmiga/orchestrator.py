@@ -183,14 +183,20 @@ def decide(con: sqlite3.Connection, run_id: str, proposals: list[Proposal], now:
         f, body = p.case.finding, p.body
         if body["action"] == "merge":
             d = rules.merge(body["records"], f.strong_keys, f.conflicts)
+        elif body["action"] == "keep_separate":
+            d = rules.keep_separate(f.strong_keys)
         else:
             d = rules.Decision(False, "SPEC §7", f"action {body['action']!r} has no rule yet")
         if p.problems:  # a failed code check always flags; the reason keeps the rule's own words too
             reasons = p.problems + ([d.reason] if not d.apply else [])
             d = rules.Decision(False, "SPEC §6 code checks", "; ".join(reasons))
-        if d.apply:
+        if not d.apply:
+            outcome, status = "flagged", "flagged"
+        elif body["action"] == "merge":
             journal.merge(con, run_id, p.case.case_id, body["records"], body["survivor"], "code", d.rule, now)
-        outcome, status = ("applied", "applied") if d.apply else ("flagged", "flagged")
+            outcome, status = "applied", "applied"
+        else:  # keep_separate: a decision with no change to any record
+            outcome, status = "accepted", "no_action"
         con.execute("UPDATE proposals SET outcome = ?, rule_applied = ? WHERE run_id = ? AND proposal_id = ?",
                     (outcome, f"{d.rule}: {d.reason}", run_id, p.proposal_id))
         con.execute("UPDATE cases SET status = ? WHERE run_id = ? AND case_id = ?", (status, run_id, p.case.case_id))

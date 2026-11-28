@@ -15,7 +15,19 @@ def choose_survivor(records: list[str], links: dict[str, int]) -> str:
 
 
 def rules_identity(f: Finding, links: dict[str, int]) -> dict:
-    """Stand-in for the Identity agent on a duplicate case (SPEC §6 Identity response)."""
+    """Stand-in for the Identity agent (SPEC §6 Identity response)."""
+    if f.case_type == "similar_landlords":
+        return {
+            "action": "keep_separate",
+            "records": f.records,
+            "survivor": None,
+            "changes": [],
+            "rationale": "same surname and postcode, but no strong key shared"
+                         + (("; " + "; ".join(f.conflicts)) if f.conflicts else ""),
+            "evidence": [{"kind": e.kind, "ref": e.ref, "supports": "against"} for e in f.evidence],
+            "confidence": "high",
+            "missing": None,
+        }
     return {
         "action": "merge",
         "records": f.records,

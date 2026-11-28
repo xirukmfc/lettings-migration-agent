@@ -31,6 +31,16 @@ def merge(records: list[str], strong_keys: list[str], conflicts: list[str]) -> D
     return Decision(True, rule, "same " + ", ".join(shared))
 
 
+def keep_separate(strong_keys: list[str]) -> Decision:
+    """SPEC §7 Merge, other side: without a strong key, records are not merged.
+    Keeping apart records that do share a strong key goes against the rule: a human looks."""
+    rule = "SPEC §7 Merge"
+    shared = sorted(set(strong_keys) & STRONG_KEYS)
+    if shared:
+        return Decision(False, rule, "asked to keep separate, but they share " + ", ".join(shared))
+    return Decision(True, rule, "no strong key matches: kept separate")
+
+
 def identity_problems(body: dict, finding) -> list[str]:
     """SPEC §6 Identity code checks that do not depend on the action's rule.
     Every evidence ref must be one the case really has; low confidence becomes a flag."""
