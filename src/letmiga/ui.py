@@ -44,6 +44,36 @@ def runs(con) -> list[dict]:
                      "ORDER BY run_id DESC")
 
 
+MONEY_CASES = ("negative_client_balance", "client_balance_mismatch", "deposit_mismatch", "unprotected_deposit")
+
+
+def _who(con, run_id: str, ref: str) -> str:
+    table, rid = ref.split(":", 1)
+    if table in ("landlords", "client_balances"):
+        r = one(con, "SELECT full_name FROM norm_landlords WHERE run_id = ? AND id = ?", (run_id, rid))
+        return f"{r['full_name']} ({rid})" if r else rid
+    return f"{ {'tenancies': 'tenancy', 'deposits': 'deposit'}.get(table, table)} {rid}"
+
+
+def money_cases(con, run_id: str) -> list[dict]:
+    """One row per client money case: who it is about and the amounts its evidence names."""
+    import re
+    out = []
+    for c in rows(con, f"SELECT case_id, case_type, status FROM cases WHERE run_id = ? AND case_type IN "
+                       f"({', '.join('?' * len(MONEY_CASES))}) ORDER BY case_id", (run_id, *MONEY_CASES)):
+        ev = rows(con, "SELECT ref, summary FROM evidence WHERE run_id = ? AND case_id = ? ORDER BY evidence_id",
+                  (run_id, c["case_id"]))
+        figures = []
+        for e in ev:
+            m = re.match(r"\s*([^\d-]*?)\s*(-?\d+)p\b", e["summary"] or "")
+            if m:
+                figures.append({"label": m.group(1).strip(" :,") or "amount", "pence": int(m.group(2))})
+        note = (ev[0]["summary"] or "").split(",")[-1].strip() if ev else None   # e.g. "no registration number"
+        out.append(c | {"who": _who(con, run_id, ev[0]["ref"]) if ev else "", "figures": figures,
+                        "note": note if c["case_type"] == "unprotected_deposit" else None})
+    return out
+
+
 def flagged_clients(con, run_id: str, three: dict | None) -> dict:
     """SPEC §7 Client balance / Three-way: for each landlord the money check names, who it is and
     the figures behind it, so the screen can say it in words."""
@@ -184,6 +214,10 @@ def overview(con, run_id: str) -> dict:
     (linked,) = con.execute("SELECT COUNT(*) FROM our_links WHERE run_id = ?", (run_id,)).fetchone()
     out["ours"] = {"linked": linked} | {k: found.pop(k, 0) for k in
                                         ("in_ours", "differs_from_ours", "ours_duplicate", "maybe_in_ours")}
+    # Client money cases get their own table under the money check, one row each, with the figures
+    for k in MONEY_CASES:
+        found.pop(k, None)
+    out["money_cases"] = money_cases(con, run_id)
     for t in schema.TABLES:
         st = dict(con.execute(f"SELECT review_status, COUNT(*) FROM stg_{t} WHERE run_id = ? GROUP BY 1",
                               (run_id,)).fetchall())

@@ -264,3 +264,13 @@ def test_money_names_the_flagged_clients_with_their_figures(screen):
     c = get(url + "/api/run/run-0001")["gate"]["clients"]
     assert c["L-001"]["name"] and c["L-001"]["ledger_pence"] < 0            # overdrawn
     assert c["L-002"]["report_pence"] != c["L-002"]["ledger_pence"]         # old report differs
+
+
+def test_client_money_cases_have_their_own_rows_with_amounts(screen):
+    url, _ = screen
+    o = get(url + "/api/run/run-0001/overview")
+    kinds = {c["case_type"] for c in o["money_cases"]}
+    assert {"negative_client_balance", "client_balance_mismatch", "deposit_mismatch", "unprotected_deposit"} <= kinds
+    assert not kinds & set(o["found"])                                       # not listed twice
+    neg = next(c for c in o["money_cases"] if c["case_type"] == "negative_client_balance")
+    assert "L-001" in neg["who"] and neg["figures"][0]["pence"] < 0

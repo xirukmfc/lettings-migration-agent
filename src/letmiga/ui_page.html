@@ -421,23 +421,35 @@ function notes(s) {
       : "Verifier undid " + v.reverted.length + " of " + v.checked.length + " changes (" + v.reverted.join(", ") + "); they wait for a person.") : null];
 }
 
-const who = (g, i) => ((g.clients || {})[i] || {}).name ? g.clients[i].name + " (" + i + ")" : i;
+// Client money cases, one row each: what, about whom, the amounts, and what it means.
+const MONEY_MEANS = {
+  negative_client_balance: "paid out more than came in: other clients' money covered the gap",
+  client_balance_mismatch: "the old system showed the client a different amount",
+  deposit_mismatch: "the tenancy says one amount, the deposit file and the bank another",
+  unprotected_deposit: "held without a scheme registration",
+};
+function moneyCases(run, cases) {
+  if (!cases.length) return null;
+  return h("div", {style: "margin-top:14px"}, grid(["Problem", "About", "Amounts"], cases.map(c =>
+    clickRow(() => { location.hash = link(run, "case", c.case_id); },
+      h("td", {}, LABEL[c.case_type] || c.case_type, h("div", {class: "muted"}, MONEY_MEANS[c.case_type] || "")),
+      h("td", {}, c.who),
+      h("td", {class: "num"}, c.figures.map(f => h("div", {}, h("span", {class: "muted"}, f.label + " "), pounds(f.pence))),
+        c.note ? h("div", {class: "muted"}, c.note) : null)))));
+}
 
 function moneyStrip(g) {
   if (!g) return h("p", {class: "empty"}, "Money gate has not run yet.");
   const d = g.difference_pence, t = g.details && g.details.three_way, m = g.details && g.details.money_agent;
   const why = [g.verdict === "blocked" ? "Cannot reconcile: " + g.details.blocked_by.join("; ") : null,
     m && m.answer ? m.answer.explanation + (m.check && m.check.explains_all ? " (sum checked by code)" : "") : null,
-    ...(t ? t.negative_clients : []).map(i => [h("b", {}, who(g, i)), " is overdrawn: " + pounds((g.clients[i] || {}).ledger_pence)
-      + ". More was paid out for this landlord than came in, so other clients' money covered the gap."]),
-    ...(t ? t.report_differs : []).map(i => [h("b", {}, who(g, i)), ": the old system's client report says "
-      + pounds((g.clients[i] || {}).report_pence) + ", the ledger gives " + pounds((g.clients[i] || {}).ledger_pence) + "."])]
-    .filter(Boolean);
-  return h("div", {class: "kpis", style: "grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 2fr)"},
+    ].filter(Boolean);
+  return [h("div", {class: "kpis", style: "--n:3"},
     kpi("Ledger" + (g.as_of ? " · " + g.as_of : ""), pounds(g.ledger_pence)),
     kpi("Bank", pounds(g.bank_pence)),
-    kpi("Difference", pounds(d), null, d === 0 ? "good" : "bad"),
-    h("div", {class: "kpi say"}, pill(g.verdict, g.verdict), why.map(x => h("div", {style: "margin-top:6px"}, x))));
+    h("div", {class: "kpi"}, h("span", {class: "lab"}, "Difference"),
+      h("b", {class: d === 0 ? "good" : "bad"}, pounds(d), " ", pill(g.verdict, g.verdict)))),
+    why.map(x => h("p", {class: "muted", style: "margin:10px 2px 0"}, x))];
 }
 
 // SPEC §9 Our existing data: rows at the top of "Found in the export", after the label "Our database:"
@@ -483,7 +495,7 @@ function drawOverview(s, o) {
       : null,
     h("div", {style: "margin-top:14px"}, kpis(5,
       kpi("Rows in", nf(rowsIn)),
-      kpi("Problems found", nf(found.reduce((a, [, n]) => a + n, 0) + ourDoubts)),
+      kpi("Problems found", nf(found.reduce((a, [, n]) => a + n, 0) + ourDoubts + (o.money_cases || []).length)),
       kpi("Needs review", nf(review), null, review ? "warn" : null),
       kpi("Changes written", nf(total(s.decisions))),
       kpi("Cost", dollars(s.cost_nanos)))),
@@ -499,7 +511,7 @@ function drawOverview(s, o) {
         staged ? grid(["State", ["Records", "r"]], ["clean", "review", "merged", "created"]
             .map(k => h("tr", {}, h("td", {}, pill(k, STATE_LABEL[k])), h("td", {class: "r"}, nf(sum(k))))))
           : callout("grey", "Nothing staged: the run stopped before writing."))),
-    sec("Money"), moneyStrip(s.gate),
+    sec("Money"), moneyStrip(s.gate), moneyCases(run.run_id, o.money_cases || []),
     s.attempts.length ? [sec("Ignored instructions"),
       grid(["Quote", "File", "Asks to"], s.attempts.map(a => h("tr", {}, h("td", {}, h("q", {}, a.quote)),
         h("td", {class: "id"}, a.file), h("td", {class: "why"}, a.asks))))] : null);
