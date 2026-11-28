@@ -10,3 +10,12 @@ Status: in progress. `SPEC.md` is the source of truth.
 uv sync
 cp .env.example .env   # fill in one LLM key
 ```
+
+## Run
+
+```
+uv run python -m letmiga.generator --format format1 --out generated
+uv run letmiga run generated/format1/handover_A
+```
+
+The run database is `state/letmiga.db`.

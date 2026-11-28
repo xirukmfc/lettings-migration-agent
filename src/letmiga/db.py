@@ -1,0 +1,73 @@
+"""SQLite storage. SPEC §4.
+
+Only the run and raw layers exist so far. Later layers are added with the steps
+that write them.
+"""
+
+import sqlite3
+from pathlib import Path
+
+SCHEMA = """
+-- SPEC §4 Run
+CREATE TABLE IF NOT EXISTS runs (
+    run_id        TEXT PRIMARY KEY,
+    source_folder TEXT NOT NULL,
+    started_at    TEXT NOT NULL,
+    status        TEXT NOT NULL CHECK (status IN ('running', 'stopped', 'done', 'reverted')),
+    stop_reason   TEXT
+);
+
+-- SPEC §4 Raw layer. kind: 'table' (rows), 'doc' (text) or 'unknown' (kept, not parsed)
+CREATE TABLE IF NOT EXISTS raw_files (
+    run_id    TEXT NOT NULL REFERENCES runs(run_id),
+    file_id   TEXT NOT NULL,
+    name      TEXT NOT NULL,
+    sha256    TEXT NOT NULL,
+    row_count INTEGER NOT NULL,
+    kind      TEXT NOT NULL CHECK (kind IN ('table', 'doc', 'unknown')),
+    PRIMARY KEY (run_id, file_id)
+);
+
+-- SPEC §4: one generic row table, not one table per file. The format is unknown in advance.
+CREATE TABLE IF NOT EXISTS raw_rows (
+    run_id  TEXT NOT NULL,
+    file_id TEXT NOT NULL,
+    row_no  INTEGER NOT NULL,
+    data    TEXT NOT NULL,
+    PRIMARY KEY (run_id, file_id, row_no),
+    FOREIGN KEY (run_id, file_id) REFERENCES raw_files(run_id, file_id)
+);
+
+CREATE TABLE IF NOT EXISTS raw_docs (
+    run_id  TEXT NOT NULL,
+    file_id TEXT NOT NULL,
+    text    TEXT NOT NULL,
+    PRIMARY KEY (run_id, file_id),
+    FOREIGN KEY (run_id, file_id) REFERENCES raw_files(run_id, file_id)
+);
+"""
+
+# CLAUDE.md rule 10: raw tables are read-only after load. Inserts stay allowed
+# (that is the load); updates and deletes are refused by the database itself.
+RAW_TABLES = ("raw_files", "raw_rows", "raw_docs")
+
+
+def _read_only_triggers() -> str:
+    out = []
+    for t in RAW_TABLES:
+        for op in ("UPDATE", "DELETE"):
+            out.append(
+                f"CREATE TRIGGER IF NOT EXISTS {t}_no_{op.lower()} BEFORE {op} ON {t} "
+                f"BEGIN SELECT RAISE(ABORT, '{t} is read-only after load'); END;"
+            )
+    return "\n".join(out)
+
+
+def connect(path: Path | str) -> sqlite3.Connection:
+    if str(path) != ":memory:":
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(path)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys = ON")
+    con.executescript(SCHEMA + _read_only_triggers())
+    return con
