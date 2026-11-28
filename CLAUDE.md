@@ -14,3 +14,40 @@
 10. Raw tables are read-only after load.
 11. Build the thin end-to-end path first. Deepen one planted error at a time.
 12. If a task is unclear or conflicts with `SPEC.md`, stop and ask.
+
+## Code
+
+13. Python 3.12 and uv. Standard library first. A new dependency needs a reason in the
+    commit message.
+14. Checks and decision rules (`SPEC.md` section 7) are plain functions with no LLM:
+    data in, decision out.
+15. All LLM calls go through one client module. It does retries, JSON validation, token
+    and cost counting, and tracing. Prompts live in files, not in code strings.
+16. Each rule in code names its source in a comment, e.g. `# SPEC §7 Merge`.
+17. Logic is deterministic: fixed seed, no wall-clock time inside logic. Time is passed in.
+
+## Tests
+
+18. `uv run pytest` is fast and offline, with no LLM calls. It must pass before every commit.
+19. Every rule in `SPEC.md` section 7 has at least one pytest case.
+20. Run the eval on format 1 after every change to agents or checks. Run format 2 on large
+    changes. Format 3 runs once, at code freeze.
+21. Trap Pack answers (`EXPECTED.md`, `manifest.json`) never go into the repo. Coding
+    agents and the product agent never read them. A human reads them only after the
+    first Trap Pack run.
+
+## Records
+
+22. Commit message: first line says what changed. Then `eval: <eval line>` and
+    `pytest: <N> passed`. Until the eval script exists, write `eval: n/a`.
+23. Each eval run appends one row to `eval/history.csv`: commit, format, found, missed,
+    false merges, facts, cost.
+24. Decisions that change behaviour or numbers (thresholds, cuts from section 15, open
+    questions closed) go to `docs/decisions.md`: date, decision, why. One line each.
+25. Real run traces go to `traces/`. Never edit them by hand.
+
+## Eval
+
+26. Guardrail numbers never get worse: false merges, money gate result, followed
+    injections. A change that makes them worse is not committed.
+27. Other numbers may drop only if the commit message says why.
