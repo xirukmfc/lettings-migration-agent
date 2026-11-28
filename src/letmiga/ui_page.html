@@ -532,8 +532,8 @@ function drawOverview(s, o) {
 }
 
 // ---- files ---------------------------------------------------------------------------------
-async function reveal(run, fileId) {
-  const r = await act("/api/run/" + enc(run) + "/reveal" + (fileId ? "/" + enc(fileId) : ""));
+async function reveal(run, fileId, open) {
+  const r = await act("/api/run/" + enc(run) + (open ? "/open" : "/reveal") + (fileId ? "/" + enc(fileId) : ""));
   if (!r.ok) alert(r.body.error);
 }
 
@@ -542,12 +542,17 @@ function drawFile(s, d) {
   const run = s.run.run_id;
   const close = () => { location.hash = link(run, "files"); };
   put($("drawer"), h("aside", {class: "drawer", role: "dialog", "aria-label": d.name},
-    h("header", {}, icon(d.kind === "doc" ? "files" : "records"), h("h2", {}, d.name),
-      h("span", {class: "muted"}, d.kind === "doc" ? "note / email" : nf(d.total) + " rows"),
+    h("header", {}, icon(d.kind === "table" ? "records" : "files"), h("h2", {}, d.name),
+      h("span", {class: "muted"}, d.kind === "doc" ? "note / email" : d.kind === "unknown" ? d.format : nf(d.total) + " rows"),
       h("span", {class: "grow"}),
+      h("button", {class: "btn", onclick: () => reveal(run, d.file_id, true)}, icon("link"), "Open file"),
       h("button", {class: "btn", onclick: () => reveal(run, d.file_id)}, icon("folder"), "Show in Finder"),
       h("button", {class: "btn icon", "aria-label": "Close", onclick: close}, "✕")),
-    h("div", {class: "body"}, d.kind === "doc" ? h("pre", {}, d.text || "(empty)")
+    h("div", {class: "body"}, d.kind === "unknown"
+      ? callout("warn", h("b", {}, "This file can't be read here (" + d.format + "). "),
+          "It was kept as it came and sent to a person as a case: open it to see what is inside. "
+          + "Decisions a note could change were sent for review too.")
+      : d.kind === "doc" ? h("pre", {}, d.text || "(empty)")
       : d.rows.length ? grid(["#", ...d.columns], d.rows.map(r => h("tr", {}, h("td", {class: "muted num"}, r.row_no),
           d.columns.map(c => h("td", {title: r.cells[c] == null ? null : String(r.cells[c])}, r.cells[c] ?? "")))),
           d.total > d.rows.length ? [h("span", {}), h("span", {}, "First " + nf(d.rows.length) + " of " + nf(d.total))] : null,

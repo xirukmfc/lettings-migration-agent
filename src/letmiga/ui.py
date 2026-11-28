@@ -255,8 +255,8 @@ def files(con, run_id: str) -> list[dict]:
             f |= {"state": state, "tables": tables,
                   "columns": sorted({m["source_field"] for m in fm if m["status"] == "accepted"}),
                   "rejected": [m for m in fm if m["status"] == "rejected"]}
-        else:
-            f |= {"state": "kept, not parsed"}
+        else:   # a format this tool does not read (PDF, Word, images...): kept as it came, sent to a person
+            f |= {"state": "not read", "format": Path(f["name"]).suffix.lstrip(".").upper() or "binary"}
         f |= {"problems": n_probs, "problem_sample": probs[:10]}
         out.append(f)
     return out
@@ -271,6 +271,8 @@ def file_content(con, run_id: str, file_id: str, limit: int = 500) -> dict | Non
     if f["kind"] == "doc":
         d = one(con, "SELECT text FROM raw_docs WHERE run_id = ? AND file_id = ?", (run_id, file_id))
         return f | {"text": d["text"] if d else ""}
+    if f["kind"] == "unknown":
+        return f | {"format": Path(f["name"]).suffix.lstrip(".").upper() or "binary"}
     out, columns = [], []
     for row_no, data in con.execute("SELECT row_no, data FROM raw_rows WHERE run_id = ? AND file_id = ? "
                                     "ORDER BY row_no LIMIT ?", (run_id, file_id, limit)):
@@ -285,9 +287,9 @@ def file_content(con, run_id: str, file_id: str, limit: int = 500) -> dict | Non
     return f | {"columns": columns, "rows": out, "total": total}
 
 
-def reveal(con, run_id: str, file_id: str | None) -> tuple[bool, str]:
-    """Show the run's folder, or one of its files, in the file manager of this machine. Only paths
-    inside the run's own folder; no shell."""
+def reveal(con, run_id: str, file_id: str | None, open_it: bool = False) -> tuple[bool, str]:
+    """Show the run's folder, or one of its files, in the file manager of this machine; or open the
+    file in its own app (`open_it`). Only paths inside the run's own folder; no shell."""
     import subprocess
     import sys
     run = one(con, "SELECT source_folder FROM runs WHERE run_id = ?", (run_id,))
@@ -304,7 +306,10 @@ def reveal(con, run_id: str, file_id: str | None) -> tuple[bool, str]:
             return False, "the file is outside the run's folder"
     if not target.exists():
         return False, f"{target} is no longer there"
-    if sys.platform == "darwin":
+    if open_it and file_id:
+        cmd = ["open", str(target)] if sys.platform == "darwin" else \
+            ["cmd", "/c", "start", "", str(target)] if sys.platform.startswith("win") else ["xdg-open", str(target)]
+    elif sys.platform == "darwin":
         cmd = ["open", "-R", str(target)] if file_id else ["open", str(target)]
     elif sys.platform.startswith("win"):
         cmd = ["explorer", f"/select,{target}"] if file_id else ["explorer", str(target)]
@@ -477,10 +482,10 @@ def make_handler(db_path: Path, revert_now, import_now=None):
                     return self._json(409, {"error": str(e)})
                 return self._json(200, {"reverted": r.run_id, "changes_removed": r.changes_removed,
                                         "cases_reverted": r.cases_reverted})
-            if len(parts) in (4, 5) and parts[:2] == ["api", "run"] and parts[3] == "reveal":
+            if len(parts) in (4, 5) and parts[:2] == ["api", "run"] and parts[3] in ("reveal", "open"):
                 con = read_only(db_path)
                 try:
-                    ok, said = reveal(con, parts[2], parts[4] if len(parts) == 5 else None)
+                    ok, said = reveal(con, parts[2], parts[4] if len(parts) == 5 else None, parts[3] == "open")
                 finally:
                     con.close()
                 return self._json(200 if ok else 404, {"shown": said} if ok else {"error": said})

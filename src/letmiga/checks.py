@@ -544,26 +544,28 @@ def export_date(con, run_id: str) -> str | None:
 NOTE_SENSITIVE = {"duplicate_landlord", "duplicate_property", "unit_variant", "expired_tenancy"}
 
 
-def unread_documents(con, run_id: str) -> list[str]:
-    return [v for (v,) in con.execute("SELECT value FROM parse_problems WHERE run_id = ? AND error = 'document not read' "
-                                      "ORDER BY file_id", (run_id,))]
+def unread_documents(con, run_id: str) -> list[tuple[str, str]]:
+    """(name, why) of every document the run could not read."""
+    return [(v, "a format this tool does not read: a person should open it" if why == "format not read"
+             else "the Reader gave no usable answer for this document")
+            for v, why in con.execute("SELECT value, source_field FROM parse_problems WHERE run_id = ? "
+                                      "AND error = 'document not read' ORDER BY file_id", (run_id,))]
 
 
-def careful_without(findings: list[Finding], unread: list[str]) -> list[Finding]:
+def careful_without(findings: list[Finding], unread: list[tuple[str, str]]) -> list[Finding]:
     """When a document could not be read, the caution it might have added is missing: every
     decision a note could change goes to a person, with the reason; and the unread document is
     a case of its own, so a person reads it."""
     if not unread:
         return findings
-    why = "not read: " + ", ".join(unread) + "; a note there could change this decision"
+    why = "not read: " + ", ".join(n for n, _ in unread) + "; a note there could change this decision"
     for f in findings:
         if f.case_type in NOTE_SENSITIVE:
             f.details.setdefault("needs_person", []).append(why)
     return findings + [Finding("document_not_read", [f"documents:{name}"], [
-        Evidence("row", f"documents:{name}", "the Reader gave no usable answer for this document")],
-        conflicts=[f"{name} was not read: a person should read it; decisions a note could change were "
-                   "sent for review"])
-        for name in unread]
+        Evidence("row", f"documents:{name}", reason)],
+        conflicts=[f"{name} was not read ({reason}); decisions a note could change were sent for review"])
+        for name, reason in unread]
 
 
 def run(con, run_id: str, registry=None) -> list[Finding]:

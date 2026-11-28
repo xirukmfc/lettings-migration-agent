@@ -181,6 +181,11 @@ def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
         answers = normalize.ask_mapper(con, run_id, mapper)   # model calls: no write is open
         with con:  # SPEC §3 phase 2 writes field_map and norm_* together
             parsed = normalize.write(con, run_id, answers)
+            # A file in a format we do not read is a document not read: a person opens it, and the
+            # decisions a note could change go to a person too (checks.careful_without)
+            con.execute("INSERT INTO parse_problems (run_id, file_id, row_no, source_field, value, error) "
+                        "SELECT run_id, file_id, NULL, 'format not read', name, 'document not read' FROM raw_files "
+                        "WHERE run_id = ? AND kind = 'unknown'", (run_id,))
     except Killed:
         raise
     except Exception as e:

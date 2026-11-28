@@ -38,9 +38,15 @@ def list_files(folder: Path) -> list[Path]:
     )
 
 
-def decode(raw: bytes) -> str | None:
-    """Text of the file, or None when it is binary."""
-    if b"\x00" in raw:
+# Formats this tool does not read (SPEC §16: no PDF parsing). Known by name, so a PDF without a
+# zero byte is never taken for a text and handed to the Reader as noise. Kept as they came.
+NOT_READ = {".pdf", ".doc", ".docx", ".rtf", ".odt", ".xls", ".xlsx", ".ods", ".png", ".jpg", ".jpeg", ".gif",
+            ".heic", ".tif", ".tiff", ".zip", ".msg", ".eml"}
+
+
+def decode(raw: bytes, suffix: str = "") -> str | None:
+    """Text of the file, or None when it is binary or a format that is not read."""
+    if suffix.lower() in NOT_READ or b"\x00" in raw:
         return None
     for enc in ("utf-8-sig", "cp1252"):
         try:
@@ -103,7 +109,7 @@ def load_folder(con: sqlite3.Connection, run_id: str, folder: Path) -> list[Load
         raw = path.read_bytes()
         file_id = f"F-{i:03d}"
         name = path.relative_to(folder).as_posix()
-        text = decode(raw)
+        text = decode(raw, path.suffix)
         table = parse_table(text) if text is not None else None
 
         if table is not None:
