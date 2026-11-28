@@ -297,3 +297,16 @@ def test_one_column_into_two_fields_is_still_fine():
     a["mappings"].append({"source_field": "Ref", "target": "tenancy_tenants.tenant_id", "transform": "none",
                           "confidence": 1})
     assert mapper_role.validate(a) == []
+
+
+def test_rent_without_a_period_gets_a_retry_with_the_reason():
+    a = {"file_kind": "tenancies", "split_by": None, "unmapped_fields": [], "mappings": [
+        {"source_field": "Ref", "target": "tenancies.id", "transform": "none", "confidence": 1},
+        {"source_field": "rent_pw", "target": "tenancies.rent_amount", "transform": "pounds_to_pence", "confidence": 1}]}
+    assert any("nothing says what period" in p for p in mapper_role.validate(a))
+    fixed = a | {"mappings": a["mappings"] + [{"source_field": "rent_pw", "target": "tenancies.rent_monthly",
+                                                 "transform": "weekly_to_monthly", "confidence": 1}]}
+    assert mapper_role.validate(fixed) == []
+    with_freq = a | {"mappings": a["mappings"] + [{"source_field": "Freq", "target": "tenancies.rent_frequency",
+                                                     "transform": "none", "confidence": 1}]}
+    assert mapper_role.validate(with_freq) == []

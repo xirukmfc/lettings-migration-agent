@@ -161,7 +161,8 @@ def test_bad_mappings_are_rejected_and_logged_good_ones_still_load(tmp_path):
         ]}})
     status = [r[0] for r in con.execute("SELECT status FROM field_map ORDER BY rowid")]
     assert status == ["accepted", "accepted", "rejected", "rejected", "rejected", "rejected"]
-    assert len(res.parse.problems) == 4
+    assert len(res.parse.problems) == 5   # 4 rejected mappings + the rent period is unknown
+    assert res.parse.problems[-1].error.startswith("rent period unknown")
     rec = con.execute("SELECT id, rent_amount, rent_monthly FROM norm_tenancies").fetchone()
     assert tuple(rec) == ("T1", 10000, None)
     assert con.execute("SELECT COUNT(*) FROM norm_tenants").fetchone()[0] == 0

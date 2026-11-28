@@ -145,7 +145,8 @@ def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
     run_ref["id"] = run_id
     if llm is not None:  # each model task is recorded the moment it ends: live tool calls and cost
         def on_call(c):
-            save_calls(con, run_id, [c])
+            with db_lock():
+                save_calls(con, run_id, [c])
             if progress:
                 progress(f"  {c.role:<8} {c.model:<16} {'ok' if c.ok else 'FAILED: ' + str(c.error)[:80]}"
                          f"  ({c.steps} steps, {len(c.tool_calls)} tool calls, ${c.cost_nanos / 1e9:.4f})")
@@ -396,32 +397,55 @@ class Asked:
     model: str | None
 
 
+def db_lock():
+    from .db import LOCK
+    return LOCK
+
+
+def ask_identity(identity, c: OpenCase) -> Asked:
+    """One case to the Identity agent. Runs in a worker thread; reads only."""
+    from .llm import LLMError
+    f = c.finding
+    model = ":".join(identity.client.model_for("identity"))
+    try:
+        body, seen = identity.propose(f)
+    except LLMError as e:  # SPEC §5: no usable answer after the one retry -> the case is flagged
+        body = {"action": "flag", "records": f.records, "survivor": None, "changes": [],
+                "rationale": f"the Identity agent gave no usable answer: {e}", "evidence": [],
+                "confidence": "low", "missing": None}
+        return Asked(c, body, [], "identity", model)
+    return Asked(c, body, rules.identity_problems(body, f, known=seen), "identity", model)
+
+
 def ask_proposals(con: sqlite3.Connection, run_id: str, cases: list[OpenCase], identity=None) -> list[Asked]:
     """Phase 4, first half: one proposal per case, from the Identity agent when there is one,
-    else from the code stand-in. Reads only: no write is open while the model works."""
-    from .llm import LLMError
-    out = []
+    else from the code stand-in. Reads only: no write is open while the model works. Cases are
+    independent, so the agent's cases run a few at a time (config [parallel] identity); the
+    answers keep the case order, so ids and the journal do not depend on timing."""
+    from concurrent.futures import ThreadPoolExecutor
+    out: dict[str, Asked] = {}
     links: dict[str, dict[str, int]] = {}
+    for_agent = [c for c in cases if identity is not None and c.finding.case_type not in NOT_FOR_IDENTITY]
     for c in cases:
-        f = c.finding
-        if identity is not None and f.case_type not in NOT_FOR_IDENTITY:
-            model = ":".join(identity.client.model_for("identity"))
-            try:
-                body, seen = identity.propose(f)
-            except LLMError as e:  # SPEC §5: no usable answer after the one retry -> the case is flagged
-                body = {"action": "flag", "records": f.records, "survivor": None, "changes": [],
-                        "rationale": f"the Identity agent gave no usable answer: {e}", "evidence": [],
-                        "confidence": "low", "missing": None}
-                out.append(Asked(c, body, [], "identity", model))
-                continue
-            out.append(Asked(c, body, rules.identity_problems(body, f, known=seen), "identity", model))
+        if c in for_agent:
             continue
+        f = c.finding
         table = f.records[0].split(":", 1)[0]
         if table not in links:
             links[table] = journal.link_counts(con, run_id, table)
         body = investigate.rules_identity(f, links[table])
-        out.append(Asked(c, body, rules.identity_problems(body, f), "rules", None))
-    return out
+        out[c.case_id] = Asked(c, body, rules.identity_problems(body, f), "rules", None)
+    if for_agent:
+        with ThreadPoolExecutor(max_workers=identity.client.parallel("identity")) as pool:
+            futures = [pool.submit(ask_identity, identity, c) for c in for_agent]
+            try:
+                for c, fut in zip(for_agent, futures):
+                    out[c.case_id] = fut.result()   # a Killed in any worker stops the phase here
+            except BaseException:
+                for fut in futures:
+                    fut.cancel()
+                raise
+    return [out[c.case_id] for c in cases]
 
 
 def propose(con: sqlite3.Connection, run_id: str, asked: list[Asked]) -> list[Proposal]:

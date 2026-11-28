@@ -110,8 +110,13 @@ def missing_required(file_id: str, mappings: list[Mapping]) -> list[Problem]:
     have: dict[str, set[str]] = defaultdict(set)
     for m in mappings:
         have[m.target_table].add(m.target_field)
-    return [Problem(file_id, None, None, f"{t}.{f}", "required field not covered")
-            for t, fields in sorted(have.items()) for f in schema.REQUIRED.get(t, ()) if f not in fields]
+    out = [Problem(file_id, None, None, f"{t}.{f}", "required field not covered")
+           for t, fields in sorted(have.items()) for f in schema.REQUIRED.get(t, ()) if f not in fields]
+    t = have.get("tenancies", set())
+    if "rent_amount" in t and not t & {"rent_frequency", "rent_monthly"}:
+        out.append(Problem(file_id, None, None, "tenancies.rent_monthly",
+                           "rent period unknown: monthly rent cannot be computed"))
+    return out
 
 
 def store_field_map(con: sqlite3.Connection, run_id: str, file_id: str, headers: list[str],

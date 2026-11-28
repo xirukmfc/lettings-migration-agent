@@ -71,7 +71,9 @@ class Tools:
     check accepts as evidence only refs the case gave or a tool returned (SPEC §6)."""
 
     def __init__(self, con, run_id: str, registry=None):
-        self.con, self.run_id, self.registry = con, run_id, registry
+        from ..db import Locked
+        self.con = con if isinstance(con, Locked) else Locked(con)   # safe when cases run in parallel
+        self.run_id, self.registry = run_id, registry
         self.seen: set[str] = set()
 
     def _rec(self, table: str, r: dict) -> dict:

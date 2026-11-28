@@ -57,7 +57,17 @@ def validate(answer) -> list[str]:
     """SPEC §6 Mapper format, plus one target per column. Content checks (schema, transforms,
     trial load) come after, in code, per mapping."""
     p = validate_format(answer)
-    return p or shared_targets(answer)
+    return p or shared_targets(answer) or rent_period(answer)
+
+
+def rent_period(answer: dict) -> list[str]:
+    """A rent amount means nothing without its period: monthly rent must be computable."""
+    targets = {m["target"] for m in answer.get("mappings", [])}
+    if "tenancies.rent_amount" in targets and not targets & {"tenancies.rent_frequency", "tenancies.rent_monthly"}:
+        return ["tenancies.rent_amount is mapped but nothing says what period the rent is for: map the column "
+                "that gives the period to tenancies.rent_frequency, or map the rent to tenancies.rent_monthly "
+                "too (weekly rent: transform weekly_to_monthly; monthly rent: pounds_to_pence)"]
+    return []
 
 
 def shared_targets(answer: dict) -> list[str]:

@@ -144,6 +144,7 @@ class LLMClient:
         self.trace_dir = trace_dir if trace_dir is not None else TRACE_DIR
         self.sleep = sleep
         self.clock = clock
+        self._lock = threading.Lock()   # tasks of one phase may run in parallel threads
         self.run_id = "no-run"
         self.session: str | None = None   # trace folder prefix, so runs never overwrite each other
         self.killed: Callable[[], bool] = lambda: False   # SPEC §8 kill switch, set by the caller
@@ -177,17 +178,23 @@ class LLMClient:
 
     def drain(self) -> list[Call]:
         """Usage records since the last drain; the orchestrator writes them."""
-        out, self._calls = self._calls, []
+        with self._lock:
+            out, self._calls = self._calls, []
         return out
+
+    def parallel(self, role: str) -> int:
+        """How many tasks of a role may run at once (config [parallel]); 1 when not set."""
+        return max(1, int(self.config.get("parallel", {}).get(role, 1)))
 
     # the one entry point
     def ask_json(self, role: str, system: str, user: str, validate: Validator,
                  tools: list[dict] | None = None, tool_impl: dict[str, ToolImpl] | None = None) -> Any:
         provider, model = self.model_for(role)
         limit = int(self.config["steps"][role])
-        self._n += 1
-        call = Call(f"{self.run_id}-L{self._n:03d}", role, provider, model)
-        self._calls.append(call)
+        with self._lock:
+            self._n += 1
+            call = Call(f"{self.run_id}-L{self._n:03d}", role, provider, model)
+            self._calls.append(call)
         messages: list[dict] = [{"role": "system", "content": system}, {"role": "user", "content": user}]
         trace = {"call_id": call.call_id, "run_id": self.run_id, "role": role, "provider": provider,
                  "model": model, "step_limit": limit, "steps": []}

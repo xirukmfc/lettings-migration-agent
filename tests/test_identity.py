@@ -231,3 +231,61 @@ def test_a_doubt_found_by_the_checks_is_never_overruled(generated):
     row = con.execute("SELECT status FROM cases").fetchone()[0]
     rule = con.execute("SELECT rule_applied FROM proposals").fetchone()[0]
     assert row == "flagged" and "a person must decide" in rule
+
+
+# --- cases in parallel ------------------------------------------------------------------
+
+class SlowCaseModel(CaseModel):
+    """Answers late and in a scrambled order, to show the result does not depend on timing."""
+
+    def __init__(self, delays):
+        self.delays = delays
+
+    def __call__(self, url, headers, body):
+        import time
+        case = json.loads(body["messages"][1]["content"].split("<case>\n", 1)[1].split("\n</case>")[0])
+        time.sleep(self.delays.get(case["records"][0], 0.0))
+        return super().__call__(url, headers, body)
+
+
+def test_parallel_cases_give_the_same_result_as_one_by_one(generated):
+    import random
+    rnd = random.Random(7)
+    delays = {r: rnd.uniform(0, 0.05) for r in ("landlords:L-006", "landlords:L-007", "properties:P-004",
+                                                 "tenants:TN-007", "tenancies:T-027", "properties:P-014")}
+    con_p, res_p = run_with_identity(generated, SlowCaseModel(delays))
+    c = llm.LLMClient(env=dict(ENV), transport=CaseModel(), trace_dir=None)
+    c.config = dict(c.config) | {"parallel": {"identity": 1}}
+    con_s = db.connect(":memory:")
+    res_s = orchestrator.run_folder(
+        con_s, generated / "format1" / "handover_A", NOW, normalize.fixture_mapper(FIXTURE), llm=c,
+        registry=replay(generated / "registry.json"),
+        identity=lambda con_, rid, reg: identity_role.LLMIdentity(c, con_, rid, reg))
+    assert res_p.cases == res_s.cases
+    q = "SELECT proposal_id, case_id, action, outcome FROM proposals ORDER BY proposal_id"
+    assert [tuple(r) for r in con_p.execute(q)] == [tuple(r) for r in con_s.execute(q)]
+    q = "SELECT change_id, op, target_table, target_id, field, new_value FROM journal ORDER BY change_id"
+    assert [tuple(r) for r in con_p.execute(q)] == [tuple(r) for r in con_s.execute(q)]
+    assert con_p.execute("SELECT COUNT(*) FROM llm_calls WHERE role = 'identity'").fetchone()[0] == 19
+
+
+def test_kill_switch_stops_all_parallel_cases_at_once(generated):
+    import threading
+    import time
+    switch = {"on": False}
+
+    def hang(url, headers, body):
+        time.sleep(30)
+
+    c = llm.LLMClient(env=dict(ENV), transport=hang, trace_dir=None)
+    con = db.connect(":memory:")
+    threading.Timer(0.3, lambda: switch.update(on=True)).start()
+    t0 = time.monotonic()
+    res = orchestrator.run_folder(
+        con, generated / "format1" / "handover_A", NOW, normalize.fixture_mapper(FIXTURE), llm=c,
+        killed=lambda: switch["on"],
+        identity=lambda con_, rid, reg: identity_role.LLMIdentity(c, con_, rid, reg))
+    assert time.monotonic() - t0 < 3
+    assert res.status == "stopped" and "kill switch" in res.stop_reason
+    assert con.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] == 0
+    assert con.execute("SELECT COUNT(*) FROM journal").fetchone()[0] == 0

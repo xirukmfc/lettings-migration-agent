@@ -5,6 +5,7 @@ steps that write them.
 """
 
 import sqlite3
+import threading
 from pathlib import Path
 
 from .schema import norm_table_sql, stg_table_sql
@@ -230,10 +231,46 @@ def _read_only_triggers() -> str:
     return "\n".join(out)
 
 
+LOCK = threading.RLock()
+
+
+class Rows:
+    """Query results read in full while the lock is held, so no cursor crosses threads."""
+
+    def __init__(self, rows: list):
+        self._rows = rows
+
+    def fetchone(self):
+        return self._rows[0] if self._rows else None
+
+    def fetchall(self):
+        return list(self._rows)
+
+    def __iter__(self):
+        return iter(self._rows)
+
+
+class Locked:
+    """A read view of a connection for tools that run in parallel threads."""
+
+    def __init__(self, con: sqlite3.Connection):
+        self.con = con
+
+    def execute(self, sql: str, args=()) -> Rows:
+        with LOCK:
+            return Rows(self.con.execute(sql, args).fetchall())
+
+    @property
+    def total_changes(self) -> int:
+        return self.con.total_changes
+
+
 def connect(path: Path | str) -> sqlite3.Connection:
     if str(path) != ":memory:":
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(path)
+    # Model calls of one phase may run in parallel threads; they share this connection through
+    # LOCK (see Locked), never at the same time.
+    con = sqlite3.connect(path, check_same_thread=False)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
     con.executescript(SCHEMA + norm_table_sql() + stg_table_sql() + _read_only_triggers())
