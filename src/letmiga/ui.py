@@ -144,31 +144,52 @@ def run_state(con, run_id: str) -> dict | None:
         "handover": one(con, "SELECT * FROM handovers WHERE run_id = ?", (run_id,)),
         "facts": facts, "attempts": attempts,
         "verification": _verification(con, run_id),
-        "review_count": len(review_items(con, run_id)),
+        "review_count": sum(1 for i in review_items(con, run_id) if not i["decision"]),
     }
 
 
 def review_items(con, run_id: str) -> list[dict]:
     """SPEC §13 To review: what waits for a person. One item per flagged case, and one per flagged
     staged record that no flagged case covers (a parse problem in its row, an unconfirmed payment)."""
+    from . import review
+    decided = review.decisions(con, run_id)
     items, covered = [], set()
     for c in rows(con, "SELECT c.case_id, c.case_type, p.agent, p.model, p.action, p.rationale, p.rule_applied "
                        "FROM cases c LEFT JOIN proposals p ON p.run_id = c.run_id AND p.case_id = c.case_id "
-                       "WHERE c.run_id = ? AND c.status = 'flagged' ORDER BY c.case_id", (run_id,)):
+                       "AND p.proposal_id = (SELECT MIN(proposal_id) FROM proposals q WHERE q.run_id = c.run_id "
+                       "AND q.case_id = c.case_id) WHERE c.run_id = ? AND (c.status = 'flagged' OR c.case_id IN "
+                       "(SELECT item FROM review_decisions WHERE run_id = c.run_id)) ORDER BY c.case_id", (run_id,)):
         recs = [f"{t}:{i}" for t, i in con.execute("SELECT table_name, record_id FROM case_records WHERE run_id = ? "
                                                    "AND case_id = ? ORDER BY 1, 2", (run_id, c["case_id"]))]
         covered.update(recs)
         reason = (c["rule_applied"] or "").split(": ", 1)[-1]
-        items.append({"kind": "case", "case_id": c["case_id"], "case_type": c["case_type"], "records": recs,
-                      "reason": reason, "suggested_by": "Identity agent" if c["agent"] == "identity" else "code",
-                      "recommendation": c["rationale"] if c["rationale"] and c["rationale"] not in reason else None})
+        items.append({"kind": "case", "key": c["case_id"], "case_id": c["case_id"], "case_type": c["case_type"],
+                      "records": recs, "reason": reason, "suggested_by": "Identity agent" if c["agent"] == "identity"
+                      else "code", "recommendation": c["rationale"] if c["rationale"] and c["rationale"] not in reason
+                      else None, "decision": decided.get(c["case_id"])})
     for t in schema.TABLES:
-        for rid, why in con.execute(f"SELECT id, review_reason FROM stg_{t} WHERE run_id = ? AND review_status = 'flagged' "
-                                    f"ORDER BY id", (run_id,)):
+        for rid, why in con.execute(f"SELECT id, review_reason FROM stg_{t} WHERE run_id = ? AND (review_status = 'flagged' "
+                                    f"OR 'record:{t}:' || id IN (SELECT item FROM review_decisions WHERE run_id = ?)) "
+                                    f"ORDER BY id", (run_id, run_id)):
             if f"{t}:{rid}" not in covered:
-                items.append({"kind": "record", "case_type": None, "records": [f"{t}:{rid}"], "reason": why or "flagged",
-                              "suggested_by": "code", "recommendation": None})
+                key = f"record:{t}:{rid}"
+                items.append({"kind": "record", "key": key, "case_type": None, "records": [f"{t}:{rid}"],
+                              "reason": why or "taken as it is", "suggested_by": "code", "recommendation": None,
+                              "decision": decided.get(key)})
     return items
+
+
+def review_questions(con, run_id: str) -> list[dict]:
+    """The To review list with, for each item, the question and its fixed choices (SPEC §13)."""
+    from . import review
+    out = []
+    for it in review_items(con, run_id):
+        try:
+            q = review.question(con, run_id, it["key"])
+        except Exception as e:  # an item the choices cannot be built for still shows, with why
+            q = {"ask": f"cannot offer choices: {e}", "choices": []}
+        out.append(it | q)
+    return out
 
 
 def _verification(con, run_id: str) -> dict | None:
@@ -553,7 +574,7 @@ def make_handler(db_path: Path, revert_now, import_now=None):
                     return self._json(200, records(con, parts[2], parts[4], qs.get("status", ["all"])[0],
                                                    qs.get("q", [""])[0]))
                 if len(parts) == 4 and parts[:2] == ["api", "run"] and parts[3] == "review":
-                    return self._json(200, {"items": review_items(con, parts[2])})
+                    return self._json(200, {"items": review_questions(con, parts[2])})
                 if len(parts) == 5 and parts[:2] == ["api", "run"] and parts[3] == "mapping":
                     d = mapping(con, parts[2], parts[4])
                     return self._json(200, d) if d else self._json(404, {"error": "no such table file"})
@@ -586,6 +607,28 @@ def make_handler(db_path: Path, revert_now, import_now=None):
                     return self._json(409, {"error": str(e)})
                 return self._json(200, {"reverted": r.run_id, "changes_removed": r.changes_removed,
                                         "cases_reverted": r.cases_reverted})
+            if len(parts) in (5, 6) and parts[:2] == ["api", "run"] and parts[3] == "review":
+                # SPEC §13 To review: a person's decision, or taking it back; the orchestrator writes
+                from . import db
+                from .orchestrator import review_decide, review_undo
+                from .review import Refused
+                try:
+                    n = int(self.headers.get("Content-Length") or 0)
+                    body = json.loads(self.rfile.read(n) or b"{}") if n else {}
+                except (ValueError, json.JSONDecodeError):
+                    return self._json(400, {"error": "body must be JSON"})
+                con = db.connect(db_path)
+                try:
+                    if len(parts) == 6 and parts[5] == "undo":
+                        review_undo(con, parts[2], parts[4])
+                        return self._json(200, {"undone": parts[4]})
+                    return self._json(200, review_decide(con, parts[2], parts[4], str(body.get("choice", "")),
+                                                         str(body.get("person", "")), revert_now(),
+                                                         bool(body.get("confirmed"))))
+                except Refused as e:
+                    return self._json(409, {"error": str(e)})
+                finally:
+                    con.close()
             if len(parts) in (4, 5) and parts[:2] == ["api", "run"] and parts[3] in ("reveal", "open"):
                 con = read_only(db_path)
                 try:

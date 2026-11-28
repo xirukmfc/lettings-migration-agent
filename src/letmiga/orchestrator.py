@@ -12,7 +12,7 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import checks, facts, handover, intake, investigate, journal, money_gate, normalize, our_data, rules, staging
+from . import checks, facts, handover, intake, investigate, journal, money_gate, normalize, our_data, review, rules, staging
 from .killswitch import Killed
 
 
@@ -347,6 +347,34 @@ def unimport_run(con: sqlite3.Connection, run_id: str, target: handover.Target) 
     with con:
         con.execute("DELETE FROM handovers WHERE run_id = ?", (run_id,))
     return body
+
+
+def _restage(con: sqlite3.Connection, run_id: str) -> None:
+    """Rebuild staging after a person's decision; the conservation check must still hold."""
+    g = con.execute("SELECT details FROM money_gate WHERE run_id = ?", (run_id,)).fetchone()
+    staging.build(con, run_id, json.loads(g[0]).get("unconfirmed", []) if g else [])
+    cons = staging.conservation(con, run_id)
+    if not cons.ok:
+        raise review.Refused(f"the decision breaks the conservation check: {cons.line()}")
+
+
+def review_decide(con: sqlite3.Connection, run_id: str, key: str, choice: str, person: str, now: str,
+                  confirmed: bool = False) -> dict:
+    """SPEC §13 To review: a person's decision, written by the orchestrator (CLAUDE.md rule 6) in one
+    transaction with the staging rebuild: all of it, or nothing."""
+    row = con.execute("SELECT status FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+    if row is None or row[0] != "done":
+        raise review.Refused(f"{run_id} is not a finished run")
+    with con:
+        out = review.decide(con, run_id, key, choice, person, now, confirmed)
+        _restage(con, run_id)
+    return out
+
+
+def review_undo(con: sqlite3.Connection, run_id: str, key: str) -> None:
+    with con:
+        review.undo(con, run_id, key)
+        _restage(con, run_id)
 
 
 class ImportRefused(Exception):

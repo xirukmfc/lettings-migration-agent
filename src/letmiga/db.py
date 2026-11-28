@@ -172,6 +172,17 @@ CREATE TABLE IF NOT EXISTS our_snapshot (
     PRIMARY KEY (run_id, table_name, our_id)
 );
 
+-- SPEC §13 To review: what a person decided about an item (a case id, or record:<table>:<id>).
+CREATE TABLE IF NOT EXISTS review_decisions (
+    run_id TEXT NOT NULL,
+    item   TEXT NOT NULL,
+    choice TEXT NOT NULL,
+    label  TEXT NOT NULL,
+    person TEXT NOT NULL,
+    at     TEXT NOT NULL,
+    PRIMARY KEY (run_id, item)
+);
+
 -- Which staged record is which of ours, built with staging from the journal's 'link' changes.
 CREATE TABLE IF NOT EXISTS our_links (
     run_id       TEXT NOT NULL,

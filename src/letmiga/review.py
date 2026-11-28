@@ -1,0 +1,181 @@
+"""To review: what a person decides, and what each choice writes. SPEC §13 To review.
+
+Plain functions, no LLM (CLAUDE.md rule 14). `question` offers a fixed set of choices per kind
+of case, built only from what the run holds (its records, the evidence, our snapshot); a person
+picks one, and `decide` writes it the way the rules would have: journal changes marked
+`person:<name>`, the case closed, the decision kept. Only the orchestrator calls `decide` and
+`undo` (CLAUDE.md rule 6). There is no free editing of a value.
+"""
+
+import json
+import re
+import sqlite3
+from dataclasses import dataclass
+
+from . import journal
+
+RULE = "SPEC §13 To review"
+SAME = {"duplicate_landlord", "duplicate_property", "similar_landlords", "unit_variant"}
+ACCEPT_ONLY = {"negative_client_balance", "client_balance_mismatch", "unprotected_deposit", "company_not_active",
+               "company_not_found", "epc_expired", "registry_silent", "document_not_read"}
+HOLD = {"choice": "hold", "label": "Hold: do not import"}
+
+
+class Refused(Exception):
+    pass
+
+
+@dataclass
+class Item:
+    key: str                    # case id, or "record:<table>:<id>"
+    case_type: str | None
+    records: list[str]
+
+
+def item(con: sqlite3.Connection, run_id: str, key: str) -> Item:
+    if key.startswith("record:"):
+        _, table, rid = key.split(":", 2)
+        return Item(key, None, [f"{table}:{rid}"])
+    c = con.execute("SELECT case_type FROM cases WHERE run_id = ? AND case_id = ?", (run_id, key)).fetchone()
+    if c is None:
+        raise Refused(f"no case {key}")
+    recs = [f"{t}:{i}" for t, i in con.execute(
+        "SELECT table_name, record_id FROM case_records WHERE run_id = ? AND case_id = ? ORDER BY 1, 2", (run_id, key))]
+    return Item(key, c[0], recs)
+
+
+def _norm(con, run_id: str, ref: str) -> dict:
+    t, rid = ref.split(":", 1)
+    r = con.execute(f"SELECT * FROM norm_{t} WHERE run_id = ? AND id = ?", (run_id, rid)).fetchone()
+    return dict(r) if r else {}
+
+
+def _pounds(p: int) -> str:
+    return ("-" if p < 0 else "") + f"£{abs(p) // 100:,}.{abs(p) % 100:02d}"
+
+
+def _ours(con, run_id: str, our_id: str) -> dict | None:
+    r = con.execute("SELECT data, version FROM our_snapshot WHERE run_id = ? AND our_id = ?", (run_id, our_id)).fetchone()
+    return json.loads(r[0]) | {"version": r[1]} if r else None
+
+
+def question(con: sqlite3.Connection, run_id: str, key: str) -> dict:
+    """What to ask about one item, and its choices. Each choice carries what it writes."""
+    it = item(con, run_id, key)
+    t = it.case_type
+    if t in SAME:
+        names = {r: (_norm(con, run_id, r).get("full_name") or _norm(con, run_id, r).get("unit") or r) for r in it.records}
+        return {"ask": "Are these one record?",
+                "choices": [{"choice": f"merge:{r}", "label": f"One: keep {r.split(':')[1]} ({names[r]})"} for r in it.records]
+                           + [{"choice": "separate", "label": "Different: keep them apart"}, HOLD]}
+    if t == "deposit_mismatch":
+        ten = next(r for r in it.records if r.startswith("tenancies:"))
+        dep = next(r for r in it.records if r.startswith("deposits:"))
+        a, b = _norm(con, run_id, ten).get("deposit_amount"), _norm(con, run_id, dep).get("amount")
+        out = [{"choice": f"amount:{v}", "label": f"{_pounds(v)} ({where})"}
+               for v, where in ((a, "the tenancy"), (b, "the deposit file")) if isinstance(v, int)]
+        if len({c["choice"] for c in out}) < 2:
+            out = out[:1]
+        return {"ask": "Which deposit amount is right?", "choices": out + [HOLD]}
+    if t == "expired_tenancy":
+        return {"ask": "Has this tenancy ended?",
+                "choices": [{"choice": "ended", "label": "It ended"}, {"choice": "live", "label": "It is still live"}, HOLD]}
+    if t == "differs_from_ours":
+        our_id = _evidence_our_ids(con, run_id, key)[:1]
+        bank = any("bank" in s for (s,) in con.execute("SELECT summary FROM evidence WHERE run_id = ? AND case_id = ?",
+                                                        (run_id, key)))
+        take = {"choice": "take_export", "label": "Take the export's values into ours"}
+        if bank:
+            take |= {"label": "Take the export's values (bank details too)", "confirm": "I confirmed the new bank "
+                     "details with the client"}
+        return {"ask": f"It is our {our_id[0] if our_id else 'client'}, but details differ. Which are right?",
+                "choices": [{"choice": "keep_ours", "label": "Keep ours"}, take, HOLD]}
+    if t in ("maybe_in_ours", "ours_duplicate"):
+        ids = _evidence_our_ids(con, run_id, key)
+        labels = {i: (_ours(con, run_id, i) or {}).get("full_name") or i for i in ids}
+        return {"ask": "Is this one of our clients?",
+                "choices": [{"choice": f"link:{i}", "label": f"Yes: our {i} ({labels[i]})"} for i in ids]
+                           + [{"choice": "new", "label": "No: a new client"}, HOLD]}
+    if t in ACCEPT_ONLY or t is None:
+        return {"ask": "Import it as it is?" if t is None else "Seen. Import it as it is?",
+                "choices": [{"choice": "accept", "label": "Import as it is (risk accepted)" if t in
+                             ("negative_client_balance", "client_balance_mismatch", "unprotected_deposit")
+                             else "Import as it is"}, HOLD]}
+    return {"ask": "Import it as it is?", "choices": [{"choice": "accept", "label": "Import as it is"}, HOLD]}
+
+
+def _evidence_our_ids(con, run_id: str, case_id: str) -> list[str]:
+    ids = []
+    for (ref,) in con.execute("SELECT ref FROM evidence WHERE run_id = ? AND case_id = ? ORDER BY evidence_id",
+                              (run_id, case_id)):
+        m = re.fullmatch(r"ours:\w+:(.+)", ref)
+        if m and m.group(1) not in ids:
+            ids.append(m.group(1))
+    return ids
+
+
+def decide(con: sqlite3.Connection, run_id: str, key: str, choice: str, person: str, at: str,
+           confirmed: bool = False) -> dict:
+    """Write one decision. Caller (the orchestrator) owns the transaction and rebuilds staging."""
+    person = (person or "").strip()
+    if not person:
+        raise Refused("say who decides: a name")
+    if con.execute("SELECT 1 FROM review_decisions WHERE run_id = ? AND item = ?", (run_id, key)).fetchone():
+        raise Refused(f"{key} is already decided: undo it first")
+    q = question(con, run_id, key)
+    offered = {c["choice"]: c for c in q["choices"]}
+    if choice not in offered:
+        raise Refused(f"{choice!r} is not one of the choices for {key}")
+    if offered[choice].get("confirm") and not confirmed:
+        raise Refused(f"tick '{offered[choice]['confirm']}' first")
+    it = item(con, run_id, key)
+    by, rule = f"person:{person}", f"{RULE}: {offered[choice]['label']}"
+    changed = False
+    if choice.startswith("merge:"):
+        journal.merge(con, run_id, key, it.records, choice.split(":", 1)[1], by, rule, at)
+        changed = True
+    elif choice.startswith("amount:"):
+        value = int(choice.split(":", 1)[1])
+        for ref, fld in ((next(r for r in it.records if r.startswith("tenancies:")), "deposit_amount"),
+                         (next(r for r in it.records if r.startswith("deposits:")), "amount")):
+            old = _norm(con, run_id, ref).get(fld)
+            if old != value:
+                t, rid = ref.split(":", 1)
+                journal.write(con, run_id, key, "set_field", t, rid, fld, old, value, by, rule, at)
+                changed = True
+    elif choice == "ended":
+        ref = it.records[0]
+        t, rid = ref.split(":", 1)
+        old = _norm(con, run_id, ref).get("status")
+        if old != "ended":
+            journal.write(con, run_id, key, "set_field", t, rid, "status", old, "ended", by, rule, at)
+            changed = True
+    elif choice.startswith("link:"):
+        our_id = choice.split(":", 1)[1]
+        ours = _ours(con, run_id, our_id)
+        t, rid = it.records[0].split(":", 1)
+        journal.write(con, run_id, key, "link", t, rid, "our_id", None,
+                      {"our_id": our_id, "version": ours["version"], "matched_by": ["person"]}, by, rule, at)
+        changed = True
+    if choice != "hold":
+        if not key.startswith("record:"):
+            con.execute("UPDATE cases SET status = ? WHERE run_id = ? AND case_id = ?",
+                        ("applied" if changed else "no_action", run_id, key))
+    con.execute("INSERT INTO review_decisions (run_id, item, choice, label, person, at) VALUES (?, ?, ?, ?, ?, ?)",
+                (run_id, key, choice, offered[choice]["label"], person, at))
+    return {"item": key, "choice": choice, "label": offered[choice]["label"], "changed": changed}
+
+
+def undo(con: sqlite3.Connection, run_id: str, key: str) -> None:
+    """Take a decision back: its journal changes go, the case waits again. Caller rebuilds staging."""
+    if not con.execute("SELECT 1 FROM review_decisions WHERE run_id = ? AND item = ?", (run_id, key)).fetchone():
+        raise Refused(f"{key} has no decision to undo")
+    con.execute("DELETE FROM journal WHERE run_id = ? AND case_id = ? AND decided_by LIKE 'person:%'", (run_id, key))
+    if not key.startswith("record:"):
+        con.execute("UPDATE cases SET status = 'flagged' WHERE run_id = ? AND case_id = ?", (run_id, key))
+    con.execute("DELETE FROM review_decisions WHERE run_id = ? AND item = ?", (run_id, key))
+
+
+def decisions(con: sqlite3.Connection, run_id: str) -> dict[str, dict]:
+    return {r[0]: {"choice": r[1], "label": r[2], "person": r[3], "at": r[4]} for r in con.execute(
+        "SELECT item, choice, label, person, at FROM review_decisions WHERE run_id = ?", (run_id,))}

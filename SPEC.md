@@ -484,7 +484,7 @@ One page, no frontend framework. It only shows what is in the database.
 
 Tracing: LangFuse if keys are set, and always a local JSON trace in `traces/`.
 
-### To review: a person decides (draft 2026-11-29, not built yet)
+### To review: a person decides (draft 2026-11-29; list and decisions built, import of decisions not yet)
 
 The work list of a person, one item per decision to make. Records and Cases stay as they
 are: what will be imported, and what was found and how it was decided (the audit).

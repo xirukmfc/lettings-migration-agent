@@ -121,6 +121,8 @@ def build(con: sqlite3.Connection, run_id: str, unconfirmed_ledger: list[str]) -
     state = load_norm(con, run_id)
     absorbed = replay(con, run_id, state)
     unconfirmed = set(unconfirmed_ledger)
+    accepted = {k: True for (k,) in con.execute(
+        "SELECT item FROM review_decisions WHERE run_id = ? AND item LIKE 'record:%' AND choice = 'accept'", (run_id,))}
     res = StageResult()
 
     for table, fields in schema.TABLES.items():
@@ -132,6 +134,8 @@ def build(con: sqlite3.Connection, run_id: str, unconfirmed_ledger: list[str]) -
             reasons += by_case.get((table, rid), [])
             if table == "ledger" and rid in unconfirmed:
                 reasons.append(UNCONFIRMED)  # SPEC §7 Reconciliation, decisions 2026-11-28
+            if accepted.get(f"record:{table}:{rid}"):  # SPEC §13 To review: a person took it as it is
+                reasons = []
             status = "flagged" if reasons else "clean"
             con.execute(
                 f"INSERT INTO stg_{table} ({', '.join(all_cols)}) VALUES ({', '.join('?' * len(all_cols))})",

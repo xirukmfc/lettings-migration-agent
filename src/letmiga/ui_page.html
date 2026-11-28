@@ -201,6 +201,16 @@
   .drawer .tight td { white-space: nowrap; }
   .btn.icon { width: 38px; padding: 0; justify-content: center; }
   tr.on td { background: var(--blue-bg); }
+  .item { border: 1px solid var(--line); border-radius: 12px; background: #fff; padding: 12px 16px; margin-bottom: 10px; }
+  .item.done { background: var(--head); }
+  .item-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .item-title { font-weight: 600; text-decoration: none; }
+  .item-title:hover { text-decoration: underline; }
+  .item-q { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .item-q b { font-weight: 500; margin-right: 4px; }
+  .item-why { margin-top: 8px; font-size: 12.5px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .btn.small { height: 30px; padding: 0 11px; font-size: 13px; }
+  .btn.choice { border-color: var(--ink-2); }
   a.ref { font-size: 12.5px; color: var(--soft); text-decoration: underline; text-decoration-color: var(--line);
           text-underline-offset: 3px; }
   a.ref:hover { color: var(--ink); text-decoration-color: currentColor; }
@@ -698,17 +708,62 @@ function drawFiles(s, files, open) {
         "Rejected mappings: " + f.rejected.map(m => m.source_field + " → " + m.target_table + "." + m.target_field).join(", "))) : null])));
 }
 
-// ---- to review (SPEC §13): what waits for a person -------------------------------------------
-function drawReview(s, items) {
+// ---- to review (SPEC §13): a person answers each question with one of its fixed choices -------------
+async function postJSON(url, body) {
+  const r = await fetch(url, {method: "POST", headers: {"X-Letmiga-Action": "1", "Content-Type": "application/json"},
+                             body: JSON.stringify(body || {})});
+  return {ok: r.ok, body: await r.json()};
+}
+function drawReview(s, items, filter) {
   const run = s.run.run_id;
+  const person = localStorage.getItem("letmiga.person") || "";
+  const state = (it) => !it.decision ? "waiting" : it.decision.choice === "hold" ? "held" : "decided";
+  const groups = [["waiting", "Waiting"], ["decided", "Decided"], ["held", "Held"], ["all", "All"]];
+  filter = filter || "waiting";
+  const shown = items.filter(it => filter === "all" || state(it) === filter);
   const open = (it) => it.kind === "case" ? link(run, "case", it.case_id) : link(run, "record", ...it.records[0].split(":"));
-  frame(s, "To review", {meta: [statePill(s), h("span", {class: "meta"}, nf(items.length) + " wait for a person")]},
-    items.length ? grid(["Problem", "Records", "Why it waits", "Suggested by"], items.map(it => clickRow(() => { location.hash = open(it); },
-      h("td", {style: "font-weight:500;white-space:normal;min-width:200px"}, it.case_type ? (LABEL[it.case_type] || it.case_type) : "Record flagged"),
-      h("td", {}, it.records.map(r => h("div", {class: "mono", style: "font-weight:500;white-space:nowrap"}, r))),
-      h("td", {class: "why", title: it.reason}, it.reason),
-      h("td", {class: "muted", style: "white-space:nowrap"}, it.suggested_by))), null, "tight")
-    : callout("calm", h("b", {}, "Nothing waits. "), "Every record was decided by the rules."));
+  const decide = async (it, c, box) => {
+    const who = $("person").value.trim();
+    if (!who) { $("person").focus(); return alert("Type your name first: every decision carries it."); }
+    localStorage.setItem("letmiga.person", who);
+    const r = await postJSON("/api/run/" + enc(run) + "/review/" + enc(it.key),
+                             {choice: c.choice, person: who, confirmed: box ? box.checked : false});
+    if (!r.ok) alert(r.body.error); tick(true);
+  };
+  const undo = async (it) => {
+    const r = await postJSON("/api/run/" + enc(run) + "/review/" + enc(it.key) + "/undo");
+    if (!r.ok) alert(r.body.error); tick(true);
+  };
+  frame(s, "To review", {meta: [statePill(s), h("span", {class: "meta"}, nf(items.filter(i => !i.decision).length) + " wait for a person")]},
+    h("div", {class: "toolbar"},
+      h("div", {class: "seg", role: "group", "aria-label": "Show"}, groups.map(([k, l]) =>
+        h("button", {"aria-pressed": filter === k ? "true" : "false", onclick: () => { location.hash = link(run, "review", k); }},
+          l, h("span", {class: "count"}, k === "all" ? items.length : items.filter(i => state(i) === k).length)))),
+      h("span", {class: "grow"}),
+      h("label", {class: "search", title: "Every decision carries this name"}, h("span", {class: "muted"}, "Deciding as"),
+        h("input", {id: "person", value: person, placeholder: "your name", style: "min-width:140px",
+          onchange: (e) => localStorage.setItem("letmiga.person", e.target.value.trim())}))),
+    shown.length ? shown.map(it => {
+      const box = (it.choices || []).some(c => c.confirm) ? h("input", {type: "checkbox"}) : null;
+      return h("div", {class: "item" + (it.decision ? " done" : "")},
+        h("div", {class: "item-head"},
+          h("a", {href: open(it), class: "item-title"}, it.case_type ? (LABEL[it.case_type] || it.case_type) : "Record flagged"),
+          h("span", {class: "muted mono"}, it.records.join(" · ")),
+          h("span", {class: "grow"}),
+          h("span", {class: "muted"}, "suggested by " + it.suggested_by)),
+        it.decision
+          ? h("div", {class: "item-q"}, pill(it.decision.choice === "hold" ? "review" : "clean",
+                it.decision.choice === "hold" ? "Held" : "Decided"),
+              h("span", {}, it.decision.label), h("span", {class: "muted"}, "by " + it.decision.person),
+              h("button", {class: "btn small", onclick: () => undo(it)}, "Undo"))
+          : h("div", {class: "item-q"}, h("b", {}, it.ask),
+              (it.choices || []).map(c => h("button", {class: "btn small" + (c.choice === "hold" ? "" : " choice"),
+                onclick: () => decide(it, c, c.confirm ? box : null)}, c.label)),
+              box ? h("label", {class: "muted", style: "display:inline-flex;gap:6px;align-items:center"}, box,
+                (it.choices.find(c => c.confirm) || {}).confirm) : null),
+        h("div", {class: "item-why", title: it.reason}, it.reason));
+    }) : callout("calm", h("b", {}, filter === "waiting" ? "Nothing waits. " : "Nothing here. "),
+                 filter === "waiting" ? "Every item has a decision." : ""));
 }
 
 // ---- records -------------------------------------------------------------------------------
@@ -881,7 +936,7 @@ async function tick(force) {
         if (r.a && r.b === "mapping") drawMapping(s, await get(base + "/mapping/" + enc(r.a)));
         else if (r.a) drawFile(s, await get(base + "/file/" + enc(r.a)));
       }
-      else if (r.view === "review") drawReview(s, (await get(base + "/review")).items);
+      else if (r.view === "review") drawReview(s, (await get(base + "/review")).items, r.a);
       else if (r.view === "records") {
         const o = await get(base + "/overview");
         const table = r.a || "landlords", [status, q] = (r.b || "all").split("?");
