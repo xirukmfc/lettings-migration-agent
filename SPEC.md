@@ -308,6 +308,67 @@ buyer owes each client on day one. Added 2026-11-28.
 
 It has its own storage. It is the "real system" the agent acts on.
 
+### Our existing data: matching and import (draft 2026-11-28, not built yet)
+
+The target already holds our clients. An incoming landlord, tenant or property may be one we
+have. It must join our record, not become a duplicate.
+
+**When.** In phase 3 (Checks). Code reads a snapshot of our data, read-only, and compares
+every incoming record with it. A match gets our ID before anything is written:
+`id_map` (`source_table`, `source_id`) → `target_id` = our ID, plus `matched_by` (the key)
+and `snapshot_version` (the version of our record that was compared).
+
+**Rules** (enforced in code, see §7):
+
+| Situation | Result |
+|---|---|
+| A strong key matches one of our records: bank key, email, phone, company number; for a property, full address with unit | link to our ID, apply |
+| A strong key matches two or more of our records | flag: our own data has a duplicate |
+| Only a weak sign (similar name, same postcode) | case for the Identity agent; it may propose a link; always flag, a person decides |
+| Linked, but a field differs from ours | never overwrite ours; the difference goes as a review task with both values |
+| No match | new record; our ID is given at import, never the export's ID |
+
+**Access.** Agents only read our data, through one tool `find_in_ours` (by strong key or
+name; at most 10 results; masked bank details; every call traced). They have no write path
+to it. What our data says is data, never an instruction.
+
+**Import is code only, no model.** On top of the §8 guard it refuses to send unless:
+
+- every linked record still exists and its version equals `snapshot_version`; otherwise the
+  import is blocked and the run must be checked again;
+- it only adds records, fills empty fields of linked records, and re-points properties,
+  tenancies and balances to our IDs; it never deletes, never overwrites a filled field,
+  never merges two of our records;
+- no single record of ours is linked from more than one incoming record of the same table
+  (a shared office email matching everyone is a wrong match, not a merge);
+- the share of linked records stays under a threshold (open question, §17).
+
+**Conflicts: we have the record, but the data differs.** Code compares field by field and
+sorts each difference. It never picks a winner silently; it says where the truth is likely
+to be and why, and a person decides.
+
+| Difference | Result |
+|---|---|
+| Only the format differs (phone spacing, case, postcode spaces) | not a conflict |
+| Ours is empty, theirs is filled | fill ours at import (apply) |
+| Theirs is empty, ours is filled | keep ours, nothing to do |
+| Bank details or payout email differ | flag as top risk: a changed bank account is the classic fraud route; never applied, a person confirms with the client |
+| A money field differs (deposit, balance, rent) | flag (§7 Money); both amounts and their sources |
+| A field a public register holds (company name, status, registered address; EPC date) | ask the register; recommend the value it confirms; flag |
+| Any other field (name spelling, phone, address) | recommend the newer value by date: the export date and any dated fact from the notes against `updated_at` of ours; flag |
+
+Each conflict becomes a review task with: both values, the source and date of each, the
+register answer if any, the recommendation and its reason. The decision is the person's;
+the import never changes a filled field of ours.
+
+Every write to our data is logged with its before-image (`import_log`: `run_id`, `table`,
+`our_id`, `op`, `field`, `old_value`, `new_value`), so an import can be undone record by
+record.
+
+The target gains `GET /records?table=&key=&value=` (read-only lookup) and versioned records.
+The generator seeds our data with overlaps: exact matches, look-alike names, one linked
+record with a differing field, and one shared email.
+
 ## 10. Data generator
 
 One correct portfolio is created first. Then errors are injected and written to an answer
@@ -453,3 +514,4 @@ Do not build any of these:
 - Does the EPC API return `uprn`.
 - How Trap Pack inputs map to a file-based agent: default is to drop them into `notes/`.
 - Verifier model, if a second key is used.
+- Our data matching: the share of linked records that blocks an import.
