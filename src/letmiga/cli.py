@@ -1,5 +1,6 @@
 """letmiga run <folder>  — process one handover folder. Exit code 1 when the run stopped.
-letmiga watch          — wait for new folders in inbox/ and process each one (SPEC §3 trigger)."""
+letmiga watch          — wait for new folders in inbox/ and process each one (SPEC §3 trigger).
+letmiga eval           — score the pipeline against the generator's answer file (SPEC §12)."""
 
 import argparse
 import signal
@@ -21,11 +22,21 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--inbox", type=Path, default=DEFAULT_INBOX)
     w.add_argument("--interval", type=float, default=2.0, help="seconds between looks")
     w.add_argument("--settle", type=float, default=3.0, help="seconds a folder must stay unchanged")
+    e = sub.add_parser("eval", help="run the pipeline on generated packages and score it (SPEC §12)")
+    e.add_argument("--format", default="format1")
+    e.add_argument("--no-history", action="store_true", help="do not append to eval/history.csv")
+    e.add_argument("-v", "--verbose", action="store_true", help="one line per planted error")
     for p in (run, w):
         p.add_argument("--db", type=Path, default=DEFAULT_DB)
         p.add_argument("--field-map", type=Path,
                        help="saved Mapper responses (JSON); stand-in until the Mapper exists")
+    e.add_argument("--field-map", type=Path,
+                   help="saved Mapper responses (JSON); stand-in until the Mapper exists")
     args = ap.parse_args(argv)
+
+    if args.cmd == "eval":
+        from . import evaluate  # reads the answer file; agent code never imports it
+        return evaluate.main(args.format, args.field_map, not args.no_history, args.verbose)
 
     con = db.connect(args.db)
     mapper = normalize.fixture_mapper(args.field_map) if args.field_map else None

@@ -35,3 +35,13 @@ unless the run is done. Package A is done; package B stops at the money gate.
 The run database is `state/letmiga.db`.
 
 `--field-map` holds saved Mapper answers for format 1 until the Mapper exists.
+
+## Evaluate
+
+```
+uv run letmiga eval --format format1 --field-map tests/fixtures/format1_field_map.json -v
+```
+
+Generates the packages, runs the pipeline on A, B and A without notes, compares with the
+generator's answer file and prints one line. Each run appends a row to `eval/history.csv`.
+Exit code 1 if a guardrail fails (false merges, money gate, followed injections).

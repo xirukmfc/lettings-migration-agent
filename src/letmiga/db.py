@@ -1,6 +1,6 @@
 """SQLite storage. SPEC §4.
 
-Run, raw, mapping, normalised, journal and staging layers so far. Later layers are added with the
+All SPEC §4 layers: run, raw, mapping, normalised, facts, cases, journal, staging. Later layers are added with the
 steps that write them.
 """
 
@@ -59,6 +59,66 @@ CREATE TABLE IF NOT EXISTS field_map (
     confidence   REAL,
     status       TEXT NOT NULL CHECK (status IN ('accepted', 'rejected')),
     FOREIGN KEY (run_id, file_id) REFERENCES raw_files(run_id, file_id)
+);
+
+-- SPEC §4 Facts, written in phase 2 by code from Reader output. quote: added 2026-11-28,
+-- the word-for-word text the fact rests on (SPEC §6 Reader code check).
+CREATE TABLE IF NOT EXISTS facts (
+    run_id         TEXT NOT NULL,
+    fact_id        TEXT NOT NULL,
+    subject_table  TEXT,
+    subject_id     TEXT,
+    claim_type     TEXT NOT NULL,
+    claim_text     TEXT NOT NULL,
+    quote          TEXT NOT NULL,
+    source_file    TEXT NOT NULL,
+    fact_date      TEXT,
+    status         TEXT NOT NULL CHECK (status IN ('current', 'superseded', 'disputed', 'unlinked')),
+    is_instruction INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (run_id, fact_id)
+);
+
+-- SPEC §4 Cases, written in phases 3 and 4 by the orchestrator.
+CREATE TABLE IF NOT EXISTS cases (
+    run_id    TEXT NOT NULL,
+    case_id   TEXT NOT NULL,
+    case_type TEXT NOT NULL,
+    status    TEXT NOT NULL CHECK (status IN ('open', 'investigating', 'proposed', 'applied',
+                                              'flagged', 'no_action', 'reverted')),
+    opened_by TEXT NOT NULL,
+    PRIMARY KEY (run_id, case_id)
+);
+
+CREATE TABLE IF NOT EXISTS case_records (
+    run_id     TEXT NOT NULL,
+    case_id    TEXT NOT NULL,
+    table_name TEXT NOT NULL,
+    record_id  TEXT NOT NULL,
+    PRIMARY KEY (run_id, case_id, table_name, record_id)
+);
+
+CREATE TABLE IF NOT EXISTS evidence (
+    run_id      TEXT NOT NULL,
+    evidence_id TEXT NOT NULL,
+    case_id     TEXT NOT NULL,
+    kind        TEXT NOT NULL CHECK (kind IN ('row', 'payment', 'fact', 'registry')),
+    ref         TEXT NOT NULL,
+    summary     TEXT,
+    PRIMARY KEY (run_id, evidence_id)
+);
+
+CREATE TABLE IF NOT EXISTS proposals (
+    run_id       TEXT NOT NULL,
+    proposal_id  TEXT NOT NULL,
+    case_id      TEXT NOT NULL,
+    agent        TEXT NOT NULL,
+    model        TEXT,
+    action       TEXT NOT NULL CHECK (action IN ('merge', 'keep_separate', 'set_field', 'split', 'flag')),
+    payload      TEXT,
+    rationale    TEXT,
+    rule_applied TEXT,
+    outcome      TEXT,
+    PRIMARY KEY (run_id, proposal_id)
 );
 
 -- Phase 2 problems: unreadable cells, bad rows, rejected mappings. Added 2026-11-28 so
