@@ -1,0 +1,66 @@
+"""Target schema of the normalised layer. SPEC §4.
+
+This is what the Mapper maps onto. Field types say what a value must look like
+after its transform:
+
+  ref        an identifier from the export, kept as text
+  text       free text
+  date       ISO date YYYY-MM-DD
+  pence      integer pence (CLAUDE.md rule 7)
+  bool       1 or 0
+  kind       'person' or 'company'
+  status     tenancy status, lower case
+  frequency  'monthly', 'weekly' or 'annual'
+"""
+
+TABLES: dict[str, dict[str, str]] = {
+    "landlords": {
+        "id": "ref", "kind": "kind", "full_name": "text", "company_number": "text",
+        "email": "text", "phone": "text", "postcode": "text", "bank_key": "text",
+    },
+    "properties": {
+        "id": "ref", "landlord_id": "ref", "unit": "text", "building_no": "text",
+        "street": "text", "town": "text", "postcode": "text", "uprn": "text",
+        "epc_valid_until": "date",
+    },
+    "tenants": {"id": "ref", "full_name": "text", "email": "text", "phone": "text"},
+    "tenancies": {
+        "id": "ref", "property_id": "ref", "status": "status", "start_date": "date",
+        "end_date": "date", "rent_amount": "pence", "rent_frequency": "frequency",
+        "rent_monthly": "pence",
+    },
+    "tenancy_tenants": {"id": "ref", "tenancy_id": "ref", "tenant_id": "ref", "is_lead": "bool"},
+    "deposits": {
+        "id": "ref", "tenancy_id": "ref", "amount": "pence", "scheme": "text",
+        "registration_no": "text", "held_by": "text",
+    },
+    "ledger": {
+        "id": "ref", "entry_date": "date", "tenancy_id": "ref", "landlord_id": "ref",
+        "entry_type": "text", "amount": "pence", "description": "text",
+    },
+    "balances": {"id": "ref", "account": "text", "closing_balance": "pence"},
+}
+
+SQL_TYPE = {"pence": "INTEGER", "bool": "INTEGER"}  # everything else is TEXT
+
+# Every norm record also carries where it came from. SPEC §4 Normalised layer.
+LINEAGE = ("run_id", "source_file", "source_row")
+
+
+def norm_table_sql() -> str:
+    out = []
+    for table, fields in TABLES.items():
+        cols = [
+            "run_id TEXT NOT NULL", "id TEXT NOT NULL",
+            "source_file TEXT NOT NULL", "source_row INTEGER NOT NULL",
+        ]
+        cols += [f"{f} {SQL_TYPE.get(t, 'TEXT')}" for f, t in fields.items() if f != "id"]
+        cols.append("PRIMARY KEY (run_id, id)")
+        out.append(f"CREATE TABLE IF NOT EXISTS norm_{table} (\n    " + ",\n    ".join(cols) + "\n);")
+    return "\n".join(out)
+
+
+def field_type(target: str) -> str | None:
+    """'tenancies.rent_amount' -> 'pence'; None when the target is not in the schema."""
+    table, _, field = target.partition(".")
+    return TABLES.get(table, {}).get(field)

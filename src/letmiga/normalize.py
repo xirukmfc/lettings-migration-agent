@@ -1,0 +1,185 @@
+"""Phase 2, Parse (table part). SPEC §3: reads `raw_*`, writes `field_map` and `norm_*`.
+
+A field map says, for each source column, which target field it fills and with
+which transform. It comes from the Mapper (SPEC §5, §6). This module only checks a
+map and carries it out; it knows nothing about any export format (CLAUDE.md rule 8).
+"""
+
+import json
+import sqlite3
+from collections import defaultdict
+from dataclasses import dataclass
+from typing import Callable
+
+from . import schema
+from .transforms import NOT_YET, TRANSFORMS, clean, per_month, to_type
+
+# Mapper call: (file name, headers, sample rows) -> response in the SPEC §6 Mapper format.
+MapperFn = Callable[[str, list[str], list[dict]], dict | None]
+SAMPLE_ROWS = 20  # SPEC §5 Mapper input
+
+
+@dataclass
+class Problem:
+    file_id: str
+    row_no: int | None
+    source_field: str | None
+    value: str | None
+    error: str
+
+
+@dataclass
+class Mapping:
+    source_field: str
+    target_table: str
+    target_field: str
+    transform: str
+
+
+# --- field map --------------------------------------------------------------------------
+
+def check_mapping(m: dict) -> str | None:
+    """Why a single mapping from the Mapper is rejected, or None if it is fine. SPEC §6 code checks."""
+    target = m.get("target", "")
+    if schema.field_type(target) is None:
+        return f"target not in schema: {target!r}"
+    t = m.get("transform", "none")
+    if t in NOT_YET:
+        return f"transform not supported yet: {t!r}"
+    if t not in TRANSFORMS:
+        return f"unknown transform: {t!r}"
+    return None
+
+
+def store_field_map(con: sqlite3.Connection, run_id: str, file_id: str, headers: list[str],
+                    response: dict) -> tuple[list[Mapping], list[Problem]]:
+    """Write one Mapper response to `field_map`; return the accepted mappings."""
+    accepted, problems = [], []
+    for m in response.get("mappings", []):
+        src = m.get("source_field")
+        reason = check_mapping(m)
+        if reason is None and src not in headers:
+            reason = f"source field not in file: {src!r}"
+        table, _, field = m.get("target", "").partition(".")
+        con.execute(
+            """INSERT INTO field_map (run_id, file_id, source_field, target_table, target_field,
+                                      transform, confidence, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (run_id, file_id, src, table, field, m.get("transform", "none"), m.get("confidence"),
+             "rejected" if reason else "accepted"),
+        )
+        if reason:
+            problems.append(Problem(file_id, None, src, None, f"mapping rejected: {reason}"))
+        else:
+            accepted.append(Mapping(src, table, field, m.get("transform", "none")))
+    return accepted, problems
+
+
+# --- applying the map -------------------------------------------------------------------
+
+def convert(raw: str | None, transform: str, ftype: str):
+    """Source cell -> typed value. Raises ValueError when the cell cannot be read."""
+    s = clean(raw)
+    if s is None:
+        return None
+    return to_type(TRANSFORMS[transform](s), ftype)
+
+
+def derive(table: str, rec: dict) -> None:
+    """Fields computed from other fields of the same record."""
+    # SPEC §4 rent_monthly; SPEC §11 #6 weekly rent x 52 / 12
+    if table == "tenancies" and rec.get("rent_monthly") is None:
+        if rec.get("rent_amount") is not None and rec.get("rent_frequency") is not None:
+            rec["rent_monthly"] = per_month(rec["rent_amount"], rec["rent_frequency"])
+
+
+def normalise_file(con: sqlite3.Connection, run_id: str, file_id: str,
+                   mappings: list[Mapping]) -> tuple[dict[str, int], list[Problem]]:
+    by_table: dict[str, list[Mapping]] = defaultdict(list)
+    for m in mappings:
+        by_table[m.target_table].append(m)
+
+    counts: dict[str, int] = defaultdict(int)
+    problems: list[Problem] = []
+    rows = con.execute(
+        "SELECT row_no, data FROM raw_rows WHERE run_id = ? AND file_id = ? ORDER BY row_no",
+        (run_id, file_id),
+    ).fetchall()
+
+    for row_no, data in rows:
+        data = json.loads(data)
+        for table, ms in by_table.items():
+            types = schema.TABLES[table]
+            rec: dict = {}
+            for m in ms:
+                try:
+                    rec[m.target_field] = convert(data.get(m.source_field), m.transform, types[m.target_field])
+                except ValueError as e:
+                    rec[m.target_field] = None
+                    problems.append(Problem(file_id, row_no, m.source_field, data.get(m.source_field), str(e)))
+            derive(table, rec)
+            rec["id"] = unique_id(con, run_id, table, rec.get("id") or f"{file_id}:{row_no}",
+                                  file_id, row_no, problems)
+            insert(con, run_id, table, rec, file_id, row_no)
+            counts[table] += 1
+    return dict(counts), problems
+
+
+def unique_id(con, run_id, table, wanted, file_id, row_no, problems) -> str:
+    """The record id is its source ref. A repeated ref is kept apart, never overwritten."""
+    rid, n = wanted, 1
+    while con.execute(f"SELECT 1 FROM norm_{table} WHERE run_id = ? AND id = ?", (run_id, rid)).fetchone():
+        n += 1
+        rid = f"{wanted}#{n}"
+    if n > 1:
+        problems.append(Problem(file_id, row_no, None, wanted, f"repeated {table} id, stored as {rid!r}"))
+    return rid
+
+
+def insert(con, run_id, table, rec, file_id, row_no) -> None:
+    fields = list(schema.TABLES[table])
+    cols = ["run_id", "source_file", "source_row"] + fields
+    vals = [run_id, file_id, row_no] + [rec.get(f) for f in fields]
+    con.execute(f"INSERT INTO norm_{table} ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", vals)
+
+
+# --- phase entry point ------------------------------------------------------------------
+
+@dataclass
+class ParseResult:
+    counts: dict[str, int]
+    problems: list[Problem]
+
+
+def run(con: sqlite3.Connection, run_id: str, mapper: MapperFn) -> ParseResult:
+    """Map and normalise every table file of the run. Caller owns the transaction."""
+    counts: dict[str, int] = defaultdict(int)
+    problems: list[Problem] = []
+    files = con.execute(
+        "SELECT file_id, name FROM raw_files WHERE run_id = ? AND kind = 'table' ORDER BY file_id", (run_id,)
+    ).fetchall()
+
+    for file_id, name in files:
+        sample = [json.loads(d) for (d,) in con.execute(
+            "SELECT data FROM raw_rows WHERE run_id = ? AND file_id = ? ORDER BY row_no LIMIT ?",
+            (run_id, file_id, SAMPLE_ROWS),
+        )]
+        headers = list(dict.fromkeys(k for row in sample for k in row))
+        response = mapper(name, headers, sample)
+        if not response or response.get("file_kind") == "unknown":
+            problems.append(Problem(file_id, None, None, name, "file not mapped"))
+            continue
+        mappings, p = store_field_map(con, run_id, file_id, headers, response)
+        problems += p
+        c, p = normalise_file(con, run_id, file_id, mappings)
+        problems += p
+        for t, n in c.items():
+            counts[t] += n
+    return ParseResult(dict(counts), problems)
+
+
+def fixture_mapper(path) -> MapperFn:
+    """Stand-in for the Mapper until it exists: Mapper responses saved in a JSON file,
+    keyed by file name. Used for the thin path and for offline tests (CLAUDE.md rule 18)."""
+    with open(path, encoding="utf-8") as f:
+        saved = json.load(f)
+    return lambda name, headers, sample: saved.get(name)

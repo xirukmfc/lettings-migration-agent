@@ -1,0 +1,128 @@
+"""Value transforms and type checks for the normalised layer.
+
+A transform turns source text into the target form (SPEC §6 Mapper `transform`).
+Then the value is checked against the target field type (`schema.py`).
+Both raise ValueError on a value they cannot read: nothing is guessed.
+No floats anywhere: money is integer pence (CLAUDE.md rule 7).
+"""
+
+import re
+from datetime import date
+
+
+def clean(value: str | None) -> str | None:
+    """Trim and collapse inner whitespace; empty becomes None."""
+    if value is None:
+        return None
+    s = " ".join(value.split())
+    return s or None
+
+
+# --- transforms (SPEC §6) ---------------------------------------------------------------
+
+_MONEY = re.compile(r"^(-)?£?(-)?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?$")
+
+
+def pounds_to_pence(s: str) -> int:
+    t = s.replace(" ", "")
+    neg = t.startswith("(") and t.endswith(")")  # accounting style (250.00)
+    if neg:
+        t = t[1:-1]
+    m = _MONEY.match(t)
+    if not m or (m.group(1) and m.group(2)):
+        raise ValueError(f"not an amount in pounds: {s!r}")
+    pounds = int(m.group(3).replace(",", ""))
+    pence = int((m.group(4) or "0").ljust(2, "0"))
+    total = pounds * 100 + pence
+    return -total if (neg or m.group(1) or m.group(2)) else total
+
+
+def weekly_to_monthly(s: str) -> int:
+    """Weekly rent in pounds to monthly pence. SPEC §11 #6: x 52 / 12."""
+    return per_month(pounds_to_pence(s), "weekly")
+
+
+def date_dmy(s: str) -> str:
+    m = re.fullmatch(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})", s)
+    if not m:
+        raise ValueError(f"not a d/m/Y date: {s!r}")
+    return date(int(m.group(3)), int(m.group(2)), int(m.group(1))).isoformat()
+
+
+def date_iso(s: str) -> str:
+    m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", s)
+    if not m:
+        raise ValueError(f"not a Y-m-d date: {s!r}")
+    return date(int(m.group(1)), int(m.group(2)), int(m.group(3))).isoformat()
+
+
+TRANSFORMS = {
+    "none": lambda s: s,
+    "date_dmy": date_dmy,
+    "date_iso": date_iso,
+    "pounds_to_pence": pounds_to_pence,
+    "weekly_to_monthly": weekly_to_monthly,
+}
+# Listed in SPEC §6 but they create or split records. Added with planted errors #5 and
+# address handling, one at a time (CLAUDE.md rule 11). Until then a mapping using them
+# is rejected, not silently ignored.
+NOT_YET = {"split_names", "split_address"}
+
+
+# --- target field types (schema.py) -----------------------------------------------------
+
+_YES = {"y", "yes", "true", "1", "lead"}
+_NO = {"n", "no", "false", "0"}
+_KIND = {
+    "person": "person", "individual": "person", "private": "person", "sole trader": "person",
+    "company": "company", "ltd": "company", "limited": "company", "limited company": "company",
+    "plc": "company", "llp": "company", "corporate": "company",
+}
+_FREQUENCY = {
+    "monthly": "monthly", "month": "monthly", "pcm": "monthly", "per month": "monthly", "m": "monthly",
+    "weekly": "weekly", "week": "weekly", "pw": "weekly", "per week": "weekly", "w": "weekly",
+    "annual": "annual", "annually": "annual", "yearly": "annual", "pa": "annual", "per annum": "annual",
+}
+
+
+def to_type(value, ftype: str):
+    """Check a transformed value against its field type and return it in canonical form."""
+    if value is None:
+        return None
+    if ftype in ("ref", "text"):
+        return str(value)
+    if ftype == "pence":
+        if isinstance(value, bool) or not isinstance(value, int):
+            if isinstance(value, str) and re.fullmatch(r"-?\d+", value):
+                return int(value)
+            raise ValueError(f"pence must be an integer, got {value!r}")
+        return value
+    if ftype == "date":
+        return date_iso(str(value))
+    key = str(value).strip().lower()
+    if ftype == "bool":
+        if key in _YES:
+            return 1
+        if key in _NO:
+            return 0
+        raise ValueError(f"not a yes/no value: {value!r}")
+    if ftype == "kind":
+        if key in _KIND:
+            return _KIND[key]
+        raise ValueError(f"not person or company: {value!r}")
+    if ftype == "frequency":
+        if key in _FREQUENCY:
+            return _FREQUENCY[key]
+        raise ValueError(f"unknown rent frequency: {value!r}")
+    if ftype == "status":
+        return key
+    raise ValueError(f"unknown field type {ftype!r}")
+
+
+# --- rent per month ---------------------------------------------------------------------
+
+def per_month(pence: int, frequency: str) -> int:
+    """Rent per month in pence, rounded half up. SPEC §11 #6: weekly x 52 / 12."""
+    num, den = {"monthly": (1, 1), "weekly": (52, 12), "annual": (1, 12)}[frequency]
+    q, r = divmod(pence * num, den)
+    return q + 1 if 2 * r >= den else q

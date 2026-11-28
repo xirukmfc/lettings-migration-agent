@@ -15,7 +15,7 @@ cp .env.example .env   # fill in one LLM key
 
 ```
 uv run python -m letmiga.generator --format format1 --out generated
-uv run letmiga run generated/format1/handover_A
+uv run letmiga run generated/format1/handover_A --field-map tests/fixtures/format1_field_map.json
 ```
 
 The run database is `state/letmiga.db`.

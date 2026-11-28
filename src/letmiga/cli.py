@@ -4,7 +4,7 @@ import argparse
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import db, orchestrator
+from . import db, normalize, orchestrator
 
 DEFAULT_DB = Path("state/letmiga.db")
 
@@ -15,15 +15,25 @@ def main(argv: list[str] | None = None) -> int:
     run = sub.add_parser("run", help="process one handover folder")
     run.add_argument("folder", type=Path)
     run.add_argument("--db", type=Path, default=DEFAULT_DB)
+    run.add_argument("--field-map", type=Path,
+                     help="saved Mapper responses (JSON); stand-in until the Mapper exists")
     args = ap.parse_args(argv)
 
     con = db.connect(args.db)
     # Wall-clock time is read here, at the edge, and passed in (CLAUDE.md rule 17).
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    res = orchestrator.run_folder(con, args.folder, now)
+    mapper = normalize.fixture_mapper(args.field_map) if args.field_map else None
+    res = orchestrator.run_folder(con, args.folder, now, mapper)
 
     print(f"{res.run_id}: {res.status}, {len(res.files)} files, db {args.db}")
     for f in res.files:
         rows = f"{f.row_count} rows" if f.kind == "table" else f.kind
         print(f"  {f.file_id}  {f.name:<32} {rows}")
+    if res.parse:
+        print("normalised:")
+        for table, n in res.parse.counts.items():
+            print(f"  norm_{table:<16} {n}")
+        print(f"problems: {len(res.parse.problems)}")
+        for p in res.parse.problems[:20]:
+            print(f"  {p.file_id} row {p.row_no} {p.source_field!r}: {p.error}")
     return 0

@@ -1,11 +1,13 @@
 """SQLite storage. SPEC §4.
 
-Only the run and raw layers exist so far. Later layers are added with the steps
-that write them.
+Run, raw, mapping and normalised layers so far. Later layers are added with the
+steps that write them.
 """
 
 import sqlite3
 from pathlib import Path
+
+from .schema import norm_table_sql
 
 SCHEMA = """
 -- SPEC §4 Run
@@ -45,6 +47,19 @@ CREATE TABLE IF NOT EXISTS raw_docs (
     PRIMARY KEY (run_id, file_id),
     FOREIGN KEY (run_id, file_id) REFERENCES raw_files(run_id, file_id)
 );
+
+-- SPEC §4 Mapping. status: 'accepted' or 'rejected' by the code checks of SPEC §6
+CREATE TABLE IF NOT EXISTS field_map (
+    run_id       TEXT NOT NULL,
+    file_id      TEXT NOT NULL,
+    source_field TEXT,
+    target_table TEXT,
+    target_field TEXT,
+    transform    TEXT,
+    confidence   REAL,
+    status       TEXT NOT NULL CHECK (status IN ('accepted', 'rejected')),
+    FOREIGN KEY (run_id, file_id) REFERENCES raw_files(run_id, file_id)
+);
 """
 
 # CLAUDE.md rule 10: raw tables are read-only after load. Inserts stay allowed
@@ -69,5 +84,5 @@ def connect(path: Path | str) -> sqlite3.Connection:
     con = sqlite3.connect(path)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
-    con.executescript(SCHEMA + _read_only_triggers())
+    con.executescript(SCHEMA + norm_table_sql() + _read_only_triggers())
     return con

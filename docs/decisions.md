@@ -4,6 +4,10 @@ One line per decision that changes behaviour or numbers. Newest first.
 
 | Date | Decision | Why |
 |---|---|---|
+| 2026-11-28 | Until the Mapper exists, phase 2 reads saved Mapper responses from `tests/fixtures/format1_field_map.json` (`--field-map`). Normalise code only carries out a map | Thin path first (rule 11) without format code in the pipeline (rule 8); later the same file keeps tests offline (rule 18) |
+| 2026-11-28 | `split_names` and `split_address` are rejected by the field map check for now; joint tenants stay one tenant record (`A & B`) until planted error #5 is built | One planted error at a time (rule 11); splitting creates records and must go through a case and the journal |
+| 2026-11-28 | Format 1 columns with no field in SPEC §4 stay unmapped: tenancy `Deposit Amount`, landlord `Company Status` and address, property `Area` and type, balance date | Not in the schema (rule 4). Deposit amount is needed for #7 and company status for #12: decide when those errors are built |
+| 2026-11-28 | A norm record id is its source ref; a repeated ref is stored as `ref#2` and reported; a record without a ref gets `file_id:row_no` | Nothing is overwritten or dropped; lineage stays in `source_file`, `source_row` |
 | 2026-11-28 | Format 3 spec moved out of the repo to `~/letmiga-exam/`; its generator is built in branch `exam/format3` and merged after code freeze | SPEC section 10: format 3 is unseen. Agent code must not be fitted to it |
 | 2026-11-28 | Known leak: the session that wrote these rules has read the format 3 spec. It works only on the format 3 generator, never on agent code | Keeps the exam honest; the leak is recorded, not hidden |
 | 2026-11-28 | Trap Pack answers (`EXPECTED.md`, `manifest.json`) are kept out of the repo and ignored by git | The Trap Pack README asks not to give them to the agent or read them before the first run; keeps our result honest |
