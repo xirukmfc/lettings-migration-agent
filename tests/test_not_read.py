@@ -14,6 +14,22 @@ FIXTURE = Path(__file__).parent / "fixtures" / "format1_field_map.json"
 PDF_WITHOUT_ZERO_BYTES = b"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n"
 
 
+def docx(*paragraphs: str) -> bytes:
+    import io
+    import zipfile
+    body = "".join(f"<w:p><w:r><w:t>{p}</w:t></w:r></w:p>" for p in paragraphs)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/'
+                                        f'2006/main"><w:body>{body}</w:body></w:document>')
+    return buf.getvalue()
+
+
+def test_a_word_document_is_read_for_its_text_and_never_as_a_table():
+    assert intake.decode(docx("Hello, world", "a,b,c"), ".docx") == "Hello, world\na,b,c"
+    assert intake.decode(b"PK\x03\x04 broken", ".docx") is None
+
+
 def test_a_pdf_is_never_taken_for_text_even_without_a_zero_byte():
     assert intake.decode(PDF_WITHOUT_ZERO_BYTES, ".pdf") is None
     assert intake.decode(PDF_WITHOUT_ZERO_BYTES, ".PDF") is None
@@ -28,7 +44,8 @@ def run_with_files(tmp_path_factory):
     shutil.copytree(out / "format1" / "handover_A", folder)
     (folder / "documents").mkdir()
     (folder / "documents" / "lease.pdf").write_bytes(PDF_WITHOUT_ZERO_BYTES)
-    (folder / "documents" / "letter.docx").write_bytes(b"PK\x03\x04\x00\x00binary")
+    (folder / "documents" / "letter.docx").write_bytes(b"PK\x03\x04\x00\x00not a real docx")
+    (folder / "documents" / "note.docx").write_bytes(docx("Dear agent, my phone is now 07700 900999.", "Kind regards"))
     path = tmp_path_factory.mktemp("db") / "run.db"
     con = db.connect(path)
     res = orchestrator.run_folder(con, folder, NOW, normalize.fixture_mapper(FIXTURE))
@@ -39,7 +56,8 @@ def test_each_unread_file_is_kept_and_becomes_a_case_for_a_person(run_with_files
     con, res, _ = run_with_files
     kinds = dict(con.execute("SELECT name, kind FROM raw_files WHERE run_id = ? AND name LIKE 'documents/%'",
                              (res.run_id,)).fetchall())
-    assert kinds == {"documents/lease.pdf": "unknown", "documents/letter.docx": "unknown"}
+    assert kinds == {"documents/lease.pdf": "unknown", "documents/letter.docx": "unknown",
+                     "documents/note.docx": "doc"}                 # a real .docx is read like a note
     cases = {r for (r,) in con.execute(
         "SELECT r.record_id FROM cases c JOIN case_records r USING (run_id, case_id) "
         "WHERE c.run_id = ? AND c.case_type = 'document_not_read' AND c.status = 'flagged'", (res.run_id,))}

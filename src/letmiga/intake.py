@@ -38,14 +38,45 @@ def list_files(folder: Path) -> list[Path]:
     )
 
 
-# Formats this tool does not read (SPEC §16: no PDF parsing). Known by name, so a PDF without a
-# zero byte is never taken for a text and handed to the Reader as noise. Kept as they came.
-NOT_READ = {".pdf", ".doc", ".docx", ".rtf", ".odt", ".xls", ".xlsx", ".ods", ".png", ".jpg", ".jpeg", ".gif",
+# Formats this tool does not read (yet). Known by name, so a PDF without a zero byte is never taken
+# for a text and handed to the Reader as noise. Kept as they came, and sent to a person.
+NOT_READ = {".pdf", ".doc", ".rtf", ".odt", ".xls", ".xlsx", ".ods", ".png", ".jpg", ".jpeg", ".gif",
             ".heic", ".tif", ".tiff", ".zip", ".msg", ".eml"}
 
 
+def docx_text(raw: bytes) -> str | None:
+    """The text of a Word .docx: it is a zip of XML; paragraphs become lines. Standard library only.
+    None when the file is not a readable .docx."""
+    import io
+    import re
+    import zipfile
+    from xml.etree import ElementTree as ET
+    w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            root = ET.fromstring(z.read("word/document.xml"))
+    except (zipfile.BadZipFile, KeyError, ET.ParseError):
+        return None
+    lines = []
+    for para in root.iter(w + "p"):
+        parts = []
+        for node in para.iter():
+            if node.tag == w + "t" and node.text:
+                parts.append(node.text)
+            elif node.tag in (w + "tab",):
+                parts.append("\t")
+            elif node.tag in (w + "br", w + "cr"):
+                parts.append("\n")
+        lines.append("".join(parts))
+    text = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    return text or None
+
+
 def decode(raw: bytes, suffix: str = "") -> str | None:
-    """Text of the file, or None when it is binary or a format that is not read."""
+    """Text of the file, or None when it is binary or a format that is not read. A Word .docx is
+    read for its text (the Reader reads it like a note); a .docx with no text stays not read."""
+    if suffix.lower() == ".docx":
+        return docx_text(raw)
     if suffix.lower() in NOT_READ or b"\x00" in raw:
         return None
     for enc in ("utf-8-sig", "cp1252"):
@@ -110,7 +141,8 @@ def load_folder(con: sqlite3.Connection, run_id: str, folder: Path) -> list[Load
         file_id = f"F-{i:03d}"
         name = path.relative_to(folder).as_posix()
         text = decode(raw, path.suffix)
-        table = parse_table(text) if text is not None else None
+        # a Word document is always a document: its text is never read as a table
+        table = parse_table(text) if text is not None and path.suffix.lower() != ".docx" else None
 
         if table is not None:
             kind = "table"
