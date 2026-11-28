@@ -650,3 +650,87 @@ def test_still_paying_end_to_end_changes_nothing(tmp_path):
     assert res.cases == [("C-0001", "expired_tenancy", "no_action")]
     assert con.execute("SELECT status FROM stg_tenancies").fetchone()[0] == "current"
     assert con.execute("SELECT COUNT(*) FROM journal").fetchone()[0] == 0
+
+
+# --- SPEC §11 #7: deposit amounts disagree ----------------------------------------------
+
+from letmiga.checks import deposit_mismatches, is_deposit_entry  # noqa: E402
+
+
+def TD(i, amount):
+    return {"id": i, "deposit_amount": amount}
+
+
+def DP(i, tenancy, amount):
+    return {"id": i, "tenancy_id": tenancy, "amount": amount}
+
+
+def LG(i, tenancy, amount, kind="Deposit Received"):
+    return {"id": i, "tenancy_id": tenancy, "amount": amount, "entry_type": kind, "entry_date": "2026-05-01"}
+
+
+@pytest.mark.parametrize("kind,yes", [("Deposit B/F", True), ("deposit_received", True), ("DEP received", True),
+                                      ("Rent Receipt", False), ("Depot fee", False), (None, False)])
+def test_deposit_entry_by_its_type(kind, yes):
+    assert is_deposit_entry({"entry_type": kind}) is yes
+
+
+def test_two_sources_against_one_give_a_recommendation_and_a_money_flag():
+    [f] = deposit_mismatches([TD("T-1", 150000)], [DP("D-1", "T-1", 145000)], [LG("E1", "T-1", 145000)])
+    assert f.records == ["tenancies:T-1", "deposits:D-1"]
+    assert f.details == {"sources": {"tenancy": 150000, "deposit file": 145000, "ledger": 145000}, "agreed": 145000}
+    body = stand_in(f, {})
+    assert body["changes"] == [{"field": "deposit_amount", "from": 150000, "to": 145000}]
+    assert "145000p per deposit file and ledger" in body["rationale"]
+    assert rules.identity_problems(body, f) == []
+    d = rules.set_field(body["changes"], [e.kind for e in f.evidence])
+    assert not d.apply and d.rule == "SPEC §7 Money"
+
+
+def test_no_two_sources_agree_is_a_plain_flag():
+    [f] = deposit_mismatches([TD("T-1", 150000)], [DP("D-1", "T-1", 145000)], [LG("E1", "T-1", 140000)])
+    assert f.details["agreed"] is None
+    body = stand_in(f, {})
+    assert body["action"] == "flag" and "no two sources agree" in body["rationale"]
+
+
+@pytest.mark.parametrize("tenancies,deposits,ledger", [
+    ([TD("T-1", 145000)], [DP("D-1", "T-1", 145000)], [LG("E1", "T-1", 145000)]),   # all agree
+    ([TD("T-1", 145000)], [], []),                                                   # one source only
+    ([TD("T-1", None)], [DP("D-1", "T-1", 145000)], []),                             # one source only
+    ([TD("T-1", 145000)], [DP("D-1", "T-1", 145000)], [LG("E1", "T-1", -145000, "Deposit To Scheme")]),
+    ([TD("T-1", 145000)], [DP("D-1", "T-1", 145000)], [LG("E1", "T-1", 99999, "Rent Receipt")]),
+])
+def test_no_deposit_case(tenancies, deposits, ledger):
+    assert deposit_mismatches(tenancies, deposits, ledger) == []
+
+
+def test_deposit_split_over_two_ledger_entries_is_added_up():
+    ledger = [LG("E1", "T-1", 100000, "Deposit B/F"), LG("E2", "T-1", 45000)]
+    assert deposit_mismatches([TD("T-1", 145000)], [DP("D-1", "T-1", 145000)], ledger) == []
+
+
+def test_deposit_mismatch_end_to_end_flags_both_records_changes_nothing(tmp_path):
+    maps = {
+        "t.csv": {"file_kind": "tenancies", "mappings": [
+            M("Ref", "tenancies.id"), M("Deposit", "tenancies.deposit_amount", "pounds_to_pence")]},
+        "d.csv": {"file_kind": "deposits", "mappings": [
+            M("Ref", "deposits.id"), M("Tenancy", "deposits.tenancy_id"), M("Amount", "deposits.amount", "pounds_to_pence")]},
+        "e.csv": {"file_kind": "ledger", "mappings": [
+            M("Ref", "ledger.id"), M("Date", "ledger.entry_date", "date_dmy"), M("Tenancy", "ledger.tenancy_id"),
+            M("Type", "ledger.entry_type"), M("Amount", "ledger.amount", "pounds_to_pence")]},
+        "b.csv": MAPS["b.csv"],
+    }
+    files = {"t.csv": "Ref,Deposit\nT-1,1500.00\n", "d.csv": "Ref,Tenancy,Amount\nD-1,T-1,1450.00\n",
+             "e.csv": "Ref,Date,Tenancy,Type,Amount\nE1,01/05/2026,T-1,Deposit Received,1450.00\n",
+             "b.csv": "Date,Balance\n01/05/2026,1450.00\n"}
+    for n, t in files.items():
+        (tmp_path / n).write_text(t)
+    con = db.connect(":memory:")
+    res = orchestrator.run_folder(con, tmp_path, NOW, lambda name, h, s: maps.get(name))
+    assert res.status == "done" and res.cases == [("C-0001", "deposit_mismatch", "flagged")]
+    assert con.execute("SELECT COUNT(*) FROM journal").fetchone()[0] == 0
+    t = con.execute("SELECT deposit_amount, review_status, review_reason FROM stg_tenancies").fetchone()
+    assert (t["deposit_amount"], t["review_status"]) == (150000, "flagged")   # amount not changed
+    assert "SPEC §7 Money" in t["review_reason"] and "recommendation: deposit held is 145000p" in t["review_reason"]
+    assert con.execute("SELECT review_status FROM stg_deposits").fetchone()[0] == "flagged"

@@ -88,8 +88,8 @@ def identity_problems(body: dict, finding) -> list[str]:
     if body.get("confidence") == "low":
         problems.append("confidence low")
     if body.get("action") == "set_field":
-        if len(body.get("records", [])) != 1:
-            problems.append("set_field takes exactly one record")
+        if len(body.get("records", [])) != 1 or body["records"][0] not in finding.records:
+            problems.append("set_field takes exactly one record of the case")
         for c in body.get("changes", []):
             if not {"field", "from", "to"} <= set(c):
                 problems.append(f"change needs field, from and to: {c}")
@@ -100,4 +100,6 @@ def identity_problems(body: dict, finding) -> list[str]:
             problems.append("survivor is not one of the records")
         if sorted(body.get("records", [])) != sorted(finding.records):
             problems.append("records differ from the case")
+    elif any(r not in finding.records for r in body.get("records", [])):
+        problems.append("records not in the case")
     return problems

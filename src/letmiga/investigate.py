@@ -16,6 +16,26 @@ def choose_survivor(records: list[str], links: dict[str, int]) -> str:
 
 def rules_identity(f: Finding, links: dict[str, int]) -> dict:
     """Stand-in for the Identity agent (SPEC §6 Identity response)."""
+    if f.case_type == "deposit_mismatch":
+        src, agreed = f.details["sources"], f.details["agreed"]
+        tenancy = f.records[0]
+        said = ", ".join(f"{k} {v}p" for k, v in src.items())
+        if agreed is not None and src.get("tenancy") not in (None, agreed):
+            changes = [{"field": "deposit_amount", "from": src["tenancy"], "to": agreed}]
+            why = f"deposit held is {agreed}p per " + " and ".join(k for k, v in src.items() if v == agreed) \
+                  + f"; the tenancy says {src['tenancy']}p ({said})"
+        else:
+            changes, why = [], f"deposit amounts disagree and no two sources agree ({said})"
+        return {
+            "action": "set_field" if changes else "flag",
+            "records": [tenancy],
+            "survivor": None,
+            "changes": changes,
+            "rationale": why,
+            "evidence": [{"kind": e.kind, "ref": e.ref, "supports": "for"} for e in f.evidence],
+            "confidence": "high" if changes else "low",
+            "missing": None if changes else "which deposit amount is right",
+        }
     if f.case_type == "expired_tenancy":
         d = f.details
         if d["paid_after_end"]:

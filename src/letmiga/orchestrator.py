@@ -194,6 +194,8 @@ def decide(con: sqlite3.Connection, run_id: str, proposals: list[Proposal], now:
             d = rules.Decision(False, "SPEC §6 Identity flag", body["rationale"])
         else:
             d = rules.Decision(False, "SPEC §7", f"action {body['action']!r} has no rule yet")
+        if d.rule == "SPEC §7 Money":  # always flagged, with the recommendation and its basis
+            d = rules.Decision(False, d.rule, f"{d.reason}; recommendation: {body['rationale']}")
         if p.problems:  # a failed code check always flags; the reason keeps what the check found
             rule_words = [d.reason] if not d.apply else []
             found = [c for c in f.conflicts if not any(c in w for w in rule_words)]

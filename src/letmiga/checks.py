@@ -258,6 +258,53 @@ def joint_tenants(tenants: list[dict]) -> list[Finding]:
     return findings
 
 
+def is_deposit_entry(e: dict) -> bool:
+    """A ledger entry about a deposit: its type says so, in any export ('Deposit B/F',
+    'deposit_received', 'DEP received' ...)."""
+    return bool(re.search(r"\bdep(osit)?\b|deposit", (e.get("entry_type") or "").lower()))
+
+
+def deposit_mismatches(tenancies: list[dict], deposits: list[dict], ledger: list[dict]) -> list[Finding]:
+    """SPEC §11 #7. The deposit in the tenancy, in the deposit file and received in the
+    ledger must be the same amount. When they differ, the amount two sources agree on is
+    the recommendation; the change itself is never made by rule (SPEC §7 Money)."""
+    held: dict[str, list[dict]] = {}
+    for d in deposits:
+        if d.get("tenancy_id") and d.get("amount") is not None:
+            held.setdefault(d["tenancy_id"], []).append(d)
+    received: dict[str, list[dict]] = {}
+    for e in ledger:
+        if e.get("tenancy_id") and e.get("amount") is not None and e["amount"] > 0 and is_deposit_entry(e):
+            received.setdefault(e["tenancy_id"], []).append(e)
+
+    findings = []
+    for t in tenancies:
+        sources = {}
+        if t.get("deposit_amount") is not None:
+            sources["tenancy"] = t["deposit_amount"]
+        if t["id"] in held:
+            sources["deposit file"] = sum(d["amount"] for d in held[t["id"]])
+        if t["id"] in received:
+            sources["ledger"] = sum(e["amount"] for e in received[t["id"]])
+        if len(sources) < 2 or len(set(sources.values())) == 1:
+            continue
+        counts: dict[int, list[str]] = {}
+        for name, v in sources.items():
+            counts.setdefault(v, []).append(name)
+        agreed = [v for v, names in counts.items() if len(names) >= 2]
+        evidence = [Evidence("row", f"tenancies:{t['id']}", f"tenancy deposit {sources.get('tenancy')}p")]
+        evidence += [Evidence("row", f"deposits:{d['id']}", f"deposit file {d['amount']}p") for d in held.get(t["id"], [])]
+        evidence += [Evidence("payment", f"ledger:{e['id']}", f"deposit received {e['amount']}p {e.get('entry_date')}")
+                     for e in received.get(t["id"], [])]
+        findings.append(Finding(
+            "deposit_mismatch",
+            [f"tenancies:{t['id']}"] + [f"deposits:{d['id']}" for d in held.get(t["id"], [])],
+            evidence, strong_keys=[], conflicts=[],
+            details={"sources": sources, "agreed": agreed[0] if len(agreed) == 1 else None},
+        ))
+    return findings
+
+
 LIVE_STATUSES = {"current", "active", "live", "periodic"}
 
 
@@ -309,8 +356,11 @@ def run(con, run_id: str) -> list[Finding]:
         "SELECT * FROM norm_tenants WHERE run_id = ? ORDER BY id", (run_id,))]
     ledger = [dict(r) for r in con.execute(
         "SELECT * FROM norm_ledger WHERE run_id = ? ORDER BY id", (run_id,))]
+    deposits = [dict(r) for r in con.execute(
+        "SELECT * FROM norm_deposits WHERE run_id = ? ORDER BY id", (run_id,))]
     return (dupes + similar_landlords(landlords, dupes)
             + duplicate_properties(properties, tenancies, same_landlord_groups(dupes))
             + unit_variants(properties, tenancies)
             + joint_tenants(tenants)
-            + expired_tenancies(tenancies, ledger, export_date(con, run_id)))
+            + expired_tenancies(tenancies, ledger, export_date(con, run_id))
+            + deposit_mismatches(tenancies, deposits, ledger))

@@ -144,7 +144,7 @@ def test_package_a_record_points_back_to_its_raw_row(run_a):
 def test_package_a_field_map_is_stored(run_a):
     con, _ = run_a
     rows = con.execute("SELECT status, COUNT(*) FROM field_map GROUP BY status").fetchall()
-    assert dict(rows) == {"accepted": 46}
+    assert dict(rows) == {"accepted": 47}
 
 
 # --- SPEC §6 code checks on a Mapper response -------------------------------------------

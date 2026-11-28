@@ -28,6 +28,8 @@ TABLES: dict[str, dict[str, str]] = {
         "id": "ref", "property_id": "ref", "status": "status", "start_date": "date",
         "end_date": "date", "rent_amount": "pence", "rent_frequency": "frequency",
         "rent_monthly": "pence",
+        # deposit_amount: the deposit agreed in the tenancy. Added 2026-11-28 for SPEC §11 #7
+        "deposit_amount": "pence",
     },
     "tenancy_tenants": {"id": "ref", "tenancy_id": "ref", "tenant_id": "ref", "is_lead": "bool"},
     "deposits": {
