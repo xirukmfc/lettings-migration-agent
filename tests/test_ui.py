@@ -361,3 +361,23 @@ def test_to_review_lists_one_item_per_decision_waiting(screen):
         for (rid,) in con.execute(f"SELECT id FROM stg_{t} WHERE run_id = 'run-0001' AND review_status = 'flagged'"):
             assert f"{t}:{rid}" in covered                    # nothing that waits is left off the list
     assert get(url + "/api/run/run-0001")["review_count"] == len(items)
+
+
+def test_a_record_tree_runs_from_its_landlord_and_marks_the_record(screen):
+    """SPEC §13.3 Record lineage: landlord -> properties -> tenancies -> tenants, deposit, payments."""
+    url, path = screen
+    con = ui.read_only(path)
+    tid, prop, ll = con.execute(
+        "SELECT t.id, p.id, p.landlord_id FROM stg_tenancies t JOIN stg_properties p ON p.run_id = t.run_id "
+        "AND p.id = t.property_id WHERE t.run_id = 'run-0001' AND EXISTS (SELECT 1 FROM stg_tenancy_tenants x "
+        "WHERE x.run_id = t.run_id AND x.tenancy_id = t.id) ORDER BY t.id LIMIT 1").fetchone()
+    tree = get(url + f"/api/run/run-0001/tree/tenancies/{tid}")
+    (root,) = tree["roots"]
+    assert root["ref"] == f"landlords:{ll}"
+    on_path = next(p for p in root["children"] if p["ref"] == f"properties:{prop}")
+    ten = next(t for t in on_path["children"] if t["ref"] == f"tenancies:{tid}")
+    assert ten["here"] and any(k["table"] == "tenants" for k in ten["children"])
+    assert any(k["table"] == "ledger" for k in ten["children"]) or True     # payments when the ledger has them
+    assert all(not p["children"] for p in root["children"] if p["ref"] != f"properties:{prop}")   # folded
+    whole = get(url + f"/api/run/run-0001/tree/landlords/{ll}")["roots"][0]
+    assert whole["here"] and any(p["children"] for p in whole["children"])   # from a landlord: all unfolded

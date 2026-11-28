@@ -217,6 +217,18 @@
   .st.review, .st.flagged, .st.partial { color: var(--yel-ink); }
   .st.created, .st.running, .st.proposed { color: var(--blue-ink); }
   .st.stopped, .st.bad, .st.blocked { color: var(--red-ink); }
+  .drawer.wide { width: min(1120px, 78vw); }
+  .tree-wrap { max-height: calc(100vh - 150px); overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--head); }
+  svg.tree { display: block; }
+  svg.tree .edge { fill: none; stroke: #CFCFD4; stroke-width: 1.2; }
+  svg.tree .node rect { fill: #fff; stroke: var(--line); }
+  svg.tree .node.link { cursor: pointer; }
+  svg.tree .node.link:hover rect { stroke: var(--ink-2); }
+  svg.tree .node.flagged rect { fill: var(--yel-bg); stroke: var(--yel-line); }
+  svg.tree .node.here rect { fill: var(--blue-bg); stroke: var(--blue); stroke-width: 1.6; }
+  svg.tree .node.ledger rect { fill: var(--head); stroke-dasharray: 3 3; }
+  svg.tree text.l { font: 600 12.5px var(--sans); fill: var(--ink); }
+  svg.tree text.s { font: 11px var(--sans); fill: var(--soft); }
   a.ref { font-size: 12.5px; color: var(--soft); text-decoration: underline; text-decoration-color: var(--line);
           text-underline-offset: 3px; }
   a.ref:hover { color: var(--ink); text-decoration-color: currentColor; }
@@ -400,7 +412,7 @@ let S = {timer: null, lastKey: null, canImport: false, kill: false};
 function route(hash) {
   const parts = (hash ?? location.hash).replace(/^#\/?/, "").split("/").map(decodeURIComponent);
   if (parts[0] !== "run" || !parts[1]) return {run: null, view: "runs", a: parts[1]};
-  return {run: parts[1], view: parts[2] || "overview", a: parts[3], b: parts[4]};
+  return {run: parts[1], view: parts[2] || "overview", a: parts[3], b: parts[4], c: parts[5]};
 }
 const link = (run, ...rest) => "#/run/" + [run, ...rest].map(enc).join("/");
 
@@ -690,6 +702,7 @@ function drawFile(s, d) {
 document.addEventListener("keydown", (e) => {
   const r = route();
   if (e.key === "Escape" && r.view === "files" && r.a) location.hash = link(r.run, "files");
+  if (e.key === "Escape" && r.view === "record" && r.c === "tree") location.hash = link(r.run, "record", r.a, r.b);
 });
 
 // What each file state means, said on the pill and on hover
@@ -751,6 +764,62 @@ function drawFiles(s, files, open) {
           onclick: (e) => e.stopPropagation()}, "mapping") : null)),
       f.kind === "table" && (f.rejected || []).length ? h("tr", {}, h("td", {colspan: 6, class: "muted", style: "background:var(--head)"},
         "Rejected mappings: " + f.rejected.map(m => m.source_field + " → " + m.target_table + "." + m.target_field).join(", "))) : null])));
+}
+
+// ---- record tree (SPEC §13.3 Record lineage): landlord -> properties -> tenancies -> people, money ----
+function drawTree(s, table, rid, d) {
+  const run = s.run.run_id, NS = "http://www.w3.org/2000/svg";
+  const W = 200, H = 44, GX = 36, GY = 10, PAD = 12;
+  const svg = (tag, attrs, ...kids) => { const e = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs || {})) if (v != null) e.setAttribute(k, v);
+    kids.forEach(k => e.append(k)); return e; };
+  const text = (x, y, s, cls) => { const e = svg("text", {x, y, class: cls}); e.textContent = s; return e; };
+  const cut = (s, n) => (s = String(s ?? "")).length > n ? s.slice(0, n - 1) + "…" : s;
+  // layout: leaves one under another, a parent in the middle of its children, one column per level
+  let row = 0, depth = 0;
+  const place = (n, lvl) => {
+    depth = Math.max(depth, lvl);
+    n.x = PAD + lvl * (W + GX);
+    if (!n.children.length) { n.y = PAD + row++ * (H + GY); return; }
+    n.children.forEach(c => place(c, lvl + 1));
+    n.y = (n.children[0].y + n.children[n.children.length - 1].y) / 2;
+  };
+  d.roots.forEach(r => { place(r, 0); row += 0.5; });
+  const width = PAD * 2 + (depth + 1) * W + depth * GX, height = PAD * 2 + row * (H + GY);
+  const g = svg("svg", {class: "tree", width, height, viewBox: `0 0 ${width} ${height}`, role: "img",
+                        "aria-label": "Records linked to " + table + ":" + rid});
+  const draw = (n) => {
+    n.children.forEach(c => {
+      const x1 = n.x + W, y1 = n.y + H / 2, x2 = c.x, y2 = c.y + H / 2, mx = (x1 + x2) / 2;
+      g.append(svg("path", {d: `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`, class: "edge"}));
+      draw(c);
+    });
+    const box = svg("g", {class: "node " + n.table + (n.here ? " here" : "") + (n.flagged ? " flagged" : "")
+                     + (n.ref ? " link" : ""), transform: `translate(${n.x},${n.y})`});
+    box.append(svg("rect", {width: W, height: H, rx: 8}), text(10, 18, cut(n.label, 28), "l"),
+               text(10, 34, cut(n.sub + (n.ours ? " · ours " + n.ours : ""), 34), "s"));
+    if (n.ref) {
+      const [t, i] = n.ref.split(":");
+      box.addEventListener("click", () => { location.hash = link(run, "record", t, i); });
+      const tip = svg("title"); tip.textContent = n.label + " — " + n.sub; box.append(tip);
+    }
+    g.append(box);
+  };
+  d.roots.forEach(draw);
+  put($("drawer"), h("aside", {class: "drawer wide", role: "dialog", "aria-label": "Tree"},
+    h("header", {}, icon("records"), h("h2", {}, "Tree · " + table + ":" + rid), h("span", {class: "grow"}),
+      h("button", {class: "btn icon", "aria-label": "Close", onclick: () => { location.hash = link(run, "record", table, rid); }}, "✕")),
+    h("div", {class: "body"},
+      h("p", {class: "muted", style: "margin:0 0 12px"}, "From the landlord down: properties, tenancies, tenants, deposits and payments, "
+        + "as they will be imported. Blue: this record. Yellow: waits for a person. Click a box to open it."),
+      h("div", {class: "tree-wrap"}, g),
+      d.not_drawn ? h("p", {class: "muted"}, nf(d.not_drawn) + " more properties not drawn.") : null)));
+  const here = g.querySelector(".node.here"), wrap = $("drawer").querySelector(".tree-wrap");   // bring this record into view
+  if (here && wrap) {
+    const [, x, y] = here.getAttribute("transform").match(/translate\(([\d.]+),([\d.]+)\)/).map(Number);
+    wrap.scrollLeft = Math.max(0, x + W - wrap.clientWidth + PAD);
+    wrap.scrollTop = Math.max(0, y - wrap.clientHeight / 2);
+  }
 }
 
 // ---- to review (SPEC §13): a person answers each question with one of its fixed choices -------------
@@ -854,7 +923,10 @@ const changeRows = (changes, run, withRecord) => changes.map(j => h("tr", {}, h(
 
 function drawRecord(s, d) {
   const run = s.run.run_id, [table] = d.ref.split(":");
+  const treeable = ["landlords", "properties", "tenancies", "tenants", "deposits", "tenancy_tenants"].includes(table);
   frame(s, d.ref, {crumb: backTo(run, [link(run, "records", table, "all"), TABLE_LABEL[table] || table]),
+      actions: treeable ? h("a", {class: "btn", href: link(run, "record", table, d.ref.split(":")[1], "tree")},
+        icon("records"), "Show tree") : null,
       meta: [d.after ? pill(d.after.review_status === "flagged" ? "review" : "clean", STATE_LABEL[d.after.review_status === "flagged" ? "review" : "clean"])
         : pill("merged", "merged into " + (d.target_id || "?")),
         d.ours ? h("span", {class: "meta", title: "matched by " + d.ours.matched_by}, "Ours: ", h("b", {class: "mono"}, d.ours.our_id)) : null,
@@ -973,7 +1045,7 @@ async function tick(force) {
     const key = location.hash + "|" + (s && s.run ? s.run.status + s.run.phase + s.calls.length : "");
     if (s && s.run && (force || running || key !== S.lastKey)) {
       S.lastKey = key;
-      if (!(r.view === "files" && r.a)) put($("drawer"));
+      if (!(r.view === "files" && r.a) && !(r.view === "record" && r.c === "tree")) put($("drawer"));
       const base = "/api/run/" + enc(run);
       if (r.view === "overview") drawOverview(s, await get(base + "/overview"));
       else if (r.view === "files") {
@@ -988,7 +1060,10 @@ async function tick(force) {
         drawRecords(s, o, table, status, q || "",
           await get(base + "/records/" + enc(table) + "?status=" + enc(status) + (q ? "&q=" + enc(q) : "")));
       }
-      else if (r.view === "record") drawRecord(s, await get(base + "/record/" + enc(r.a) + "/" + enc(r.b)));
+      else if (r.view === "record") {
+        drawRecord(s, await get(base + "/record/" + enc(r.a) + "/" + enc(r.b)));
+        if (r.c === "tree") drawTree(s, r.a, r.b, await get(base + "/tree/" + enc(r.a) + "/" + enc(r.b)));
+      }
       else if (r.view === "cases") drawCases(s, (await get(base + "/cases")).cases, r.a, r.b);
       else if (r.view === "case") drawCase(s, await get(base + "/case/" + enc(r.a)));
       else if (r.view === "money") drawMoney(s, await get(base + "/money"));

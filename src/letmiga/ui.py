@@ -424,6 +424,109 @@ def reveal(con, run_id: str, file_id: str | None, open_it: bool = False) -> tupl
     return True, str(target)
 
 
+TREE_MAX = 40   # properties, or tenancies of a property, drawn at most; the rest are counted
+
+
+def record_tree(con, run_id: str, table: str, rid: str) -> dict | None:
+    """SPEC §13.3 Record lineage: the records around one record as staged, as a tree from its landlord:
+    landlord -> properties -> tenancies -> tenants, deposit, payments. The record asked for is marked."""
+    from .checks import is_deposit_entry
+
+    def get(t, i):
+        r = one(con, f"SELECT * FROM stg_{t} WHERE run_id = ? AND id = ?", (run_id, i)) if i else None
+        if r is None and i:   # merged into another record: follow it
+            m = one(con, "SELECT target_id FROM id_map WHERE run_id = ? AND source_table = ? AND source_id = ?",
+                    (run_id, t, i))
+            if m and m["target_id"] != i:
+                return get(t, m["target_id"])
+        return r
+
+    start = get(table, rid)
+    if start is None:
+        return None
+    landlords, path = [], set()   # path: the properties on the way to the record (the rest stay folded)
+    if table == "landlords":
+        landlords = [start["id"]]
+    elif table == "properties":
+        landlords, path = [start["landlord_id"]], {start["id"]}
+    elif table in ("tenancies", "deposits", "tenancy_tenants"):
+        ten = start if table == "tenancies" else get("tenancies", start["tenancy_id"])
+        prop = get("properties", ten["property_id"]) if ten else None
+        landlords = [prop["landlord_id"]] if prop else []
+        path = {prop["id"]} if prop else set()
+    elif table == "tenants":
+        for (tid,) in con.execute("SELECT tenancy_id FROM stg_tenancy_tenants WHERE run_id = ? AND tenant_id = ?",
+                                  (run_id, start["id"])):
+            ten = get("tenancies", tid)
+            prop = get("properties", ten["property_id"]) if ten else None
+            if prop:
+                path.add(prop["id"])
+                if prop["landlord_id"] not in landlords:
+                    landlords.append(prop["landlord_id"])
+    ours = dict(con.execute("SELECT source_table || ':' || source_id, our_id FROM our_links WHERE run_id = ?",
+                            (run_id,)).fetchall())
+    marked = f"{table}:{start['id']}"
+
+    def node(t, r, label, sub, kids=()):
+        ref = f"{t}:{r['id']}"
+        return {"ref": ref, "table": t, "label": label or r["id"], "sub": sub,
+                "flagged": r.get("review_status") == "flagged", "here": ref == marked,
+                "ours": ours.get(ref), "children": list(kids)}
+
+    def money(p):
+        return (f"-£{abs(p) // 100:,}.{abs(p) % 100:02d}" if p < 0 else f"£{p // 100:,}.{p % 100:02d}") if p is not None else ""
+
+    def payments(tid):
+        rows_ = [dict(r) for r in con.execute("SELECT entry_type, amount FROM stg_ledger WHERE run_id = ? AND tenancy_id = ?",
+                                               (run_id, tid))]
+        rent = [r["amount"] for r in rows_ if not is_deposit_entry(r) and (r["amount"] or 0) > 0]
+        if not rows_:
+            return []
+        return [{"ref": None, "table": "ledger", "label": f"{len(rows_)} payments",
+                 "sub": f"{money(sum(rent))} rent in" if rent else "no rent in", "flagged": False, "here": False,
+                 "ours": None, "children": []}]
+
+    def tenancy(t):
+        kids = []
+        for tt in con.execute("SELECT tenant_id, is_lead FROM stg_tenancy_tenants WHERE run_id = ? AND tenancy_id = ? "
+                              "ORDER BY is_lead DESC, tenant_id", (run_id, t["id"])):
+            tn = get("tenants", tt["tenant_id"])
+            if tn:
+                kids.append(node("tenants", tn, tn["full_name"], tn["id"] + (" · lead" if tt["is_lead"] else "")))
+        for d in con.execute("SELECT * FROM stg_deposits WHERE run_id = ? AND tenancy_id = ?", (run_id, t["id"])):
+            d = dict(d)
+            kids.append(node("deposits", d, f"Deposit {money(d['amount'])}", f"{d['id']} · {d.get('scheme') or 'no scheme'}"))
+        kids += payments(t["id"])
+        span = f"{t.get('start_date') or '?'} → {t.get('end_date') or '…'}"
+        return node("tenancies", t, f"{(t.get('status') or 'tenancy').capitalize()} · {span}",
+                    f"{t['id']} · {money(t.get('rent_monthly'))}/month" if t.get("rent_monthly") else t["id"], kids)
+
+    def prop(p):
+        tens = [dict(r) for r in con.execute("SELECT * FROM stg_tenancies WHERE run_id = ? AND property_id = ? "
+                                             "ORDER BY start_date DESC, id LIMIT ?", (run_id, p["id"], TREE_MAX))]
+        addr = " ".join(x for x in (p.get("unit"), p.get("building_no"), p.get("street")) if x)
+        sub = f"{p['id']} · {p.get('postcode') or ''}".strip(" ·")
+        if path and p["id"] not in path:   # not on the way to the record: folded, with what it holds
+            return node("properties", p, addr, f"{sub} · {len(tens)} tenanc{'y' if len(tens) == 1 else 'ies'}")
+        return node("properties", p, addr, sub, [tenancy(t) for t in tens])
+
+    roots, more = [], 0
+    for lid in landlords:
+        ll = get("landlords", lid)
+        if ll is None:
+            continue
+        props = [dict(r) for r in con.execute("SELECT * FROM stg_properties WHERE run_id = ? AND landlord_id = ? "
+                                              "ORDER BY id", (run_id, ll["id"]))]
+        more += max(0, len(props) - TREE_MAX)
+        if table == "properties":   # a landlord with many properties: keep the one asked for in view
+            props.sort(key=lambda p: p["id"] != start["id"])
+        roots.append(node("landlords", ll, ll["full_name"], f"{ll['id']} · {ll.get('kind') or ''}".strip(" ·"),
+                          [prop(p) for p in props[:TREE_MAX]]))
+    if not roots:   # a record with no landlord in the export: draw it alone
+        roots = [node(table, start, start.get("full_name") or start["id"], start["id"])]
+    return {"ref": marked, "roots": roots, "not_drawn": more}
+
+
 def records(con, run_id: str, table: str, status: str, q: str, limit: int = 300) -> dict:
     """Records of one table as staged: clean, for review (quarantine), merged into another, created."""
     if table not in schema.TABLES:
@@ -566,6 +669,9 @@ def make_handler(db_path: Path, revert_now, import_now=None, import_reviewed_now
                 if len(parts) == 5 and parts[:2] == ["api", "run"] and parts[3] == "file":
                     d = file_content(con, parts[2], parts[4])
                     return self._json(200, d) if d else self._json(404, {"error": "no such file"})
+                if len(parts) == 6 and parts[:2] == ["api", "run"] and parts[3] == "tree":
+                    d = record_tree(con, parts[2], parts[4], parts[5])
+                    return self._json(200, d) if d else self._json(404, {"error": "no such record"})
                 if len(parts) == 6 and parts[:2] == ["api", "run"] and parts[3] == "record":
                     d = record_detail(con, parts[2], parts[4], parts[5])
                     return self._json(200, d) if d else self._json(404, {"error": "no such record"})

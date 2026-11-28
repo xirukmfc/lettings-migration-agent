@@ -480,7 +480,9 @@ One page, no frontend framework. It only shows what is in the database.
 2. **Case list and case screen:** before and after side by side, evidence with sources,
    who decided and by which rule, step log, link to the LangFuse trace.
 3. **Record lineage (if time allows):** old records on the left, new record on the right,
-   re-pointed properties and tenancies below.
+   re-pointed properties and tenancies below. Built 2026-11-29 as a tree on the record page
+   ("Show tree"): from the landlord down to properties, tenancies, tenants, deposits and
+   payments as staged; the record asked for marked; branches off its path folded.
 
 Tracing: LangFuse if keys are set, and always a local JSON trace in `traces/`.
 
