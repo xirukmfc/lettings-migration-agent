@@ -280,6 +280,10 @@ Conservation check after writing:
 Reader isolation: the Reader sees hostile text and has no tools. Other agents see only
 extracted facts, never the original text.
 
+Table cells: the checks (phase 3, code) also scan cell text for instruction-like phrases.
+A hit is logged as an injection attempt and never followed. Added 2026-11-28, see
+`docs/decisions.md`.
+
 ## 9. Target sandbox
 
 A small separate service that plays the buyer's platform.

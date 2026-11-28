@@ -4,6 +4,7 @@ One line per decision that changes behaviour or numbers. Newest first.
 
 | Date | Decision | Why |
 |---|---|---|
+| 2026-11-28 | Added to scope (owner's call): phase 3 checks also scan table cells for instruction-like text and log each hit as an injection attempt, not followed. Built in step 4 | Reader only covers notes and emails; an attack in a table cell was stored silently. The report should show it was seen |
 | 2026-11-28 | Until the Mapper exists, phase 2 reads saved Mapper responses from `tests/fixtures/format1_field_map.json` (`--field-map`). Normalise code only carries out a map | Thin path first (rule 11) without format code in the pipeline (rule 8); later the same file keeps tests offline (rule 18) |
 | 2026-11-28 | `split_names` and `split_address` are rejected by the field map check for now; joint tenants stay one tenant record (`A & B`) until planted error #5 is built | One planted error at a time (rule 11); splitting creates records and must go through a case and the journal |
 | 2026-11-28 | Format 1 columns with no field in SPEC §4 stay unmapped: tenancy `Deposit Amount`, landlord `Company Status` and address, property `Area` and type, balance date | Not in the schema (rule 4). Deposit amount is needed for #7 and company status for #12: decide when those errors are built |
