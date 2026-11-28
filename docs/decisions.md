@@ -4,6 +4,8 @@ One line per decision that changes behaviour or numbers. Newest first.
 
 | Date | Decision | Why |
 |---|---|---|
+| 2026-11-28 | Flat 2 vs Flat 2A (#4): units at one postcode and building that differ only by a letter form a `unit_variant` case. Both units have a tenancy (live or ended) -> keep separate. A unit never let -> flag (never merged by rule: no strong key) | SPEC §11 #4. A let unit is real; whether a never-let unit is a mistake needs a human or the note |
+| 2026-11-28 | Known gap until the Reader exists: the #4 trap (note says 2A is a mistake, 2A is let) gets the no-notes answer keep_separate; eval shows it as one wrong decision | The note is what turns it into a flag (text conflicts with data) |
 | 2026-11-28 | Duplicate properties (#3): same postcode, building and unit compared in parts after spelling clean-up (case, punctuation, Rd/Road style abbreviations, Flat/Apartment words), or same UPRN, form one case; these count as strong keys for the Merge rule. Flat 2 and Flat 2A are different units | SPEC §11 #3, §4 "compared in parts" |
 | 2026-11-28 | A property merge is flagged when the records differ on UPRN, street, landlord (landlords in one clean duplicate case count as one), EPC expiry, or when more than one has a live tenancy | Same property cannot have two owners or two live tenancies; a doubt goes to a human |
 | 2026-11-28 | False duplicates (#2): two people (not companies) with the same surname and postcode, sharing no strong key, form a `similar_landlords` case decided keep_separate (case `no_action`, no journal row, records clean). Keeping apart records that do share a strong key is flagged | A look-alike pair gets a logged decision instead of silence; SPEC §7 Merge needs a strong key |

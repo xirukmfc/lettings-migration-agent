@@ -16,6 +16,21 @@ def choose_survivor(records: list[str], links: dict[str, int]) -> str:
 
 def rules_identity(f: Finding, links: dict[str, int]) -> dict:
     """Stand-in for the Identity agent (SPEC §6 Identity response)."""
+    if f.case_type == "unit_variant":
+        # both units let -> two flats; a unit never let may be a second entry of the other
+        flag = bool(f.conflicts)
+        return {
+            "action": "flag" if flag else "keep_separate",
+            "records": f.records,
+            "survivor": None,
+            "changes": [],
+            "rationale": ("; ".join(f.conflicts) + ": may be the same flat entered twice, nothing in the "
+                          "export shows which") if flag else "both units have tenancies: two flats",
+            "evidence": [{"kind": e.kind, "ref": e.ref, "supports": "for" if flag else "against"}
+                         for e in f.evidence],
+            "confidence": "medium" if flag else "high",
+            "missing": "which of the two units is real" if flag else None,
+        }
     if f.case_type == "similar_landlords":
         return {
             "action": "keep_separate",

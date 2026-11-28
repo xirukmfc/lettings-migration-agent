@@ -386,3 +386,64 @@ def test_property_merge_repoints_tenancies(tmp_path):
     assert [r[0] for r in con.execute("SELECT id FROM stg_properties")] == ["P2"]  # 2 links beat 1
     assert dict(con.execute("SELECT id, property_id FROM stg_tenancies")) == {"T1": "P2", "T2": "P2", "T3": "P2"}
     assert res.conservation.ok and res.conservation.merged == 1
+
+
+# --- SPEC §11 #4: Flat 2 and Flat 2A ----------------------------------------------------
+
+from letmiga.checks import unit_variants  # noqa: E402
+from letmiga.investigate import rules_identity as stand_in  # noqa: E402
+
+
+def test_flat_2_and_2a_with_tenancies_on_both_are_kept_separate():
+    [f] = unit_variants([P("P-1", unit="Flat 2"), P("P-2", unit="Flat 2A")],
+                        [T("T-1", "P-1"), T("T-2", "P-2")])
+    assert f.case_type == "unit_variant" and f.conflicts == []
+    body = stand_in(f, {})
+    assert body["action"] == "keep_separate" and rules.identity_problems(body, f) == []
+    assert rules.keep_separate(f.strong_keys).apply
+
+
+def test_an_ended_tenancy_also_shows_the_unit_is_real():
+    [f] = unit_variants([P("P-1", unit="Flat 2"), P("P-2", unit="Flat 2A")],
+                        [T("T-1", "P-1"), T("T-2", "P-2", status="ended")])
+    assert stand_in(f, {})["action"] == "keep_separate"
+
+
+def test_unit_never_let_is_flagged_not_merged():
+    [f] = unit_variants([P("P-1", unit="Flat 2"), P("P-2", unit="FLAT 2A")], [T("T-1", "P-1")])
+    assert f.conflicts == ["P-2 has never been let"]
+    body = stand_in(f, {})
+    assert body["action"] == "flag" and "P-2 has never been let" in body["rationale"]
+    assert rules.identity_problems(body, f) == []
+
+
+@pytest.mark.parametrize("a,b", [("Flat 2A", "Flat 2B"), ("Flat 2", "Flat 3"), ("Flat 2", "Flat 12A"),
+                                 ("Flat 2", "Flat 2")])
+def test_other_unit_pairs_are_not_this_case(a, b):
+    assert unit_variants([P("P-1", unit=a), P("P-2", unit=b)], []) == []
+
+
+def test_different_building_is_not_this_case():
+    assert unit_variants([P("P-1", unit="Flat 2"), P("P-2", unit="Flat 2A", building_no="21")], []) == []
+
+
+def test_unit_variant_end_to_end_flag_reaches_staging(tmp_path):
+    maps = {
+        "p.csv": {"file_kind": "properties", "mappings": [
+            M("Ref", "properties.id"), M("Unit", "properties.unit"), M("No", "properties.building_no"),
+            M("Postcode", "properties.postcode")]},
+        "t.csv": {"file_kind": "tenancies", "mappings": [M("Ref", "tenancies.id"), M("Prop", "tenancies.property_id"),
+                                                         M("Status", "tenancies.status")]},
+    } | {k: MAPS[k] for k in ("e.csv", "b.csv")}
+    files = {"p.csv": "Ref,Unit,No,Postcode\nP1,Flat 2,19,BS2 8UF\nP2,Flat 2A,19,BS2 8UF\n",
+             "t.csv": "Ref,Prop,Status\nT1,P1,Current\n",
+             "e.csv": "Ref,Date,Owner,Amount\nE1,01/05/2026,,1.00\n", "b.csv": "Date,Balance\n01/05/2026,1.00\n"}
+    for n, t in files.items():
+        (tmp_path / n).write_text(t)
+    con = db.connect(":memory:")
+    res = orchestrator.run_folder(con, tmp_path, NOW, lambda name, h, s: maps.get(name))
+    assert res.cases == [("C-0001", "unit_variant", "flagged")]
+    rows = {i: (s, r) for i, s, r in con.execute("SELECT id, review_status, review_reason FROM stg_properties")}
+    assert rows["P1"][0] == rows["P2"][0] == "flagged"
+    assert "P2 has never been let" in rows["P2"][1]
+    assert con.execute("SELECT COUNT(*) FROM journal").fetchone()[0] == 0

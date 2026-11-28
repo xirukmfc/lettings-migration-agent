@@ -185,6 +185,8 @@ def decide(con: sqlite3.Connection, run_id: str, proposals: list[Proposal], now:
             d = rules.merge(body["records"], f.strong_keys, f.conflicts)
         elif body["action"] == "keep_separate":
             d = rules.keep_separate(f.strong_keys)
+        elif body["action"] == "flag":
+            d = rules.Decision(False, "SPEC §6 Identity flag", body["rationale"])
         else:
             d = rules.Decision(False, "SPEC §7", f"action {body['action']!r} has no rule yet")
         if p.problems:  # a failed code check always flags; the reason keeps the rule's own words too

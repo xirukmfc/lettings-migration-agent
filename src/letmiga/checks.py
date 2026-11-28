@@ -4,6 +4,7 @@ Plain functions, no LLM (CLAUDE.md rule 14): records in, findings out. The
 orchestrator writes each finding as a case with its evidence.
 """
 
+import re
 from dataclasses import dataclass, field
 
 from . import keys
@@ -181,6 +182,47 @@ def duplicate_properties(properties: list[dict], tenancies: list[dict],
     return findings
 
 
+def _letter_variant(u1: str, u2: str) -> bool:
+    """'2' and '2a': the same number, one of them with a letter. '2a' and '2b' are not."""
+    m1, m2 = re.fullmatch(r"(\d+)([a-z]?)", u1), re.fullmatch(r"(\d+)([a-z]?)", u2)
+    return bool(m1 and m2 and m1.group(1) == m2.group(1) and bool(m1.group(2)) != bool(m2.group(2)))
+
+
+def unit_variants(properties: list[dict], tenancies: list[dict]) -> list[Finding]:
+    """SPEC §11 #4. 'Flat 2' and 'Flat 2A' at the same postcode and building: two flats, or
+    one flat entered twice. The tenancies are the evidence: a unit with a tenancy (live
+    or ended) has really been let. Both let -> two flats. One never let -> a human looks."""
+    by_place: dict[tuple, list[dict]] = {}
+    for r in properties:
+        a = keys.address(r)
+        if a is not None and a[2]:
+            by_place.setdefault(a[:2], []).append(r)
+    lets: dict[str, list[dict]] = {}
+    for t in tenancies:
+        if t.get("property_id"):
+            lets.setdefault(t["property_id"], []).append(t)
+
+    findings = []
+    for place, rs in sorted(by_place.items()):
+        rs = sorted(rs, key=lambda r: r["id"])
+        for i, a in enumerate(rs):
+            for b in rs[i + 1:]:
+                if not _letter_variant(keys.unit(a.get("unit")), keys.unit(b.get("unit"))):
+                    continue
+                evidence = []
+                for r in (a, b):
+                    ts = lets.get(r["id"], [])
+                    status = ", ".join(f"{t['id']} {t.get('status')}" for t in ts) or "no tenancy"
+                    evidence.append(Evidence("row", f"properties:{r['id']}", f"unit {r.get('unit')!r}: {status}"))
+                    evidence += [Evidence("row", f"tenancies:{t['id']}", f"tenancy of {r['id']}, {t.get('status')}")
+                                 for t in ts]
+                never_let = [r["id"] for r in (a, b) if not lets.get(r["id"])]
+                findings.append(Finding("unit_variant", [f"properties:{a['id']}", f"properties:{b['id']}"],
+                                        evidence, strong_keys=[],
+                                        conflicts=[f"{i} has never been let" for i in never_let]))
+    return findings
+
+
 def run(con, run_id: str) -> list[Finding]:
     """All checks built so far, in a fixed order."""
     landlords = [dict(r) for r in con.execute(
@@ -191,4 +233,5 @@ def run(con, run_id: str) -> list[Finding]:
         "SELECT * FROM norm_tenancies WHERE run_id = ? ORDER BY id", (run_id,))]
     dupes = duplicate_landlords(landlords)
     return (dupes + similar_landlords(landlords, dupes)
-            + duplicate_properties(properties, tenancies, same_landlord_groups(dupes)))
+            + duplicate_properties(properties, tenancies, same_landlord_groups(dupes))
+            + unit_variants(properties, tenancies))
