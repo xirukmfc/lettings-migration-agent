@@ -41,6 +41,10 @@ class LLMError(Exception):
     """The model could not give a usable answer. The caller flags the case."""
 
 
+class Unavailable(LLMError):
+    """The provider did not answer (network, 5xx, 429) after the retries."""
+
+
 class InvalidOutput(LLMError):
     """The answer was not valid JSON of the expected form, even after one retry.
     `answer` keeps the last parsed answer, if any, for a caller that can still use part of it."""
@@ -226,6 +230,9 @@ class LLMClient:
                 msg = (resp.get("choices") or [{}])[0].get("message") or {}
                 step = {"request_messages": len(messages), "response": msg, "usage": resp.get("usage"),
                         "seconds": round(self.clock() - t0, 3), "started": started, "ended": now_iso()}
+                if resp.get("_fallback"):
+                    step["fallback"] = resp["_fallback"]
+                    call.tool_calls.append("(fallback model)")
                 trace["steps"].append(step)
 
                 if msg.get("tool_calls"):
@@ -275,6 +282,22 @@ class LLMClient:
 
     # helpers
     def _post(self, provider: str, body: dict) -> dict:
+        """A provider that does not answer is tried once more through the fallback model
+        (config `fallback`): a network failure should not cost a task. A refused request
+        (bad key, bad input) is not retried elsewhere."""
+        try:
+            return self._post_one(provider, body)
+        except Unavailable as e:
+            fb_provider, fb_model = self.config["fallback"].split(":", 1)
+            if (fb_provider, fb_model) == (provider, body.get("model")) or not self._has_key(fb_provider):
+                raise
+            alt = {k: v for k, v in body.items() if k not in self.config["providers"][provider].get("extra", {})}
+            alt = alt | {"model": fb_model} | self.config["providers"][fb_provider].get("extra", {})
+            data = self._post_one(fb_provider, alt)
+            data["_fallback"] = f"{provider} unavailable ({e}); answered by {fb_provider}:{fb_model}"
+            return data
+
+    def _post_one(self, provider: str, body: dict) -> dict:
         p = self.config["providers"][provider]
         url = p["base_url"].rstrip("/") + "/chat/completions"
         headers = {"Content-Type": "application/json", "Authorization": f"Bearer {self.env[p['key_env']]}"}
@@ -295,7 +318,7 @@ class LLMClient:
                 raise LLMError(self._redact(f"{provider} refused the request: {last}"))
             if attempt < NETWORK_TRIES - 1:
                 self.sleep(2 ** attempt)
-        raise LLMError(self._redact(f"{provider} unavailable after {NETWORK_TRIES} tries: {last}"))
+        raise Unavailable(self._redact(f"{provider} unavailable after {NETWORK_TRIES} tries: {last}"))
 
     def _transport_cancellable(self, url: str, headers: dict, body: dict) -> tuple[int, dict]:
         """SPEC §8: the kill switch cancels a pending model call and does not wait for it.

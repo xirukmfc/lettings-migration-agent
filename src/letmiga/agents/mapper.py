@@ -61,6 +61,18 @@ def validate(answer) -> list[str]:
     return p or shared_targets(answer) or rent_period(answer)
 
 
+BANK_LINES_MAX = 12  # a bank statement file holds a few account lines, not a line per client
+
+
+def bank_statement_size(answer: dict, n_rows: int) -> list[str]:
+    """`balances` is the bank statement. A file with many rows mapped there is almost surely a
+    per-client report; summing it as the bank would break reconciliation."""
+    if n_rows > BANK_LINES_MAX and any(m.get("target", "").startswith("balances.") for m in answer.get("mappings", [])):
+        return [f"this file has {n_rows} rows, but balances.* is the bank statement (a few account lines): "
+                "a balance per landlord or client belongs in client_balances.*"]
+    return []
+
+
 def rent_period(answer: dict) -> list[str]:
     """A rent amount means nothing without its period: monthly rent must be computable."""
     targets = {m["target"] for m in answer.get("mappings", [])}
@@ -165,8 +177,13 @@ class LLMMapper:
             "sample_rows": lambda offset, limit: self._rows(int(offset), max(1, min(int(limit), MAX_SAMPLE))),
             "try_mapping": lambda mappings: trial(mappings, self._rows(0, 10 ** 7)),
         }
+        n_rows = self._n_rows
+
+        def check(answer):
+            return validate(answer) or bank_statement_size(answer, n_rows)
+
         try:
-            return self.client.ask_json("mapper", render_prompt(steps), user, validate, TOOLS, tools)
+            return self.client.ask_json("mapper", render_prompt(steps), user, check, TOOLS, tools)
         except llm.InvalidOutput as e:
             # still two columns on one field after the retry: the answer is otherwise sound, so code
             # keeps it and resolves the clash itself (normalize.store_field_map) rather than drop the file

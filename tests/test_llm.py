@@ -115,10 +115,12 @@ def test_server_errors_are_retried_with_backoff():
     assert sleeps == [1, 2]
 
 
-def test_unavailable_after_three_tries():
-    c = client(Fake((503, {}), (502, {}), (429, {})))
-    with pytest.raises(llm.LLMError, match="unavailable after 3 tries"):
+def test_unavailable_after_three_tries_on_each_provider():
+    fake = Fake((503, {}), (502, {}), (429, {}), (503, {}), (503, {}), (503, {}))
+    c = client(fake)
+    with pytest.raises(llm.LLMError, match="deepseek unavailable after 3 tries"):
         c.ask_json("mapper", "s", "u", ok)
+    assert len(fake.requests) == 6
 
 
 def test_refused_request_is_not_retried_and_never_shows_the_key():
@@ -247,7 +249,7 @@ def test_llm_mapper_end_to_end_matches_the_saved_map(generated):
 
 
 def test_mapper_failure_leaves_the_file_unmapped_and_the_run_safe(generated):
-    c = llm.LLMClient(env=dict(ENV), transport=Fake(*[(503, {})] * 30), trace_dir=None, sleep=lambda s: None)
+    c = llm.LLMClient(env=dict(ENV), transport=Fake(*[(503, {})] * 200), trace_dir=None, sleep=lambda s: None)
     con = db.connect(":memory:")
     res = orchestrator.run_folder(con, generated / "format1" / "handover_A", NOW, mapper_role.LLMMapper(c), llm=c)
     assert res.status == "stopped" and "money gate blocked" in res.stop_reason
@@ -310,3 +312,42 @@ def test_rent_without_a_period_gets_a_retry_with_the_reason():
     with_freq = a | {"mappings": a["mappings"] + [{"source_field": "Freq", "target": "tenancies.rent_frequency",
                                                      "transform": "none", "confidence": 1}]}
     assert mapper_role.validate(with_freq) == []
+
+
+def test_a_provider_that_does_not_answer_falls_back_to_the_other_once():
+    sent = []
+
+    def net(url, headers, body):
+        sent.append((url, body["model"]))
+        if "openai" in url:
+            raise OSError("timeout")
+        return reply('{"x": 1}')
+
+    c = client(net)
+    assert c.ask_json("mapper", "s", "u", ok) == {"x": 1}
+    assert sent[-1] == ("https://api.deepseek.com/chat/completions", "deepseek-flash")
+    assert sum(1 for u, _ in sent if "openai" in u) == 3          # its own three tries first
+    [call] = c.drain()
+    assert call.ok and "(fallback model)" in call.tool_calls
+
+
+def test_a_refused_request_is_not_sent_to_the_fallback():
+    sent = []
+
+    def net(url, headers, body):
+        sent.append(url)
+        return 401, {"error": {"message": "bad key"}}
+
+    c = client(net)
+    with pytest.raises(llm.LLMError, match="refused"):
+        c.ask_json("mapper", "s", "u", ok)
+    assert sent == ["https://api.openai.com/v1/chat/completions"]
+
+
+def test_mapper_may_not_put_a_per_client_report_into_the_bank_statement():
+    a = {"file_kind": "balances", "split_by": None, "unmapped_fields": [], "mappings": [
+        {"source_field": "Landlord Ref", "target": "balances.account", "transform": "none", "confidence": 1},
+        {"source_field": "Client Balance", "target": "balances.closing_balance", "transform": "pounds_to_pence",
+         "confidence": 1}]}
+    assert mapper_role.bank_statement_size(a, 57)
+    assert mapper_role.bank_statement_size(a, 2) == []
