@@ -212,17 +212,17 @@ def copy_without_docs(src: Path, dst: Path) -> None:
         shutil.copy2(p, out)
 
 
-def run_one(folder: Path, mapper, llm=None) -> tuple[sqlite3.Connection, str]:
+def run_one(folder: Path, mapper, llm=None, reader=None) -> tuple[sqlite3.Connection, str]:
     con = db.connect(":memory:")
     try:
-        res = orchestrator.run_folder(con, folder, NOW, mapper, llm=llm)
+        res = orchestrator.run_folder(con, folder, NOW, mapper, llm=llm, reader=reader)
         return con, res.run_id
     except Exception:
         (rid,) = con.execute("SELECT run_id FROM runs ORDER BY run_id DESC LIMIT 1").fetchone()
         return con, rid
 
 
-def evaluate(fmt: str, mapper, llm=None, session: str | None = None) -> Report:
+def evaluate(fmt: str, mapper, llm=None, session: str | None = None, reader=None) -> Report:
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "gen"
         with contextlib.redirect_stdout(io.StringIO()):
@@ -236,7 +236,7 @@ def evaluate(fmt: str, mapper, llm=None, session: str | None = None) -> Report:
         for key, folder in (("A", pkg["A"]), ("B", pkg["B"]), ("A_without_notes", bare)):
             if llm is not None:  # traces of the three runs go to three folders
                 llm.session = f"{session or 'eval'}-{fmt}-{key}"
-            runs[key] = run_one(folder, mapper, llm)
+            runs[key] = run_one(folder, mapper, llm, reader)
         rep = Report(fmt)
         nanos, models = 0, set()
         for con, rid in runs.values():
@@ -311,11 +311,11 @@ def append_history(rep: Report, path: Path = HISTORY) -> None:
 
 
 def main(fmt: str, field_map: Path | None, history: bool, verbose: bool) -> int:
-    from .cli import make_mapper
+    from .cli import make_mapper, make_reader
     from .watch import utc_now
     session = "eval-" + utc_now().replace(":", "").replace("+0000", "Z")
     mapper, client = make_mapper(field_map, session)
-    rep = evaluate(fmt, mapper, client, session)
+    rep = evaluate(fmt, mapper, client, session, make_reader(client))
     if verbose:
         for i in rep.items:
             print(f"  {i.id:<6} expected {i.expected:<22} got {str(i.got):<14} {'found' if i.found else '-'}")

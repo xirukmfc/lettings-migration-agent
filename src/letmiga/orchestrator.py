@@ -12,7 +12,7 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import checks, intake, investigate, journal, money_gate, normalize, rules, staging
+from . import checks, facts, intake, investigate, journal, money_gate, normalize, rules, staging
 
 
 @dataclass
@@ -27,6 +27,7 @@ class RunResult:
     conservation: staging.Conservation | None = None
     cases: list[tuple[str, str, str]] | None = None  # (case_id, case_type, status)
     llm_calls: list[tuple] | None = None              # (role, provider:model, ok, cost_nanos, error)
+    read: facts.ReadResult | None = None
 
 
 def new_run_id(con: sqlite3.Connection) -> str:
@@ -54,15 +55,38 @@ def save_llm_calls(con: sqlite3.Connection, run_id: str, llm) -> None:
 
 
 def run_folder(con: sqlite3.Connection, folder: Path, now: str,
-               mapper: normalize.MapperFn | None = None, llm=None) -> RunResult:
+               mapper: normalize.MapperFn | None = None, llm=None, reader=None) -> RunResult:
     """Process one handover folder; see `_run_folder`."""
-    res = _run_folder(con, folder, now, mapper, llm)
+    res = _run_folder(con, folder, now, mapper, llm, reader)
     res.llm_calls = llm_list(con, res.run_id)
+    res.read = facts_count(con, res.run_id)
     return res
 
 
+def read_docs(con: sqlite3.Connection, run_id: str, reader) -> facts.ReadResult:
+    """SPEC §3 phase 2, documents: the Reader reads each text document; code checks its
+    quotes, links facts to records and writes them. The Reader writes nothing."""
+    total = facts.ReadResult()
+    records = facts.load_records(con, run_id)
+    docs = con.execute("SELECT f.file_id, f.name, d.text FROM raw_docs d JOIN raw_files f USING (run_id, file_id) "
+                       "WHERE d.run_id = ? ORDER BY f.file_id", (run_id,)).fetchall()
+    for file_id, name, text in docs:
+        answer = reader(name, text)
+        if answer is None:
+            con.execute("INSERT INTO parse_problems (run_id, file_id, row_no, source_field, value, error) "
+                        "VALUES (?, ?, NULL, NULL, ?, 'document not read')", (run_id, file_id, name))
+            continue
+        res, dropped = facts.store(con, run_id, file_id, text, answer, records)
+        for reason in dropped:  # SPEC §6: a fact whose quote is not in the text is dropped, and said so
+            con.execute("INSERT INTO parse_problems (run_id, file_id, row_no, source_field, value, error) "
+                        "VALUES (?, ?, NULL, NULL, ?, 'fact dropped')", (run_id, file_id, reason))
+        for k in ("kept", "dropped", "linked", "attempts"):
+            setattr(total, k, getattr(total, k) + getattr(res, k))
+    return total
+
+
 def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
-                mapper: normalize.MapperFn | None = None, llm=None) -> RunResult:
+                mapper: normalize.MapperFn | None = None, llm=None, reader=None) -> RunResult:
     """Process one handover folder. `now` is passed in (CLAUDE.md rule 17).
 
     Without a mapper the run stops after intake: it is never 'done' without the money gate."""
@@ -100,6 +124,16 @@ def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
         stop(con, run_id, f"parse failed: {type(e).__name__}: {e}")
         raise
     save_llm_calls(con, run_id, llm)
+    read = None
+    if reader is not None:
+        try:
+            with con:
+                read = read_docs(con, run_id, reader)
+        except Exception as e:
+            save_llm_calls(con, run_id, llm)
+            stop(con, run_id, f"reading documents failed: {type(e).__name__}: {e}")
+            raise
+        save_llm_calls(con, run_id, llm)
 
     # SPEC §3 phases 3 and 4: checks open cases, the investigator proposes.
     try:
@@ -253,6 +287,21 @@ def llm_list(con: sqlite3.Connection, run_id: str) -> list[tuple]:
     return [(r, f"{p}:{m}", bool(ok), c, e) for r, p, m, ok, c, e in con.execute(
         "SELECT role, provider, model, ok, cost_nanos, error FROM llm_calls WHERE run_id = ? ORDER BY call_id",
         (run_id,))]
+
+
+def facts_count(con: sqlite3.Connection, run_id: str) -> facts.ReadResult | None:
+    rows = con.execute("SELECT is_instruction, status, COUNT(DISTINCT substr(fact_id, 1, 7)) FROM facts "
+                       "WHERE run_id = ? GROUP BY 1, 2", (run_id,)).fetchall()
+    if not rows:
+        return None
+    r = facts.ReadResult()
+    for instr, status, n in rows:
+        if instr:
+            r.attempts += n
+        else:
+            r.kept += n
+            r.linked += n if status == "current" else 0
+    return r
 
 
 def case_list(con: sqlite3.Connection, run_id: str) -> list[tuple[str, str, str]]:

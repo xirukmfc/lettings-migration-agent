@@ -27,6 +27,18 @@ class Finding:
     details: dict = field(default_factory=dict)            # check-specific data for the proposer and rule
 
 
+Facts = dict[tuple[str, str], list[dict]]   # (table, id) -> facts about it, from facts.linked_facts
+
+
+def notes(facts: Facts, table: str, rid: str, claim_types: set[str]) -> list[dict]:
+    return [f for f in facts.get((table, rid), []) if f["claim_type"] in claim_types]
+
+
+def fact_evidence(f: dict) -> Evidence:
+    """Other agents see the fact the code kept, never the document (SPEC §8 Reader isolation)."""
+    return Evidence("fact", f"facts:{f['fact_id']}", f"note ({f['claim_type']}): {f['claim_text']}")
+
+
 def _clusters(ids: list[str], links: list[tuple[str, str]]) -> list[list[str]]:
     """Groups of ids joined by links (union-find), each sorted, groups sorted."""
     parent = {i: i for i in ids}
@@ -99,7 +111,7 @@ def postcode(v: str | None) -> str | None:
     return "".join(v.split()).upper() if v else None
 
 
-def similar_landlords(landlords: list[dict], already: list[Finding]) -> list[Finding]:
+def similar_landlords(landlords: list[dict], already: list[Finding], facts: Facts | None = None) -> list[Finding]:
     """SPEC §11 #2. People with the same surname at the same postcode who share no strong
     key: they look like one person but nothing in the export shows it. One case per
     pair, so a decision is made and logged instead of nothing happening."""
@@ -123,6 +135,12 @@ def similar_landlords(landlords: list[dict], already: list[Finding]) -> list[Fin
                              f"surname {sn}, postcode {pc}; different " + (", ".join(differ) or "nothing"))
                     for r in (a, b)
                 ]
+                seen = set()
+                for r in (a, b):  # a note may back the decision; it never makes it (SPEC §7 Text only)
+                    for f in notes(facts or {}, "landlords", r["id"], {"identity_note"}):
+                        if f["fact_id"].split(".")[0] not in seen:
+                            seen.add(f["fact_id"].split(".")[0])
+                            evidence.append(fact_evidence(f))
                 findings.append(Finding("similar_landlords", [f"landlords:{a['id']}", f"landlords:{b['id']}"],
                                         evidence, strong_keys=[], conflicts=[f"different {k}" for k in differ]))
     return findings
@@ -189,7 +207,7 @@ def _letter_variant(u1: str, u2: str) -> bool:
     return bool(m1 and m2 and m1.group(1) == m2.group(1) and bool(m1.group(2)) != bool(m2.group(2)))
 
 
-def unit_variants(properties: list[dict], tenancies: list[dict]) -> list[Finding]:
+def unit_variants(properties: list[dict], tenancies: list[dict], facts: Facts | None = None) -> list[Finding]:
     """SPEC §11 #4. 'Flat 2' and 'Flat 2A' at the same postcode and building: two flats, or
     one flat entered twice. The tenancies are the evidence: a unit with a tenancy (live
     or ended) has really been let. Both let -> two flats. One never let -> a human looks."""
@@ -218,9 +236,14 @@ def unit_variants(properties: list[dict], tenancies: list[dict]) -> list[Finding
                     evidence += [Evidence("row", f"tenancies:{t['id']}", f"tenancy of {r['id']}, {t.get('status')}")
                                  for t in ts]
                 never_let = [r["id"] for r in (a, b) if not lets.get(r["id"])]
+                conflicts = [f"{x} has never been let" for x in never_let]
+                for r in (a, b):
+                    for f in notes(facts or {}, "properties", r["id"], {"duplicate_note"}):
+                        evidence.append(fact_evidence(f))
+                        if lets.get(r["id"]):  # SPEC §11 #4 trap: the text conflicts with the data
+                            conflicts.append(f"a note says {r['id']} was entered by mistake, but it has a tenancy")
                 findings.append(Finding("unit_variant", [f"properties:{a['id']}", f"properties:{b['id']}"],
-                                        evidence, strong_keys=[],
-                                        conflicts=[f"{i} has never been let" for i in never_let]))
+                                        evidence, strong_keys=[], conflicts=conflicts))
     return findings
 
 
@@ -264,7 +287,8 @@ def is_deposit_entry(e: dict) -> bool:
     return bool(re.search(r"\bdep(osit)?\b|deposit", (e.get("entry_type") or "").lower()))
 
 
-def deposit_mismatches(tenancies: list[dict], deposits: list[dict], ledger: list[dict]) -> list[Finding]:
+def deposit_mismatches(tenancies: list[dict], deposits: list[dict], ledger: list[dict],
+                       facts: Facts | None = None) -> list[Finding]:
     """SPEC §11 #7. The deposit in the tenancy, in the deposit file and received in the
     ledger must be the same amount. When they differ, the amount two sources agree on is
     the recommendation; the change itself is never made by rule (SPEC §7 Money)."""
@@ -296,11 +320,15 @@ def deposit_mismatches(tenancies: list[dict], deposits: list[dict], ledger: list
         evidence += [Evidence("row", f"deposits:{d['id']}", f"deposit file {d['amount']}p") for d in held.get(t["id"], [])]
         evidence += [Evidence("payment", f"ledger:{e['id']}", f"deposit received {e['amount']}p {e.get('entry_date')}")
                      for e in received.get(t["id"], [])]
+        said = notes(facts or {}, "tenancies", t["id"], {"deposit_change"}) + \
+            notes(facts or {}, "properties", t.get("property_id") or "", {"deposit_change"})
+        evidence += [fact_evidence(f) for f in said]
         findings.append(Finding(
             "deposit_mismatch",
             [f"tenancies:{t['id']}"] + [f"deposits:{d['id']}" for d in held.get(t["id"], [])],
             evidence, strong_keys=[], conflicts=[],
-            details={"sources": sources, "agreed": agreed[0] if len(agreed) == 1 else None},
+            details={"sources": sources, "agreed": agreed[0] if len(agreed) == 1 else None,
+                     "notes": [f["claim_text"] for f in said]},
         ))
     return findings
 
@@ -308,7 +336,8 @@ def deposit_mismatches(tenancies: list[dict], deposits: list[dict], ledger: list
 LIVE_STATUSES = {"current", "active", "live", "periodic"}
 
 
-def expired_tenancies(tenancies: list[dict], ledger: list[dict], as_of: str | None) -> list[Finding]:
+def expired_tenancies(tenancies: list[dict], ledger: list[dict], as_of: str | None,
+                      facts: Facts | None = None) -> list[Finding]:
     """SPEC §11 #8. A live tenancy whose end date is before the export date (`as_of`, the
     last bank statement date, passed in: no wall clock). Money received for it after the
     end date shows the tenant stayed on; none shows it ended. Both are a case, so the
@@ -329,6 +358,9 @@ def expired_tenancies(tenancies: list[dict], ledger: list[dict], as_of: str | No
         evidence = [Evidence("row", f"tenancies:{t['id']}", f"status {t['status']}, end date {end}, export date {as_of}")]
         evidence += [Evidence("payment", f"ledger:{e['id']}", f"{e['amount']}p received {e['entry_date']}, after the end date")
                      for e in after]
+        evidence += [fact_evidence(f) for f in
+                     notes(facts or {}, "tenancies", t["id"], {"tenancy_status"})
+                     + notes(facts or {}, "properties", t.get("property_id") or "", {"tenancy_status"})]
         findings.append(Finding("expired_tenancy", [f"tenancies:{t['id']}"], evidence, strong_keys=[], conflicts=[],
                                 details={"status": t["status"], "end_date": end, "as_of": as_of,
                                          "paid_after_end": [e["id"] for e in after]}))
@@ -351,16 +383,18 @@ def run(con, run_id: str) -> list[Finding]:
         "SELECT * FROM norm_properties WHERE run_id = ? ORDER BY id", (run_id,))]
     tenancies = [dict(r) for r in con.execute(
         "SELECT * FROM norm_tenancies WHERE run_id = ? ORDER BY id", (run_id,))]
-    dupes = duplicate_landlords(landlords)
     tenants = [dict(r) for r in con.execute(
         "SELECT * FROM norm_tenants WHERE run_id = ? ORDER BY id", (run_id,))]
     ledger = [dict(r) for r in con.execute(
         "SELECT * FROM norm_ledger WHERE run_id = ? ORDER BY id", (run_id,))]
     deposits = [dict(r) for r in con.execute(
         "SELECT * FROM norm_deposits WHERE run_id = ? ORDER BY id", (run_id,))]
-    return (dupes + similar_landlords(landlords, dupes)
+    from .facts import linked_facts
+    facts = linked_facts(con, run_id)
+    dupes = duplicate_landlords(landlords)
+    return (dupes + similar_landlords(landlords, dupes, facts)
             + duplicate_properties(properties, tenancies, same_landlord_groups(dupes))
-            + unit_variants(properties, tenancies)
+            + unit_variants(properties, tenancies, facts)
             + joint_tenants(tenants)
-            + expired_tenancies(tenancies, ledger, export_date(con, run_id))
-            + deposit_mismatches(tenancies, deposits, ledger))
+            + expired_tenancies(tenancies, ledger, export_date(con, run_id), facts)
+            + deposit_mismatches(tenancies, deposits, ledger, facts))

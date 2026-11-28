@@ -678,7 +678,8 @@ def test_deposit_entry_by_its_type(kind, yes):
 def test_two_sources_against_one_give_a_recommendation_and_a_money_flag():
     [f] = deposit_mismatches([TD("T-1", 150000)], [DP("D-1", "T-1", 145000)], [LG("E1", "T-1", 145000)])
     assert f.records == ["tenancies:T-1", "deposits:D-1"]
-    assert f.details == {"sources": {"tenancy": 150000, "deposit file": 145000, "ledger": 145000}, "agreed": 145000}
+    assert f.details == {"sources": {"tenancy": 150000, "deposit file": 145000, "ledger": 145000}, "agreed": 145000,
+                         "notes": []}
     body = stand_in(f, {})
     assert body["changes"] == [{"field": "deposit_amount", "from": 150000, "to": 145000}]
     assert "145000p per deposit file and ledger" in body["rationale"]

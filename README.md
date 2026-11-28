@@ -39,8 +39,12 @@ on `gpt-4.1-mini` when `OPENAI_API_KEY` is set, the hard ones (Identity, Money) 
 `deepseek-flash`. With only `DEEPSEEK_API_KEY`, every role runs on DeepSeek. Each model
 task writes a JSON trace to `traces/`.
 
+The Mapper maps each table file; the Reader reads each note and email and returns facts and
+instruction attempts. Code checks every quote against the text, links facts to records,
+and logs instruction attempts without following them.
+
 `--field-map tests/fixtures/format1_field_map.json` replaces the Mapper with saved
-answers: no LLM call, no cost. The tests use it.
+answers and skips the Reader: no LLM call, no cost. The tests use it.
 
 ## Evaluate
 

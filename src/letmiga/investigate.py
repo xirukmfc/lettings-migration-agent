@@ -24,6 +24,8 @@ def rules_identity(f: Finding, links: dict[str, int]) -> dict:
             changes = [{"field": "deposit_amount", "from": src["tenancy"], "to": agreed}]
             why = f"deposit held is {agreed}p per " + " and ".join(k for k, v in src.items() if v == agreed) \
                   + f"; the tenancy says {src['tenancy']}p ({said})"
+            if f.details.get("notes"):  # SPEC §11 #7: still flagged; the note goes with the reason
+                why += "; note: " + "; ".join(f.details["notes"])
         else:
             changes, why = [], f"deposit amounts disagree and no two sources agree ({said})"
         return {

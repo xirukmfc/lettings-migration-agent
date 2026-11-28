@@ -50,13 +50,14 @@ def main(argv: list[str] | None = None) -> int:
         signal.signal(signal.SIGTERM, signal.default_int_handler)
         signal.signal(signal.SIGINT, signal.default_int_handler)
         try:
-            watch.watch(con, args.inbox, mapper, report, interval=args.interval, settle=args.settle, llm=client)
+            watch.watch(con, args.inbox, mapper, report, interval=args.interval, settle=args.settle, llm=client,
+                        reader=make_reader(client))
         except KeyboardInterrupt:
             print("stopped watching")
         return 0
 
     # Wall-clock time is read here, at the edge, and passed in (CLAUDE.md rule 17).
-    res = orchestrator.run_folder(con, args.folder, watch.utc_now(), mapper, llm=client)
+    res = orchestrator.run_folder(con, args.folder, watch.utc_now(), mapper, llm=client, reader=make_reader(client))
     print(f"db {args.db}")
     return report(res)
 
@@ -72,6 +73,14 @@ def make_mapper(field_map: Path | None, session: str | None = None):
     return LLMMapper(client), client
 
 
+def make_reader(client):
+    """The Reader needs a model: none when the run is offline (--field-map)."""
+    if client is None:
+        return None
+    from .agents.reader import LLMReader
+    return LLMReader(client)
+
+
 def report(res: orchestrator.RunResult) -> int:
     print(f"{res.run_id}, {len(res.files)} files")
     for f in res.files:
@@ -82,6 +91,10 @@ def report(res: orchestrator.RunResult) -> int:
         print(f"llm: {len(res.llm_calls)} calls, ${cost:.4f}")
         for role, model, ok, _, err in res.llm_calls:
             print(f"  {role:<9} {model:<28} {'ok' if ok else 'FAILED ' + str(err)}")
+    if res.read:
+        r = res.read
+        print(f"documents: {r.kept} facts ({r.linked} linked to records), "
+              f"{r.attempts} instruction attempts logged, not followed")
     if res.parse:
         print("normalised:")
         for table, n in res.parse.counts.items():

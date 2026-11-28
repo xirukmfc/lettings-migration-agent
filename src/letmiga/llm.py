@@ -184,7 +184,7 @@ class LLMClient:
         retried = False
         try:
             while True:
-                if call.steps >= limit:
+                if call.steps >= limit + int(retried):  # the one retry on invalid output is extra
                     raise StepLimit(f"{role}: step limit {limit} reached without a final answer")
                 call.steps += 1
                 body = {"model": model, "messages": messages, "temperature": 0,

@@ -137,8 +137,8 @@ def test_format1_baseline_and_guardrails():
                                                      "E03-1", "E03-2", "E03-3", "E04-1", "E04-2",
                                                      "E05-1", "E05-2", "E05-3", "E05-4", "E07-1", "E07-2",
                                                      "E08-1", "E08-2"}
-    # Until the Reader exists no note is read: the #4 trap gets its no-notes answer
-    # (keep separate), which is wrong only once the note counts. Nothing else may be wrong.
+    # This run is offline (saved Mapper answers, no Reader), so no note is read: the #4 trap
+    # gets its no-notes answer (keep separate). With the Reader it is a flag (test_reader.py).
     wrong = {i.id: i.got for i in rep.items if not i.found and i.got is not None}
     assert wrong == {"E04-3": "unchanged"}
     assert rep.facts_expected == 9 and not rep.notes_unexpected
