@@ -202,3 +202,14 @@ def test_our_data_refuses_an_overwrite_no_person_asked_for():
     body = {"run_id": "r", "table": "landlords", "at": NOW,
             "ops": [{"op": "update", "our_id": "OL-1", "version": 1, "fields": {"bank": "99-99-99 99999999"}}]}
     assert s.handle("POST", "/ours/import", body)[0] == 400
+
+
+def test_taking_the_import_back_makes_decisions_open_again(imported):
+    store, con, run = imported
+    risk = case_of(con, run, "negative_client_balance")
+    orchestrator.review_decide(con, run, risk, "accept", "Pavel", NOW)
+    orchestrator.import_reviewed(con, run, local_target(store), NOW)
+    orchestrator.unimport_run(con, run, local_target(store))
+    assert con.execute("SELECT COUNT(*) FROM import_ids WHERE run_id = ?", (run,)).fetchone()[0] == 0
+    orchestrator.review_undo(con, run, risk)                       # no longer imported: it can be undone
+    assert status(con, run, risk) == "flagged"

@@ -346,6 +346,8 @@ def unimport_run(con: sqlite3.Connection, run_id: str, target: handover.Target) 
         raise ImportRefused(f"our data refused the undo: {body.get('error', status)} {body.get('records', '')}".strip())
     with con:
         con.execute("DELETE FROM handovers WHERE run_id = ?", (run_id,))
+        con.execute("DELETE FROM import_ids WHERE run_id = ?", (run_id,))       # those records of ours are gone
+        con.execute("UPDATE review_decisions SET imported_at = NULL WHERE run_id = ?", (run_id,))
     return body
 
 
