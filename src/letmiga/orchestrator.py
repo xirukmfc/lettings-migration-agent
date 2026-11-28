@@ -61,14 +61,14 @@ def save_calls(con: sqlite3.Connection, run_id: str, calls) -> None:
 
 def run_folder(con: sqlite3.Connection, folder: Path, now: str,
                mapper: normalize.MapperFn | None = None, llm=None, reader=None,
-               target: handover.Target | None = None, killed=lambda: False) -> RunResult:
+               target: handover.Target | None = None, killed=lambda: False, registry=None) -> RunResult:
     """Process one handover folder; see `_run_folder`. SPEC §8 kill switch: looked at before
     every phase and every write, and inside every model call; when it is on, the run stops
     where it is, the open write is rolled back, and nothing more is written."""
     if llm is not None:
         llm.killed = killed
     try:
-        res = _run_folder(con, folder, now, mapper, llm, reader, target, killed)
+        res = _run_folder(con, folder, now, mapper, llm, reader, target, killed, registry)
     except Killed as e:
         row = con.execute("SELECT run_id FROM runs ORDER BY run_id DESC LIMIT 1").fetchone()
         if row is None:
@@ -109,7 +109,7 @@ def read_docs(con: sqlite3.Connection, run_id: str, reader) -> facts.ReadResult:
 
 def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
                 mapper: normalize.MapperFn | None = None, llm=None, reader=None,
-                target: handover.Target | None = None, killed=lambda: False) -> RunResult:
+                target: handover.Target | None = None, killed=lambda: False, registry=None) -> RunResult:
     """Process one handover folder. `now` is passed in (CLAUDE.md rule 17).
 
     Without a mapper the run stops after intake: it is never 'done' without the money gate."""
@@ -187,7 +187,7 @@ def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
     check("checks")
     try:
         with con:
-            cases = open_cases(con, run_id, checks.run(con, run_id))
+            cases = open_cases(con, run_id, checks.run(con, run_id, registry))
             proposals = propose(con, run_id, cases)
     except Killed:
         raise

@@ -16,6 +16,18 @@ def choose_survivor(records: list[str], links: dict[str, int]) -> str:
 
 def rules_identity(f: Finding, links: dict[str, int]) -> dict:
     """Stand-in for the Identity agent (SPEC §6 Identity response)."""
+    if f.case_type in ("company_not_active", "company_not_found", "epc_expired", "registry_silent"):
+        # a register fact the export cannot settle: a person decides (SPEC §11 #11, #12; §7 Registry silent)
+        return {
+            "action": "flag",
+            "records": f.records,
+            "survivor": None,
+            "changes": [],
+            "rationale": "; ".join(f.conflicts),
+            "evidence": [{"kind": e.kind, "ref": e.ref, "supports": "for"} for e in f.evidence],
+            "confidence": "high",
+            "missing": None,
+        }
     if f.case_type == "deposit_mismatch":
         src, agreed = f.details["sources"], f.details["agreed"]
         tenancy = f.records[0]

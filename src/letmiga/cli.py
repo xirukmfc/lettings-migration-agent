@@ -41,6 +41,10 @@ def main(argv: list[str] | None = None) -> int:
     k.add_argument("--status", action="store_true", help="only show whether it is on")
     k.add_argument("--db", type=Path, default=DEFAULT_DB)
     for p in (run, w):
+        p.add_argument("--registry", choices=["replay", "live"], default="replay",
+                       help="external registers: recorded answers (default) or the live services")
+        p.add_argument("--registry-file", type=Path, default=Path("generated/registry.json"),
+                       help="recorded register answers for replay mode")
         p.add_argument("--target", default=None,
                        help=f"target sandbox URL (default $LETMIGA_TARGET or http://127.0.0.1:{DEFAULT_PORT})")
         p.add_argument("--db", type=Path, default=DEFAULT_DB)
@@ -85,7 +89,11 @@ def main(argv: list[str] | None = None) -> int:
         from .killswitch import KillSwitch
         ks = KillSwitch(args.db.parent)
         if args.off:
-            ks.off()
+            try:
+                ks.off()
+            except OSError as e:
+                print(f"could not release the kill switch ({ks.path}): {e.strerror}; it stays ON")
+                return 1
         elif not args.status:
             ks.on("pressed from the command line")
         print(f"kill switch is {'ON: no run continues, nothing is written' if ks.is_on() else 'off'}")
@@ -96,6 +104,8 @@ def main(argv: list[str] | None = None) -> int:
         return evaluate.main(args.format, args.field_map, not args.no_history, args.verbose)
 
     con = db.connect(args.db)
+    from . import llm as llm_mod, registry as registry_mod
+    reg = registry_mod.live(llm_mod.load_env()) if args.registry == "live" else registry_mod.replay(args.registry_file)
     from .killswitch import KillSwitch
     killed = KillSwitch(args.db.parent)
     import os
@@ -114,7 +124,7 @@ def main(argv: list[str] | None = None) -> int:
         signal.signal(signal.SIGINT, signal.default_int_handler)
         try:
             watch.watch(con, args.inbox, mapper, report, interval=args.interval, settle=args.settle, llm=client,
-                        reader=make_reader(client), target=target, killed=killed)
+                        reader=make_reader(client), target=target, killed=killed, registry=reg)
         except KeyboardInterrupt:
             print("stopped watching")
         return 0
@@ -124,7 +134,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"STOPPED before start: kill switch is on ({killed.path}); release it with: uv run letmiga kill --off")
         return 1
     res = orchestrator.run_folder(con, args.folder, watch.utc_now(), mapper, llm=client, reader=make_reader(client),
-                                  target=target, killed=killed)
+                                  target=target, killed=killed, registry=reg)
     print(f"db {args.db}")
     return report(res)
 

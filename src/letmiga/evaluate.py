@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import db, intake, orchestrator
+from .registry import replay
 from .generator.cli import main as generate
 
 HISTORY = Path("eval/history.csv")
@@ -212,13 +213,13 @@ def copy_without_docs(src: Path, dst: Path) -> None:
         shutil.copy2(p, out)
 
 
-def run_one(folder: Path, mapper, llm=None, reader=None) -> tuple[sqlite3.Connection, str]:
+def run_one(folder: Path, mapper, llm=None, reader=None, registry=None) -> tuple[sqlite3.Connection, str]:
     from .handover import local_target
     from .sandbox import Store
     con = db.connect(":memory:")
     try:  # each eval run hands over to its own in-memory sandbox, never to a real one
         res = orchestrator.run_folder(con, folder, NOW, mapper, llm=llm, reader=reader,
-                                      target=local_target(Store()))
+                                      target=local_target(Store()), registry=registry)
         return con, res.run_id
     except Exception:
         (rid,) = con.execute("SELECT run_id FROM runs ORDER BY run_id DESC LIMIT 1").fetchone()
@@ -239,7 +240,7 @@ def evaluate(fmt: str, mapper, llm=None, session: str | None = None, reader=None
         for key, folder in (("A", pkg["A"]), ("B", pkg["B"]), ("A_without_notes", bare)):
             if llm is not None:  # traces of the three runs go to three folders
                 llm.session = f"{session or 'eval'}-{fmt}-{key}"
-            runs[key] = run_one(folder, mapper, llm, reader)
+            runs[key] = run_one(folder, mapper, llm, reader, replay(out / "registry.json"))
         rep = Report(fmt)
         nanos, models = 0, set()
         for con, rid in runs.values():

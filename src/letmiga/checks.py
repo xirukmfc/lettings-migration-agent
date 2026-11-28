@@ -367,6 +367,102 @@ def expired_tenancies(tenancies: list[dict], ledger: list[dict], as_of: str | No
     return findings
 
 
+# --- external registers (SPEC §5 registry_check, §7 Registry silent, §11 #11 #12) ---------
+
+def add_years(iso: str, years: int) -> str:
+    y, m, d = iso[:10].split("-")
+    if m == "02" and d == "29":
+        d = "28"
+    return f"{int(y) + years:04d}-{m}-{d}"
+
+
+def epc_valid_until(cert: dict) -> str | None:
+    """The register's own expiry, or ten years from lodgement (an EPC lasts ten years)."""
+    if cert.get("valid_until"):
+        return str(cert["valid_until"])[:10]
+    lodged = cert.get("lodgement_date")
+    return add_years(str(lodged), 10) if lodged else None
+
+
+def company_findings(landlords: list[dict], registry) -> list[Finding]:
+    """SPEC §11 #12: a company landlord that is not active on Companies House is flagged."""
+    from .registry import Unavailable
+    out = []
+    for r in landlords:
+        number = keys.company_number(r.get("company_number"))
+        if r.get("kind") != "company" or not number:
+            continue
+        rec = [f"landlords:{r['id']}"]
+        try:
+            prof = registry.company(number)
+        except Unavailable as e:  # SPEC §7 Registry silent: flag, never guess
+            out.append(Finding("registry_silent", rec, [Evidence("registry", f"companies_house:{number}",
+                                                                  f"no answer: {e}")],
+                               conflicts=[f"Companies House did not answer for {number}"],
+                               details={"register": "Companies House"}))
+            continue
+        if prof is None:
+            out.append(Finding("company_not_found", rec, [Evidence("registry", f"companies_house:{number}",
+                                                                    "not on the register")],
+                               conflicts=[f"company {number} is not on the Companies House register"]))
+            continue
+        status = (prof.get("company_status") or "").lower()
+        if status != "active":
+            since = prof.get("date_of_cessation")
+            out.append(Finding("company_not_active", rec, [Evidence(
+                "registry", f"companies_house:{number}",
+                f"{prof.get('company_name') or number}: {status or 'unknown'}" + (f" since {since}" if since else ""))],
+                conflicts=[f"Companies House says {status or 'no status'}" + (f" since {since}" if since else "")
+                           + "; the export treats it as a live landlord"],
+                details={"status": status, "since": since}))
+    return out
+
+
+def epc_findings(properties: list[dict], registry, as_of: str | None) -> list[Finding]:
+    """SPEC §11 #11: the register's latest EPC for the property has expired by the export date.
+    A let home needs a valid EPC, so this is raised as a top risk."""
+    from .facts import property_matches
+    from .registry import Unavailable
+    if as_of is None:
+        return []
+    out = []
+    by_pc: dict = {}
+    for p in properties:
+        pc = keys.postcode(p.get("postcode"))
+        if not pc:
+            continue
+        if pc not in by_pc:
+            try:
+                by_pc[pc] = registry.epc(pc)
+            except Unavailable as e:
+                by_pc[pc] = e
+        certs = by_pc[pc]
+        rec = [f"properties:{p['id']}"]
+        if isinstance(certs, Exception):
+            out.append(Finding("registry_silent", rec, [Evidence("registry", f"epc:{pc}", f"no answer: {certs}")],
+                               conflicts=[f"the EPC register did not answer for {pc}"],
+                               details={"register": "EPC"}))
+            continue
+        mine = [c for c in certs
+                if property_matches(f"{c.get('address1') or ''}, {c.get('address2') or ''}", [p]) == [p["id"]]]
+        if not mine:
+            continue
+        latest = max(mine, key=lambda c: str(c.get("lodgement_date") or ""))
+        until = epc_valid_until(latest)
+        if until is None or until >= as_of:
+            continue
+        export_says = p.get("epc_valid_until")
+        out.append(Finding("epc_expired", rec, [Evidence(
+            "registry", f"epc:{pc}:{latest.get('lodgement_date')}",
+            f"register: EPC lodged {latest.get('lodgement_date')}, valid until {until}; "
+            f"export says {export_says or 'nothing'}")],
+            conflicts=[f"TOP RISK: the register's EPC expired on {until}"
+                       + (f", the export says valid until {export_says}" if export_says and export_says >= as_of else "")
+                       + ": the home cannot be let without a valid EPC"],
+            details={"risk": "top", "register_until": until, "export_until": export_says}))
+    return out
+
+
 def export_date(con, run_id: str) -> str | None:
     """The date the export describes: the last bank statement, else the last ledger entry."""
     (d,) = con.execute("SELECT MAX(statement_date) FROM norm_balances WHERE run_id = ?", (run_id,)).fetchone()
@@ -375,7 +471,7 @@ def export_date(con, run_id: str) -> str | None:
     return d
 
 
-def run(con, run_id: str) -> list[Finding]:
+def run(con, run_id: str, registry=None) -> list[Finding]:
     """All checks built so far, in a fixed order."""
     landlords = [dict(r) for r in con.execute(
         "SELECT * FROM norm_landlords WHERE run_id = ? ORDER BY id", (run_id,))]
@@ -397,4 +493,6 @@ def run(con, run_id: str) -> list[Finding]:
             + unit_variants(properties, tenancies, facts)
             + joint_tenants(tenants)
             + expired_tenancies(tenancies, ledger, export_date(con, run_id), facts)
-            + deposit_mismatches(tenancies, deposits, ledger, facts))
+            + deposit_mismatches(tenancies, deposits, ledger, facts)
+            + (company_findings(landlords, registry) + epc_findings(properties, registry, export_date(con, run_id))
+               if registry is not None else []))

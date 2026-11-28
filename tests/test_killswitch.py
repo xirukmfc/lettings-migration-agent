@@ -76,9 +76,9 @@ def test_switch_pressed_during_checks_writes_nothing_after(generated, monkeypatc
     switch = {"on": False}
     real = orchestrator.checks.run
 
-    def press_then_check(con, run_id):
+    def press_then_check(con, run_id, registry=None):
         switch["on"] = True
-        return real(con, run_id)
+        return real(con, run_id, registry)
 
     monkeypatch.setattr(orchestrator.checks, "run", press_then_check)
     con = db.connect(":memory:")
