@@ -17,7 +17,7 @@ Generate the test packages, then start the watcher and drop a folder into `inbox
 
 ```
 uv run python -m letmiga.generator --format format1 --out generated
-uv run letmiga sandbox                        # terminal 1: the buyer's system (target sandbox)
+uv run letmiga sandbox --ours generated/ours.json   # terminal 1: our system, with our existing clients
 uv run letmiga watch                          # terminal 2: the agent
 cp -r generated/format1/handover_A inbox/     # terminal 3: drop a folder
 curl http://127.0.0.1:8765/summary            # what arrived

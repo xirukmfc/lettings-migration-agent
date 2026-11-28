@@ -2,12 +2,15 @@
 
   POST /records       clean records          {"run_id", "table", "records": [ {...}, ... ]}
   POST /review-tasks  one task per flagged   {"run_id", "tasks": [ {"table", "record_id", "reason", "record"} ]}
-  GET  /summary       what arrived, per run and table
+  GET  /summary       what arrived, per run and table; how many records of ours
+  GET  /ours?table=landlords[&field=email&value=x]
+                      our existing data, read-only, with version and updated_at
+                      (SPEC §9 Our existing data); `field` and `value` filter, case-insensitive
 
 It has its own storage (its own SQLite file). Receiving the same record twice keeps
 one copy, so a handover that was cut off can be sent again. Standard library only.
 
-  uv run letmiga sandbox --port 8765
+  uv run letmiga sandbox --port 8765 [--ours generated/ours.json]
 """
 
 import json
@@ -15,6 +18,7 @@ import sqlite3
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS records (
@@ -23,7 +27,11 @@ CREATE TABLE IF NOT EXISTS records (
 CREATE TABLE IF NOT EXISTS review_tasks (
     run_id TEXT NOT NULL, table_name TEXT NOT NULL, record_id TEXT NOT NULL, reason TEXT NOT NULL,
     data TEXT NOT NULL, PRIMARY KEY (run_id, table_name, record_id));
+CREATE TABLE IF NOT EXISTS ours (
+    table_name TEXT NOT NULL, our_id TEXT NOT NULL, data TEXT NOT NULL,
+    version INTEGER NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (table_name, our_id));
 """
+OUR_TABLES = ("landlords", "properties", "tenants")
 
 
 class Store:
@@ -64,6 +72,39 @@ class Store:
                  for t in tasks])
         return 200, {"accepted": len(tasks)}
 
+    def load_ours(self, data: dict) -> dict:
+        """Replace our existing data with `data` ({table: [record]}); every record starts at version 1."""
+        rows = []
+        for table, records in data.items():
+            if table not in OUR_TABLES:
+                raise ValueError(f"our data has no table {table}")
+            for r in records:
+                if not r.get("id") or not r.get("updated_at"):
+                    raise ValueError(f"every record of ours needs an id and updated_at: {r}")
+                rows.append((table, str(r["id"]), json.dumps(r, ensure_ascii=False), 1, str(r["updated_at"])))
+        with self.lock, self.con:
+            self.con.execute("DELETE FROM ours")
+            self.con.executemany("INSERT INTO ours (table_name, our_id, data, version, updated_at) "
+                                 "VALUES (?, ?, ?, ?, ?)", rows)
+        return {t: sum(1 for r in rows if r[0] == t) for t in OUR_TABLES}
+
+    def get_ours(self, query: dict) -> tuple[int, dict]:
+        table, fld, value = query.get("table"), query.get("field"), query.get("value")
+        if table not in OUR_TABLES:
+            return 400, {"error": f"table must be one of {', '.join(OUR_TABLES)}"}
+        if (fld is None) != (value is None):
+            return 400, {"error": "give field and value together"}
+        with self.lock:
+            rows = self.con.execute("SELECT our_id, data, version, updated_at FROM ours WHERE table_name = ? "
+                                    "ORDER BY our_id", (table,)).fetchall()
+        out = []
+        for our_id, data, version, updated_at in rows:
+            r = json.loads(data)
+            if fld is not None and str(r.get(fld) or "").strip().lower() != value.strip().lower():
+                continue
+            out.append(r | {"id": our_id, "version": version, "updated_at": updated_at})
+        return 200, {"table": table, "records": out}
+
     def summary(self) -> tuple[int, dict]:
         with self.lock:
             out: dict = {}
@@ -72,15 +113,18 @@ class Store:
                 out.setdefault(run_id, {"records": {}, "review_tasks": 0})["records"][table] = n
             for run_id, n in self.con.execute("SELECT run_id, COUNT(*) FROM review_tasks GROUP BY 1"):
                 out.setdefault(run_id, {"records": {}, "review_tasks": 0})["review_tasks"] = n
-        return 200, {"runs": out}
+            ours = dict(self.con.execute("SELECT table_name, COUNT(*) FROM ours GROUP BY 1").fetchall())
+        return 200, {"runs": out} | ({"ours": ours} if ours else {})
 
-    def handle(self, method: str, path: str, body: dict | None) -> tuple[int, dict]:
+    def handle(self, method: str, path: str, body: dict | None, query: dict | None = None) -> tuple[int, dict]:
         if method == "POST" and path == "/records":
             return self.post_records(body or {})
         if method == "POST" and path == "/review-tasks":
             return self.post_review_tasks(body or {})
         if method == "GET" and path == "/summary":
             return self.summary()
+        if method == "GET" and path == "/ours":
+            return self.get_ours(query or {})
         return 404, {"error": f"no {method} {path}"}
 
 
@@ -95,7 +139,8 @@ def make_handler(store: Store):
             self.wfile.write(raw)
 
         def do_GET(self):
-            self._send(*store.handle("GET", self.path.split("?")[0], None))
+            path, _, qs = self.path.partition("?")
+            self._send(*store.handle("GET", path, None, {k: v[0] for k, v in parse_qs(qs).items()}))
 
         def do_POST(self):
             try:
@@ -111,6 +156,9 @@ def make_handler(store: Store):
     return Handler
 
 
-def serve(port: int, db_path: Path) -> ThreadingHTTPServer:
-    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(Store(db_path)))
+def serve(port: int, db_path: Path, ours: dict | None = None) -> ThreadingHTTPServer:
+    store = Store(db_path)
+    if ours is not None:
+        store.load_ours(ours)
+    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(store))
     return server

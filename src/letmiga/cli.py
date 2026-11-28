@@ -31,6 +31,8 @@ def main(argv: list[str] | None = None) -> int:
     sb = sub.add_parser("sandbox", help="start the target sandbox: the buyer's system (SPEC §9)")
     sb.add_argument("--port", type=int, default=DEFAULT_PORT)
     sb.add_argument("--db", type=Path, default=Path("state/sandbox.db"))
+    sb.add_argument("--ours", type=Path, default=None,
+                    help="load our existing data from this JSON (e.g. generated/ours.json); replaces what is there")
     u = sub.add_parser("ui", help="the run screen in the browser (SPEC §13)")
     u.add_argument("--port", type=int, default=8700)
     u.add_argument("--db", type=Path, default=DEFAULT_DB)
@@ -66,8 +68,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "sandbox":
         from . import sandbox
-        server = sandbox.serve(args.port, args.db)
-        print(f"target sandbox on http://127.0.0.1:{args.port}  (storage {args.db}); Ctrl+C to stop")
+        import json
+        ours = json.loads(args.ours.read_text(encoding="utf-8")) if args.ours else None
+        server = sandbox.serve(args.port, args.db, ours)
+        print(f"target sandbox on http://127.0.0.1:{args.port}  (storage {args.db}"
+              + (f", our data from {args.ours}" if args.ours else "") + "); Ctrl+C to stop")
         try:
             server.serve_forever()
         except KeyboardInterrupt:

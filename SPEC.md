@@ -365,7 +365,8 @@ Every write to our data is logged with its before-image (`import_log`: `run_id`,
 `our_id`, `op`, `field`, `old_value`, `new_value`), so an import can be undone record by
 record.
 
-The target gains `GET /records?table=&key=&value=` (read-only lookup) and versioned records.
+The target keeps our data apart from what runs send (`ours`: table, our ID, record, `version`,
+`updated_at`) and gains `GET /ours?table=&field=&value=` (read-only; built 2026-11-28).
 The generator seeds our data with overlaps: exact matches, look-alike names, one linked
 record with a differing field, and one shared email.
 
