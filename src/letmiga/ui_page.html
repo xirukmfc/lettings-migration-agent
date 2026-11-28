@@ -195,7 +195,7 @@
   .drawer > header .grow { flex: 1; }
   .drawer .body { flex: 1; overflow: auto; padding: 16px 20px 28px; }
   .drawer pre { margin: 0; white-space: pre-wrap; font: 13px/1.6 var(--mono); color: var(--ink-2); }
-  .drawer .tablecard td { white-space: nowrap; }
+  .drawer .tight td { white-space: nowrap; }
   .btn.icon { width: 38px; padding: 0; justify-content: center; }
   tr.on td { background: var(--blue-bg); }
 
@@ -564,22 +564,63 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && r.view === "files" && r.a) location.hash = link(r.run, "files");
 });
 
+// What each file state means, said on the pill and on hover
+const FILE_STATE = {
+  "mapped": ["Columns matched", "A table: the Mapper matched its columns to our fields, code checked every match on the file's rows, and the rows were taken."],
+  "not mapped": ["Not matched", "A table whose columns could not be matched to our fields: its rows were not taken."],
+  "read": ["Read", "A document the Reader read: facts were taken from it."],
+  "not read yet": ["Not read yet", "A document not read in this run (it ran without a model)."],
+  "not read": ["Not read", "No text this tool can read (a scan, a damaged or locked file, or a format it does not read): a person opens it."],
+};
+const fileState = (st) => { const [l, tip] = FILE_STATE[st] || [st, null];
+  return h("span", {class: "pill " + st.replace(/[^a-z0-9]+/gi, "_"), title: tip}, l); };
+
+// How the Mapper took a table file, in the panel on the right
+function drawMapping(s, d) {
+  const run = s.run.run_id;
+  const close = () => { location.hash = link(run, "files"); };
+  const field = (t) => { const [tb, f] = t.split("."); return (TABLE_LABEL[tb] || tb) + " · " + (f || "").replaceAll("_", " "); };
+  put($("drawer"), h("aside", {class: "drawer", role: "dialog", "aria-label": "Mapping of " + d.name},
+    h("header", {}, icon("records"), h("h2", {}, "Mapping · " + d.name),
+      h("span", {class: "grow"}),
+      h("button", {class: "btn", onclick: () => { location.hash = link(run, "files", d.file_id); }}, icon("files"), "See rows"),
+      h("button", {class: "btn icon", "aria-label": "Close", onclick: close}, "✕")),
+    h("div", {class: "body"},
+      h("p", {class: "muted", style: "margin:0 0 12px"}, "The Mapper proposes which column is which of our fields and how to convert it; "
+        + "code checks every match on the file's rows before any row is taken. The Mapper gives no free-text reason: its confidence is shown."),
+      d.file_problem ? callout("", d.file_problem) : null,
+      d.matched.length ? grid(["Column in the file", "Our field", "Conversion", "Example", ["Confidence", "r"]],
+        d.matched.map(m => h("tr", {}, h("td", {style: "font-weight:500"}, m.column), h("td", {}, field(m.target)),
+          h("td", {class: "muted"}, m.says),
+          h("td", {}, m.example == null ? "—" : m.becomes == null || String(m.example) === String(m.becomes) ? m.example
+            : [h("span", {class: "muted"}, m.example + " → "), m.becomes ?? "—"]),
+          h("td", {class: "r"}, m.confidence == null ? "—" : Math.round(m.confidence * 100) + "%"))))
+        : h("p", {class: "empty"}, "No column was matched."),
+      d.not_taken.length ? [sec("Not taken"), h("p", {class: "lead"}, "Columns with no field in our schema: kept in the raw file, not carried over."),
+        h("div", {class: "toolbar"}, d.not_taken.map(c => pill("kept", c)))] : null,
+      d.rejected.length ? [sec("Rejected by the code checks"), grid(["Column", "Proposed as", "Why"],
+        d.rejected.map(m => h("tr", {}, h("td", {style: "font-weight:500"}, m.column), h("td", {}, field(m.target)),
+          h("td", {class: "why"}, m.reason))))] : null)));
+}
+
 function drawFiles(s, files, open) {
   const run = s.run.run_id;
   frame(s, "Files", {actions: h("button", {class: "btn", onclick: () => reveal(run)}, icon("folder"), "Open folder")},
-    grid(["File", ["Rows", "r"], "State", "Taken as", "Problems"], files.map(f => [
+    grid(["File", ["Rows", "r"], "State", "Taken as", "Problems", ""], files.map(f => [
       h("tr", {class: "click" + (f.file_id === open ? " on" : ""), tabindex: "0",
           onclick: (e) => { if (!e.target.closest("details")) location.hash = link(run, "files", f.file_id); },
           onkeydown: (e) => { if (e.key === "Enter") location.hash = link(run, "files", f.file_id); }},
         h("td", {style: "font-weight:500"}, f.name),
         h("td", {class: "r"}, f.kind === "table" ? nf(f.row_count) : "—"),
-        h("td", {}, pill(f.state, f.state)),
+        h("td", {}, fileState(f.state)),
         h("td", {}, f.kind === "table" ? (f.tables || []).map(t => TABLE_LABEL[t] || t).join(", ") || "—"
           : f.kind === "doc" ? f.facts + " facts" + (f.instructions ? " · " + f.instructions + " instructions ignored" : "") : "—"),
         h("td", {}, f.problems ? h("details", {}, h("summary", {}, nf(f.problems)),
           h("ul", {}, f.problem_sample.map(p => h("li", {class: "muted"}, (p.row_no ? "row " + p.row_no + " " : "") +
-            (p.source_field ? p.source_field + ": " : "") + p.error)))) : "—")),
-      f.kind === "table" && (f.rejected || []).length ? h("tr", {}, h("td", {colspan: 5, class: "muted", style: "background:var(--head)"},
+            (p.source_field ? p.source_field + ": " : "") + p.error)))) : "—"),
+        h("td", {class: "r"}, f.kind === "table" ? h("button", {class: "btn", style: "height:30px;padding:0 10px;font-size:13px",
+          onclick: (e) => { e.stopPropagation(); location.hash = link(run, "files", f.file_id, "mapping"); }}, "Mapping") : null)),
+      f.kind === "table" && (f.rejected || []).length ? h("tr", {}, h("td", {colspan: 6, class: "muted", style: "background:var(--head)"},
         "Rejected mappings: " + f.rejected.map(m => m.source_field + " → " + m.target_table + "." + m.target_field).join(", "))) : null])));
 }
 
@@ -743,7 +784,8 @@ async function tick(force) {
       if (r.view === "overview") drawOverview(s, await get(base + "/overview"));
       else if (r.view === "files") {
         drawFiles(s, (await get(base + "/files")).files, r.a);
-        if (r.a) drawFile(s, await get(base + "/file/" + enc(r.a)));
+        if (r.a && r.b === "mapping") drawMapping(s, await get(base + "/mapping/" + enc(r.a)));
+        else if (r.a) drawFile(s, await get(base + "/file/" + enc(r.a)));
       }
       else if (r.view === "records") {
         const o = await get(base + "/overview");

@@ -287,6 +287,56 @@ def file_content(con, run_id: str, file_id: str, limit: int = 500) -> dict | Non
     return f | {"columns": columns, "rows": out, "total": total}
 
 
+TRANSFORM_SAYS = {"none": "as it is", "date_dmy": "day/month/year date", "date_iso": "ISO date",
+                  "pounds_to_pence": "pounds to pence", "negative_pounds_to_pence": "pounds to pence, as money out",
+                  "weekly_to_monthly": "weekly amount to monthly"}
+
+
+def mapping(con, run_id: str, file_id: str) -> dict | None:
+    """How the Mapper took one table file (SPEC §6 Mapper, code checks): each column matched to our
+    field with its conversion, an example from the file, the Mapper's confidence; the proposals the
+    code rejected and why; the columns nobody took."""
+    from . import schema, transforms
+    f = one(con, "SELECT file_id, name, kind, row_count FROM raw_files WHERE run_id = ? AND file_id = ?", (run_id, file_id))
+    if f is None or f["kind"] != "table":
+        return None
+    headers: list[str] = []
+    samples: dict[str, str] = {}
+    for (data,) in con.execute("SELECT data FROM raw_rows WHERE run_id = ? AND file_id = ? ORDER BY row_no LIMIT 50",
+                               (run_id, file_id)):
+        r = json.loads(data)
+        for k, v in (r.items() if isinstance(r, dict) else []):
+            if k not in headers:
+                headers.append(k)
+            if k not in samples and v not in (None, ""):
+                samples[k] = str(v)
+    reasons = {}
+    for src, err in con.execute("SELECT source_field, error FROM parse_problems WHERE run_id = ? AND file_id = ? "
+                                "AND error LIKE 'mapping rejected:%'", (run_id, file_id)):
+        reasons.setdefault(src, err.split(":", 1)[1].strip())
+    matched, rejected, used = [], [], set()
+    for m in rows(con, "SELECT source_field, target_table, target_field, transform, confidence, status FROM field_map "
+                       "WHERE run_id = ? AND file_id = ? ORDER BY rowid", (run_id, file_id)):
+        used.add(m["source_field"])
+        item = {"column": m["source_field"], "target": f"{m['target_table']}.{m['target_field']}",
+                "table": m["target_table"], "transform": m["transform"],
+                "says": TRANSFORM_SAYS.get(m["transform"], m["transform"]), "confidence": m["confidence"]}
+        if m["status"] == "accepted":
+            raw = samples.get(m["source_field"])
+            try:
+                conv = transforms.to_type(transforms.TRANSFORMS[m["transform"]](transforms.clean(raw)),
+                                          schema.TABLES[m["target_table"]][m["target_field"]]) if raw else None
+            except Exception:
+                conv = None
+            matched.append(item | {"example": raw, "becomes": conv})
+        else:
+            rejected.append(item | {"reason": reasons.get(m["source_field"], "rejected by the code checks")})
+    not_mapped = [e for (e,) in con.execute("SELECT error FROM parse_problems WHERE run_id = ? AND file_id = ? "
+                                            "AND error LIKE 'file not mapped%'", (run_id, file_id))]
+    return f | {"matched": matched, "rejected": rejected,
+                "not_taken": [h for h in headers if h not in used], "file_problem": not_mapped[0] if not_mapped else None}
+
+
 def reveal(con, run_id: str, file_id: str | None, open_it: bool = False) -> tuple[bool, str]:
     """Show the run's folder, or one of its files, in the file manager of this machine; or open the
     file in its own app (`open_it`). Only paths inside the run's own folder; no shell."""
@@ -453,6 +503,9 @@ def make_handler(db_path: Path, revert_now, import_now=None):
                     qs = parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
                     return self._json(200, records(con, parts[2], parts[4], qs.get("status", ["all"])[0],
                                                    qs.get("q", [""])[0]))
+                if len(parts) == 5 and parts[:2] == ["api", "run"] and parts[3] == "mapping":
+                    d = mapping(con, parts[2], parts[4])
+                    return self._json(200, d) if d else self._json(404, {"error": "no such table file"})
                 if len(parts) == 5 and parts[:2] == ["api", "run"] and parts[3] == "file":
                     d = file_content(con, parts[2], parts[4])
                     return self._json(200, d) if d else self._json(404, {"error": "no such file"})

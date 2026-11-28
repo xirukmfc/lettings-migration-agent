@@ -301,3 +301,17 @@ def test_reveal_opens_only_the_runs_own_folder(screen, monkeypatch):
     assert ui.reveal(con, "run-0001", "F-999") == (False, "no such file")
     assert ui.reveal(con, "run-9999", None) == (False, "no such run")
     assert post(url + "/api/run/run-0001/reveal", header=False)[0] == 403        # needs the screen
+
+
+def test_mapping_shows_each_column_with_its_conversion_and_what_was_not_taken(screen):
+    url, _ = screen
+    files = {f["name"]: f["file_id"] for f in get(url + "/api/run/run-0001/files")["files"]}
+    m = get(url + "/api/run/run-0001/mapping/" + files["balances.csv"])
+    by = {x["column"]: x for x in m["matched"]}
+    assert by["Closing Balance"]["target"] == "balances.closing_balance" and by["Closing Balance"]["becomes"] == 24631500
+    assert by["Statement Date"]["example"] == "20/11/2026" and by["Statement Date"]["becomes"] == "2026-11-20"
+    ll = get(url + "/api/run/run-0001/mapping/" + files["landlords.csv"])
+    assert "Company Status" in ll["not_taken"]
+    assert next(x for x in ll["matched"] if x["target"] == "landlords.kind")["becomes"] == "person"
+    with pytest.raises(urllib.error.HTTPError):                    # a document has no mapping
+        get(url + "/api/run/run-0001/mapping/" + files["notes/handover_email.txt"])
