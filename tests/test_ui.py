@@ -171,7 +171,8 @@ def test_screen_reads_the_database_read_only(screen):
 def test_overview_counts_every_staged_record_once(screen):
     url, _ = screen
     o = get(url + "/api/run/run-0001/overview")
-    assert o["found"]["duplicate_landlord"] >= 1 and o["found"]["negative_client_balance"] == 1
+    assert o["found"]["duplicate_landlord"] >= 1
+    assert [c["case_type"] for c in o["money_cases"]].count("negative_client_balance") == 1   # in the money rows
     s = get(url + "/api/run/run-0001")
     for t, x in o["tables"].items():
         assert x["clean"] + x["review"] == sum(s["staged"].get(t, {}).values())
