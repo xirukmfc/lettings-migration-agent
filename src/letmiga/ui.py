@@ -262,6 +262,58 @@ def files(con, run_id: str) -> list[dict]:
     return out
 
 
+def file_content(con, run_id: str, file_id: str, limit: int = 500) -> dict | None:
+    """A file as the run stored it at intake (SPEC §4 raw layer): a table's rows, or a document's text.
+    The page shows it as text only."""
+    f = one(con, "SELECT file_id, name, kind, row_count FROM raw_files WHERE run_id = ? AND file_id = ?", (run_id, file_id))
+    if f is None:
+        return None
+    if f["kind"] == "doc":
+        d = one(con, "SELECT text FROM raw_docs WHERE run_id = ? AND file_id = ?", (run_id, file_id))
+        return f | {"text": d["text"] if d else ""}
+    out, columns = [], []
+    for row_no, data in con.execute("SELECT row_no, data FROM raw_rows WHERE run_id = ? AND file_id = ? "
+                                    "ORDER BY row_no LIMIT ?", (run_id, file_id, limit)):
+        r = json.loads(data)
+        if isinstance(r, dict):
+            columns += [k for k in r if k not in columns]
+            out.append({"row_no": row_no, "cells": r})
+        else:
+            out.append({"row_no": row_no, "cells": {"value": r}})
+            columns += [] if "value" in columns else ["value"]
+    (total,) = con.execute("SELECT COUNT(*) FROM raw_rows WHERE run_id = ? AND file_id = ?", (run_id, file_id)).fetchone()
+    return f | {"columns": columns, "rows": out, "total": total}
+
+
+def reveal(con, run_id: str, file_id: str | None) -> tuple[bool, str]:
+    """Show the run's folder, or one of its files, in the file manager of this machine. Only paths
+    inside the run's own folder; no shell."""
+    import subprocess
+    import sys
+    run = one(con, "SELECT source_folder FROM runs WHERE run_id = ?", (run_id,))
+    if run is None:
+        return False, "no such run"
+    folder = Path(run["source_folder"]).resolve()
+    target = folder
+    if file_id:
+        f = one(con, "SELECT name FROM raw_files WHERE run_id = ? AND file_id = ?", (run_id, file_id))
+        if f is None:
+            return False, "no such file"
+        target = (folder / f["name"]).resolve()
+        if not target.is_relative_to(folder):
+            return False, "the file is outside the run's folder"
+    if not target.exists():
+        return False, f"{target} is no longer there"
+    if sys.platform == "darwin":
+        cmd = ["open", "-R", str(target)] if file_id else ["open", str(target)]
+    elif sys.platform.startswith("win"):
+        cmd = ["explorer", f"/select,{target}"] if file_id else ["explorer", str(target)]
+    else:
+        cmd = ["xdg-open", str(target if not file_id else target.parent)]
+    subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return True, str(target)
+
+
 def records(con, run_id: str, table: str, status: str, q: str, limit: int = 300) -> dict:
     """Records of one table as staged: clean, for review (quarantine), merged into another, created."""
     if table not in schema.TABLES:
@@ -396,6 +448,9 @@ def make_handler(db_path: Path, revert_now, import_now=None):
                     qs = parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
                     return self._json(200, records(con, parts[2], parts[4], qs.get("status", ["all"])[0],
                                                    qs.get("q", [""])[0]))
+                if len(parts) == 5 and parts[:2] == ["api", "run"] and parts[3] == "file":
+                    d = file_content(con, parts[2], parts[4])
+                    return self._json(200, d) if d else self._json(404, {"error": "no such file"})
                 if len(parts) == 6 and parts[:2] == ["api", "run"] and parts[3] == "record":
                     d = record_detail(con, parts[2], parts[4], parts[5])
                     return self._json(200, d) if d else self._json(404, {"error": "no such record"})
@@ -422,6 +477,13 @@ def make_handler(db_path: Path, revert_now, import_now=None):
                     return self._json(409, {"error": str(e)})
                 return self._json(200, {"reverted": r.run_id, "changes_removed": r.changes_removed,
                                         "cases_reverted": r.cases_reverted})
+            if len(parts) in (4, 5) and parts[:2] == ["api", "run"] and parts[3] == "reveal":
+                con = read_only(db_path)
+                try:
+                    ok, said = reveal(con, parts[2], parts[4] if len(parts) == 5 else None)
+                finally:
+                    con.close()
+                return self._json(200 if ok else 404, {"shown": said} if ok else {"error": said})
             if len(parts) == 4 and parts[:2] == ["api", "run"] and parts[3] == "import":
                 if import_now is None:
                     return self._json(409, {"error": "this run screen was started without an import target"})

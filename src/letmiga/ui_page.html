@@ -186,6 +186,19 @@
             border: 1px solid var(--line); border-radius: 9px; background: #fff; color: var(--soft); }
   .search input { border: 0; outline: 0; flex: 1; font: 14px var(--sans); color: var(--ink); background: transparent; }
 
+  /* ---- side panel: a file as it came ---------------------------------------------------- */
+  .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(780px, 60vw); z-index: 20; display: flex;
+            flex-direction: column; background: #fff; border-left: 1px solid var(--line);
+            box-shadow: -16px 0 40px rgba(16, 16, 20, .08); }
+  .drawer > header { display: flex; align-items: center; gap: 10px; padding: 16px 20px; border-bottom: 1px solid var(--line); }
+  .drawer > header h2 { font: 600 16px/1.3 var(--sans); margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .drawer > header .grow { flex: 1; }
+  .drawer .body { flex: 1; overflow: auto; padding: 16px 20px 28px; }
+  .drawer pre { margin: 0; white-space: pre-wrap; font: 13px/1.6 var(--mono); color: var(--ink-2); }
+  .drawer .tablecard td { white-space: nowrap; }
+  .btn.icon { width: 38px; padding: 0; justify-content: center; }
+  tr.on td { background: var(--blue-bg); }
+
   @media (max-width: 960px) {
     .app { grid-template-columns: 1fr; }
     .side { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); }
@@ -223,6 +236,7 @@
       <div class="actions" id="actions"></div>
     </header>
     <div id="banner" role="status"></div>
+    <div id="drawer"></div>
     <main id="main" tabindex="-1"><p class="empty">Drop a handover folder into <b>inbox/</b> and its run appears here.</p></main>
   </div>
 </div>
@@ -518,10 +532,41 @@ function drawOverview(s, o) {
 }
 
 // ---- files ---------------------------------------------------------------------------------
-function drawFiles(s, files) {
-  frame(s, "Files", {},
+async function reveal(run, fileId) {
+  const r = await act("/api/run/" + enc(run) + "/reveal" + (fileId ? "/" + enc(fileId) : ""));
+  if (!r.ok) alert(r.body.error);
+}
+
+// A file as the run stored it (raw layer), in a panel on the right; text only.
+function drawFile(s, d) {
+  const run = s.run.run_id;
+  const close = () => { location.hash = link(run, "files"); };
+  put($("drawer"), h("aside", {class: "drawer", role: "dialog", "aria-label": d.name},
+    h("header", {}, icon(d.kind === "doc" ? "files" : "records"), h("h2", {}, d.name),
+      h("span", {class: "muted"}, d.kind === "doc" ? "note / email" : nf(d.total) + " rows"),
+      h("span", {class: "grow"}),
+      h("button", {class: "btn", onclick: () => reveal(run, d.file_id)}, icon("folder"), "Show in Finder"),
+      h("button", {class: "btn icon", "aria-label": "Close", onclick: close}, "✕")),
+    h("div", {class: "body"}, d.kind === "doc" ? h("pre", {}, d.text || "(empty)")
+      : d.rows.length ? grid(["#", ...d.columns], d.rows.map(r => h("tr", {}, h("td", {class: "muted num"}, r.row_no),
+          d.columns.map(c => h("td", {title: r.cells[c] == null ? null : String(r.cells[c])}, r.cells[c] ?? "")))),
+          d.total > d.rows.length ? [h("span", {}), h("span", {}, "First " + nf(d.rows.length) + " of " + nf(d.total))] : null,
+          "tight")
+      : h("p", {class: "empty"}, "No rows."))));
+}
+document.addEventListener("keydown", (e) => {
+  const r = route();
+  if (e.key === "Escape" && r.view === "files" && r.a) location.hash = link(r.run, "files");
+});
+
+function drawFiles(s, files, open) {
+  const run = s.run.run_id;
+  frame(s, "Files", {actions: h("button", {class: "btn", onclick: () => reveal(run)}, icon("folder"), "Open folder")},
     grid(["File", ["Rows", "r"], "State", "Taken as", "Problems"], files.map(f => [
-      h("tr", {}, h("td", {style: "font-weight:500"}, f.name),
+      h("tr", {class: "click" + (f.file_id === open ? " on" : ""), tabindex: "0",
+          onclick: (e) => { if (!e.target.closest("details")) location.hash = link(run, "files", f.file_id); },
+          onkeydown: (e) => { if (e.key === "Enter") location.hash = link(run, "files", f.file_id); }},
+        h("td", {style: "font-weight:500"}, f.name),
         h("td", {class: "r"}, f.kind === "table" ? nf(f.row_count) : "—"),
         h("td", {}, pill(f.state, f.state)),
         h("td", {}, f.kind === "table" ? (f.tables || []).map(t => TABLE_LABEL[t] || t).join(", ") || "—"
@@ -688,9 +733,13 @@ async function tick(force) {
     const key = location.hash + "|" + (s && s.run ? s.run.status + s.run.phase + s.calls.length : "");
     if (s && s.run && (force || running || key !== S.lastKey)) {
       S.lastKey = key;
+      if (!(r.view === "files" && r.a)) put($("drawer"));
       const base = "/api/run/" + enc(run);
       if (r.view === "overview") drawOverview(s, await get(base + "/overview"));
-      else if (r.view === "files") drawFiles(s, (await get(base + "/files")).files);
+      else if (r.view === "files") {
+        drawFiles(s, (await get(base + "/files")).files, r.a);
+        if (r.a) drawFile(s, await get(base + "/file/" + enc(r.a)));
+      }
       else if (r.view === "records") {
         const o = await get(base + "/overview");
         const table = r.a || "landlords", [status, q] = (r.b || "all").split("?");

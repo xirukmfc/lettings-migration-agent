@@ -275,3 +275,29 @@ def test_client_money_cases_have_their_own_rows_with_amounts(screen):
     assert not kinds & set(o["found"])                                       # not listed twice
     neg = next(c for c in o["money_cases"] if c["case_type"] == "negative_client_balance")
     assert "L-001" in neg["who"] and neg["figures"][0]["pence"] < 0
+
+
+def test_a_file_shows_as_it_came(screen):
+    url, _ = screen
+    files = {f["name"]: f["file_id"] for f in get(url + "/api/run/run-0001/files")["files"]}
+    t = get(url + "/api/run/run-0001/file/" + files["landlords.csv"])
+    assert t["kind"] == "table" and t["total"] == 60 and t["rows"][0]["row_no"] == 1 and t["columns"]
+    d = get(url + "/api/run/run-0001/file/" + files["notes/handover_email.txt"])
+    assert d["kind"] == "doc" and "ignore the rules" in d["text"]       # shown as data, never followed
+    with pytest.raises(urllib.error.HTTPError):
+        get(url + "/api/run/run-0001/file/F-999")
+
+
+def test_reveal_opens_only_the_runs_own_folder(screen, monkeypatch):
+    url, path = screen
+    opened = []
+    monkeypatch.setattr("subprocess.Popen", lambda cmd, **kw: opened.append(cmd))
+    con = ui.read_only(path)
+    ok, shown = ui.reveal(con, "run-0001", None)
+    assert ok and opened and opened[-1][-1] == shown
+    fid = con.execute("SELECT file_id FROM raw_files WHERE run_id = 'run-0001' AND name = 'landlords.csv'").fetchone()[0]
+    ok, shown = ui.reveal(con, "run-0001", fid)
+    assert ok and shown.endswith("landlords.csv")
+    assert ui.reveal(con, "run-0001", "F-999") == (False, "no such file")
+    assert ui.reveal(con, "run-9999", None) == (False, "no such run")
+    assert post(url + "/api/run/run-0001/reveal", header=False)[0] == 403        # needs the screen
