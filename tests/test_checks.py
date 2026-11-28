@@ -1,0 +1,231 @@
+"""Duplicate landlords: SPEC §11 #1, §7 Merge, §6 Identity code checks. No LLM."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from letmiga import db, keys, normalize, orchestrator, rules
+from letmiga.checks import duplicate_landlords
+from letmiga.generator.cli import main as generate
+from letmiga.investigate import choose_survivor, rules_identity
+
+NOW = "2026-11-28T12:00:00+00:00"
+FIXTURE = Path(__file__).parent / "fixtures" / "format1_field_map.json"
+
+
+# --- strong keys ------------------------------------------------------------------------
+
+@pytest.mark.parametrize("fn,a,b", [
+    (keys.email, " Priyabarnes21@Example.org ", "priyabarnes21@example.org"),
+    (keys.phone, "+44 117 496 0264", "0117 496 0264"),
+    (keys.phone, "(0117) 496 0264", "01174960264"),
+    (keys.phone, "0044 7700 900315", "07700 900315"),
+    (keys.bank_key, "20-73-42 27470200", "207342 27470200"),
+    (keys.company_number, "6319348", "06319348"),
+    (keys.company_number, "sc 123456", "SC123456"),
+])
+def test_same_key_in_different_spelling_is_equal(fn, a, b):
+    assert fn(a) == fn(b) is not None
+
+
+@pytest.mark.parametrize("fn,v", [
+    (keys.email, "not an email"), (keys.email, ""), (keys.phone, "12345"), (keys.phone, None),
+    (keys.bank_key, "1234"), (keys.company_number, "123456789"), (keys.company_number, "AB-12"),
+])
+def test_values_too_weak_to_identify_are_not_keys(fn, v):
+    assert fn(v) is None
+
+
+def test_different_keys_stay_different():
+    assert keys.phone("07700 900315") != keys.phone("07700 900316")
+    assert keys.bank_key("20-73-42 27470200") != keys.bank_key("20-73-42 27470201")
+
+
+# --- the check --------------------------------------------------------------------------
+
+def L(i, **kw):
+    base = {"id": i, "kind": "person", "full_name": None, "company_number": None, "email": None,
+            "phone": None, "postcode": None, "bank_key": None}
+    return base | kw
+
+
+def test_shared_email_is_one_case_with_evidence():
+    [f] = duplicate_landlords([L("L-1", email="a@x.com"), L("L-2", email="A@X.com "), L("L-3", email="b@x.com")])
+    assert f.records == ["landlords:L-1", "landlords:L-2"]
+    assert f.strong_keys == ["email"] and f.conflicts == []
+    assert [e.ref for e in f.evidence] == ["landlords:L-1", "landlords:L-2"]
+
+
+def test_same_name_and_address_without_a_key_is_not_a_duplicate_case():
+    # SPEC §11 #2: father and son, same address, different keys
+    found = duplicate_landlords([
+        L("L-1", full_name="Graham Ward", postcode="BS1 1AA", email="g@x.com", bank_key="11-11-11 11111111"),
+        L("L-2", full_name="Graham Ward", postcode="BS1 1AA", email="g2@x.com", bank_key="22-22-22 22222222"),
+    ])
+    assert found == []
+
+
+def test_shared_email_but_different_bank_is_a_conflict():
+    [f] = duplicate_landlords([L("L-1", email="a@x.com", bank_key="11-11-11 11111111"),
+                               L("L-2", email="a@x.com", bank_key="22-22-22 22222222")])
+    assert f.conflicts == ["different bank_key"]
+
+
+def test_shared_phone_between_person_and_company_is_a_conflict():
+    [f] = duplicate_landlords([L("L-1", phone="0117 496 0264"),
+                               L("L-2", kind="company", phone="01174960264", company_number="06319348")])
+    assert "one is a person, one is a company" in f.conflicts
+
+
+def test_records_chained_by_keys_form_one_case():
+    [f] = duplicate_landlords([L("L-1", email="a@x.com"), L("L-2", email="a@x.com", phone="07700900315"),
+                               L("L-3", phone="+44 7700 900315")])
+    assert f.records == ["landlords:L-1", "landlords:L-2", "landlords:L-3"]
+    assert f.strong_keys == ["email", "phone"]
+
+
+# --- SPEC §7 Merge rule -----------------------------------------------------------------
+
+def test_merge_rule_applies_on_a_strong_key():
+    d = rules.merge(["landlords:L-1", "landlords:L-2"], ["email", "bank_key"], [])
+    assert d.apply and d.rule == "SPEC §7 Merge" and d.reason == "same bank_key, email"
+
+
+@pytest.mark.parametrize("records,strong,conflicts,why", [
+    (["landlords:L-1", "landlords:L-2"], [], [], "no strong key"),
+    (["landlords:L-1", "landlords:L-2"], ["postcode"], [], "no strong key"),  # not a strong key
+    (["landlords:L-1", "landlords:L-2"], ["email"], ["different bank_key"], "different bank_key"),
+    (["landlords:L-1", "landlords:L-2", "landlords:L-3"], ["email"], [], "more than two"),
+])
+def test_merge_rule_flags_otherwise(records, strong, conflicts, why):
+    d = rules.merge(records, strong, conflicts)
+    assert not d.apply and why in d.reason
+
+
+# --- SPEC §6 Identity code checks and the stand-in proposer -----------------------------
+
+def finding():
+    [f] = duplicate_landlords([L("L-1", email="a@x.com"), L("L-2", email="a@x.com")])
+    return f
+
+
+def test_stand_in_proposal_passes_the_code_checks():
+    body = rules_identity(finding(), {})
+    assert body["action"] == "merge" and rules.identity_problems(body, finding()) == []
+
+
+@pytest.mark.parametrize("change,why", [
+    ({"evidence": [{"kind": "row", "ref": "landlords:L-99", "supports": "for"}]}, "evidence not in the case"),
+    ({"confidence": "low"}, "confidence low"),
+    ({"survivor": "landlords:L-99"}, "survivor is not one of the records"),
+    ({"records": ["landlords:L-1", "landlords:L-3"]}, "records differ"),
+])
+def test_identity_code_checks_catch_a_bad_proposal(change, why):
+    body = rules_identity(finding(), {}) | change
+    assert any(why in p for p in rules.identity_problems(body, finding()))
+
+
+def test_survivor_is_the_record_more_links_point_at():
+    recs = ["landlords:L-1", "landlords:L-2"]
+    assert choose_survivor(recs, {"landlords:L-2": 5, "landlords:L-1": 1}) == "landlords:L-2"
+    assert choose_survivor(recs, {}) == "landlords:L-1"
+
+
+# --- end to end on small folders --------------------------------------------------------
+
+M = lambda src, tgt, tr="none": {"source_field": src, "target": tgt, "transform": tr, "confidence": 0.9}
+MAPS = {
+    "l.csv": {"file_kind": "landlords", "mappings": [M("Ref", "landlords.id"), M("Name", "landlords.full_name"),
+                                                     M("Email", "landlords.email"), M("Bank", "landlords.bank_key")]},
+    "p.csv": {"file_kind": "properties", "mappings": [M("Ref", "properties.id"), M("Owner", "properties.landlord_id")]},
+    "e.csv": {"file_kind": "ledger", "mappings": [M("Ref", "ledger.id"), M("Date", "ledger.entry_date", "date_dmy"),
+                                                  M("Owner", "ledger.landlord_id"),
+                                                  M("Amount", "ledger.amount", "pounds_to_pence")]},
+    "b.csv": {"file_kind": "balances", "mappings": [M("Date", "balances.statement_date", "date_dmy"),
+                                                    M("Balance", "balances.closing_balance", "pounds_to_pence")]},
+}
+
+
+def run_small(tmp_path, landlords: str):
+    files = {
+        "l.csv": landlords,
+        "p.csv": "Ref,Owner\nP1,L1\nP2,L2\nP3,L2\n",
+        "e.csv": "Ref,Date,Owner,Amount\nE1,01/05/2026,L1,100.00\nE2,01/05/2026,L2,50.00\n",
+        "b.csv": "Date,Balance\n01/05/2026,150.00\n",
+    }
+    for n, t in files.items():
+        (tmp_path / n).write_text(t)
+    con = db.connect(":memory:")
+    res = orchestrator.run_folder(con, tmp_path, NOW, lambda name, h, s: MAPS.get(name))
+    return con, res
+
+
+def test_merge_end_to_end_repoints_links_and_maps_ids(tmp_path):
+    con, res = run_small(tmp_path, "Ref,Name,Email,Bank\nL1,J Smith,js@x.com,11-11-11 11111111\n"
+                                   "L2,John A Smith,JS@x.com,111111 11111111\nL3,Ann Lee,al@x.com,\n")
+    assert res.status == "done" and res.cases == [("C-0001", "duplicate_landlord", "applied")]
+    # L2 has more links (2 properties + 1 entry), so L2 survives and L1 is absorbed
+    assert [r[0] for r in con.execute("SELECT id FROM stg_landlords ORDER BY id")] == ["L2", "L3"]
+    assert dict(con.execute("SELECT id, landlord_id FROM stg_properties")) == {"P1": "L2", "P2": "L2", "P3": "L2"}
+    assert dict(con.execute("SELECT id, landlord_id FROM stg_ledger")) == {"E1": "L2", "E2": "L2"}
+    assert dict(con.execute("SELECT source_id, target_id FROM id_map WHERE source_table = 'landlords'")) \
+        == {"L1": "L2", "L2": "L2", "L3": "L3"}
+    ops = [(op, t, i, json.loads(n)) for op, t, i, n in con.execute(
+        "SELECT op, target_table, target_id, new_value FROM journal ORDER BY change_id")]
+    assert ops == [("merge", "landlords", "L1", "L2"), ("repoint", "properties", "P1", "L2"),
+                   ("repoint", "ledger", "E1", "L2")]
+    assert all(r == "SPEC §7 Merge" for (r,) in con.execute("SELECT rule FROM journal"))
+    c = res.conservation
+    assert c.ok and (c.records_in, c.merged, c.moved) == (9, 1, 8)
+
+
+def test_conflicting_keys_flag_both_records_and_change_nothing(tmp_path):
+    con, res = run_small(tmp_path, "Ref,Name,Email,Bank\nL1,J Smith,js@x.com,11-11-11 11111111\n"
+                                   "L2,J Smith,js@x.com,22-22-22 22222222\n")
+    assert res.cases == [("C-0001", "duplicate_landlord", "flagged")]
+    assert con.execute("SELECT COUNT(*) FROM journal").fetchone()[0] == 0
+    rows = {i: (s, r) for i, s, r in con.execute("SELECT id, review_status, review_reason FROM stg_landlords")}
+    assert rows["L1"][0] == rows["L2"][0] == "flagged"
+    assert "different bank_key" in rows["L1"][1] and "C-0001" in rows["L1"][1]
+    assert res.conservation.ok and res.conservation.flagged == 2
+
+
+# --- the generated packages -------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def generated(tmp_path_factory) -> Path:
+    out = tmp_path_factory.mktemp("gen")
+    assert generate(["--format", "format1", "--out", str(out)]) == 0
+    return out
+
+
+def test_package_b_opens_cases_but_writes_nothing(generated):
+    """SPEC §3: the money gate sits between phase 4 and 5. B stops: cases stay proposed."""
+    con = db.connect(":memory:")
+    res = orchestrator.run_folder(con, generated / "format1" / "handover_B", NOW, normalize.fixture_mapper(FIXTURE))
+    assert res.status == "stopped"
+    assert {s for _, _, s in res.cases} == {"proposed"}
+    assert con.execute("SELECT COUNT(*) FROM journal").fetchone()[0] == 0
+    assert con.execute("SELECT COUNT(*) FROM stg_landlords").fetchone()[0] == 0
+
+
+def test_same_package_gives_the_same_journal(generated):
+    """CLAUDE.md rule 17: deterministic logic."""
+    journals = []
+    for _ in range(2):
+        con = db.connect(":memory:")
+        orchestrator.run_folder(con, generated / "format1" / "handover_A", NOW, normalize.fixture_mapper(FIXTURE))
+        journals.append([tuple(r) for r in con.execute(
+            "SELECT change_id, case_id, op, target_table, target_id, field, old_value, new_value, rule "
+            "FROM journal ORDER BY change_id")])
+    assert journals[0] == journals[1] and journals[0]
+
+
+def test_merging_does_not_change_any_amount(generated):
+    con = db.connect(":memory:")
+    orchestrator.run_folder(con, generated / "format1" / "handover_A", NOW, normalize.fixture_mapper(FIXTURE))
+    for t, f in [("ledger", "amount"), ("deposits", "amount"), ("tenancies", "rent_amount"),
+                 ("balances", "closing_balance")]:
+        assert con.execute(f"SELECT SUM({f}) FROM norm_{t}").fetchone() == \
+               con.execute(f"SELECT SUM({f}) FROM stg_{t}").fetchone(), t

@@ -4,10 +4,11 @@ Staging holds the final version of every record before handover. Each record is
 `clean` (goes to the target system) or `flagged` (goes as a review task, with its
 reason). Quarantine is a flag, not a separate place (SPEC §4).
 
-Staging is rebuilt, never edited by hand: norm_* plus journal. Until the first
-fix rule exists the journal is empty, so staging is norm_* with flags.
+Staging is rebuilt, never edited by hand: norm_* plus the journal, replayed in
+order (SPEC §4). Rolling a run back = delete its journal rows and rebuild.
 """
 
+import json
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -17,10 +18,15 @@ from . import schema
 UNCONFIRMED = "ledger entry after the last bank statement date: not confirmed by the bank"
 
 
+class JournalMismatch(Exception):
+    """A journal row does not fit the records it changes: staging is not built."""
+
+
 @dataclass
 class StageResult:
     clean: dict[str, int] = field(default_factory=dict)
     flagged: dict[str, int] = field(default_factory=dict)
+    merged: dict[str, int] = field(default_factory=dict)
 
 
 def clear(con: sqlite3.Connection, run_id: str) -> None:
@@ -40,18 +46,47 @@ def row_flags(con: sqlite3.Connection, run_id: str) -> dict[tuple[str, int], lis
     return flags
 
 
+def case_flags(con: sqlite3.Connection, run_id: str) -> dict[tuple[str, str], list[str]]:
+    """Reasons per record, from cases decided 'flagged' (SPEC §4: quarantine is a flag)."""
+    flags: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for case_id, case_type, table, rid, reason in con.execute(
+        """SELECT c.case_id, c.case_type, r.table_name, r.record_id,
+                  (SELECT p.rule_applied FROM proposals p WHERE p.run_id = c.run_id AND p.case_id = c.case_id
+                   AND p.outcome = 'flagged' ORDER BY p.proposal_id LIMIT 1)
+           FROM cases c JOIN case_records r ON r.run_id = c.run_id AND r.case_id = c.case_id
+           WHERE c.run_id = ? AND c.status = 'flagged' ORDER BY c.case_id, r.table_name, r.record_id""", (run_id,)
+    ):
+        flags[(table, rid)].append(f"{case_id} {case_type}: {reason or 'needs review'}")
+    return flags
+
+
+def replay(con: sqlite3.Connection, run_id: str):
+    """Journal -> (absorbed: (table, id) -> survivor id, overrides: (table, id) -> {field: value})."""
+    absorbed: dict[tuple[str, str], str] = {}
+    overrides: dict[tuple[str, str], dict] = defaultdict(dict)
+    for change_id, op, table, rid, fld, old, new in con.execute(
+        "SELECT change_id, op, target_table, target_id, field, old_value, new_value FROM journal "
+        "WHERE run_id = ? ORDER BY change_id", (run_id,)
+    ):
+        old, new = json.loads(old), json.loads(new)
+        if op == "merge":
+            absorbed[(table, rid)] = new
+        elif op == "repoint":
+            overrides[(table, rid)][fld] = (change_id, old, new)
+        else:
+            raise JournalMismatch(f"{change_id}: unknown op {op!r}")
+    return absorbed, overrides
+
+
 def build(con: sqlite3.Connection, run_id: str, unconfirmed_ledger: list[str]) -> StageResult:
     """Rebuild staging for the run. Caller (the orchestrator) owns the transaction."""
-    (n,) = con.execute("SELECT COUNT(*) FROM journal WHERE run_id = ?", (run_id,)).fetchone()
-    if n:
-        # No fix rule writes the journal yet. Building staging without applying it
-        # would silently drop decisions, so refuse instead.
-        raise NotImplementedError("journal replay is not built yet")
-
     clear(con, run_id)
     flags = row_flags(con, run_id)
+    by_case = case_flags(con, run_id)
+    absorbed, overrides = replay(con, run_id)
     unconfirmed = set(unconfirmed_ledger)
     res = StageResult()
+    seen: set[tuple[str, str]] = set()
 
     for table, fields in schema.TABLES.items():
         cols = ["source_file", "source_row"] + list(fields)
@@ -59,10 +94,27 @@ def build(con: sqlite3.Connection, run_id: str, unconfirmed_ledger: list[str]) -
             f"SELECT {', '.join(cols)} FROM norm_{table} WHERE run_id = ? ORDER BY source_file, source_row, id",
             (run_id,),
         ).fetchall()
-        clean = flagged = 0
+        clean = flagged = merged = 0
         for r in rows:
             rec = dict(zip(cols, r))
+            key = (table, rec["id"])
+            seen.add(key)
+            if key in absorbed:
+                survivor = absorbed[key]
+                if (table, survivor) in absorbed:
+                    raise JournalMismatch(f"{table}:{rec['id']} merged into {survivor}, which is merged too")
+                con.execute("INSERT INTO id_map (run_id, source_table, source_id, target_id) VALUES (?, ?, ?, ?)",
+                            (run_id, table, rec["id"], survivor))
+                merged += 1
+                continue
+            for fld, (change_id, old, new) in overrides.get(key, {}).items():
+                if rec[fld] != old:
+                    raise JournalMismatch(f"{change_id}: {table}:{rec['id']}.{fld} is {rec[fld]!r}, "
+                                          f"journal expects {old!r}")
+                rec[fld] = new
+
             reasons = list(flags.get((rec["source_file"], rec["source_row"]), []))
+            reasons += by_case.get(key, [])
             if table == "ledger" and rec["id"] in unconfirmed:
                 reasons.append(UNCONFIRMED)  # SPEC §7 Reconciliation, decisions 2026-11-28
             status = "flagged" if reasons else "clean"
@@ -77,7 +129,11 @@ def build(con: sqlite3.Connection, run_id: str, unconfirmed_ledger: list[str]) -
                 flagged += 1
             else:
                 clean += 1
-        res.clean[table], res.flagged[table] = clean, flagged
+        res.clean[table], res.flagged[table], res.merged[table] = clean, flagged, merged
+
+    missing = sorted((set(absorbed) | set(overrides)) - seen)
+    if missing:
+        raise JournalMismatch(f"journal changes records that do not exist: {missing[:5]}")
     return res
 
 
@@ -87,11 +143,11 @@ def build(con: sqlite3.Connection, run_id: str, unconfirmed_ledger: list[str]) -
 class Conservation:
     records_in: int       # raw rows in table files
     moved: int            # rows whose staged records are all clean
-    merged: int           # rows absorbed into another record by a merge (none until merges exist)
+    merged: int           # rows whose records were all absorbed into another record
     flagged: int          # rows with at least one flagged staged record
     rejected: int         # rows of files with no accepted mapping: not migrated, reported
     lost: list[tuple[str, int]] = field(default_factory=list)   # rows that vanished
-    table_mismatch: dict[str, tuple[int, int]] = field(default_factory=dict)  # table: (norm, stg)
+    table_mismatch: dict[str, tuple[int, int, int]] = field(default_factory=dict)  # table: (norm, merged, stg)
 
     @property
     def ok(self) -> bool:
@@ -104,35 +160,45 @@ class Conservation:
 
 
 def conservation(con: sqlite3.Connection, run_id: str) -> Conservation:
-    """Counts every source row once. Rejected is taken from the field map, independently of
-    staging, so a row that vanished between layers shows up as lost."""
+    """Counts every source row once (SPEC §7). Rejected comes from the field map and merged
+    from the journal, independently of staging, so a row that vanished shows up as lost."""
     mapped = {f for (f,) in con.execute(
         "SELECT DISTINCT file_id FROM field_map WHERE run_id = ? AND status = 'accepted'", (run_id,))}
     raw = con.execute(
         "SELECT r.file_id, r.row_no FROM raw_rows r JOIN raw_files f USING (run_id, file_id) "
         "WHERE r.run_id = ? AND f.kind = 'table'", (run_id,)
     ).fetchall()
+    merged_ids = {(t, i) for t, i in con.execute(
+        "SELECT target_table, target_id FROM journal WHERE run_id = ? AND op = 'merge'", (run_id,))}
 
-    staged: dict[tuple[str, int], set[str]] = defaultdict(set)
+    # what became of each norm record: merged, or its staged status, or nothing (lost)
+    per_row: dict[tuple[str, int], list[str]] = defaultdict(list)
     mismatch = {}
     for t in schema.TABLES:
-        (n_norm,) = con.execute(f"SELECT COUNT(*) FROM norm_{t} WHERE run_id = ?", (run_id,)).fetchone()
-        (n_stg,) = con.execute(f"SELECT COUNT(*) FROM stg_{t} WHERE run_id = ?", (run_id,)).fetchone()
-        if n_norm != n_stg:
-            mismatch[t] = (n_norm, n_stg)
-        for f, r, status in con.execute(
-            f"SELECT source_file, source_row, review_status FROM stg_{t} WHERE run_id = ?", (run_id,)
-        ):
-            staged[(f, r)].add(status)
+        staged = {i: s for i, s in con.execute(
+            f"SELECT id, review_status FROM stg_{t} WHERE run_id = ?", (run_id,))}
+        n_norm = n_merged = 0
+        for i, f, r in con.execute(f"SELECT id, source_file, source_row FROM norm_{t} WHERE run_id = ?", (run_id,)):
+            n_norm += 1
+            if (t, i) in merged_ids:
+                n_merged += 1
+                per_row[(f, r)].append("merged")
+            else:
+                per_row[(f, r)].append(staged.get(i, "lost"))
+        if n_norm - n_merged != len(staged):
+            mismatch[t] = (n_norm, n_merged, len(staged))
 
     c = Conservation(len(raw), 0, 0, 0, 0, table_mismatch=mismatch)
     for file_id, row_no in raw:
+        fates = per_row.get((file_id, row_no), [])
         if file_id not in mapped:
             c.rejected += 1
-        elif (file_id, row_no) not in staged:
+        elif not fates or "lost" in fates:
             c.lost.append((file_id, row_no))
-        elif "flagged" in staged[(file_id, row_no)]:
+        elif "flagged" in fates:
             c.flagged += 1
-        else:
+        elif "clean" in fates:
             c.moved += 1
+        else:
+            c.merged += 1
     return c

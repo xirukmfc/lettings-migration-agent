@@ -1,5 +1,6 @@
 """Phase 5 staging and the conservation check. SPEC §3, §4 stg_*, §7 conservation."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -59,27 +60,36 @@ def test_package_a_is_staged_whole_and_conserved(generated):
     assert res.status == "done"
     for t in schema.TABLES:
         n_norm = con.execute(f"SELECT COUNT(*) FROM norm_{t}").fetchone()[0]
-        assert res.staged.clean[t] + res.staged.flagged[t] == n_norm, t
+        assert res.staged.clean[t] + res.staged.flagged[t] + res.staged.merged[t] == n_norm, t
     c = res.conservation
     (raw,) = con.execute("SELECT SUM(row_count) FROM raw_files WHERE kind = 'table'").fetchone()
-    assert c.ok and c.records_in == raw == c.moved + c.flagged
-    assert sum(res.staged.flagged.values()) == 0  # no checks yet, no parse problems in A
+    assert c.ok and c.records_in == raw == c.moved + c.merged + c.flagged
+    (n_merge,) = con.execute("SELECT COUNT(*) FROM journal WHERE op = 'merge'").fetchone()
+    assert c.merged == res.staged.merged["landlords"] == n_merge
 
 
-def test_package_a_staged_values_equal_norm(generated):
+def test_package_a_staged_values_are_norm_plus_journal(generated):
+    """Every staged value is the norm value, unless the journal changed exactly that field."""
     con, _ = run_package(generated, "A")
+    changed = {(t, i, f): json.loads(new) for t, i, f, new in con.execute(
+        "SELECT target_table, target_id, field, new_value FROM journal WHERE op = 'repoint'")}
+    merged = {(t, i) for t, i in con.execute("SELECT target_table, target_id FROM journal WHERE op = 'merge'")}
+    assert changed and merged
     for t, fields in schema.TABLES.items():
-        cols = ", ".join(["source_file", "source_row"] + list(fields))
-        norm = con.execute(f"SELECT {cols} FROM norm_{t} ORDER BY id").fetchall()
-        stg = con.execute(f"SELECT {cols} FROM stg_{t} ORDER BY id").fetchall()
-        assert [tuple(r) for r in norm] == [tuple(r) for r in stg], t
+        stg = {r["id"]: dict(r) for r in con.execute(f"SELECT * FROM stg_{t}")}
+        for r in con.execute(f"SELECT * FROM norm_{t}"):
+            if (t, r["id"]) in merged:
+                assert r["id"] not in stg
+                continue
+            for f in ["source_file", "source_row"] + list(fields):
+                assert stg[r["id"]][f] == changed.get((t, r["id"], f), r[f]), (t, r["id"], f)
 
 
 def test_package_a_id_map_covers_every_record(generated):
     con, _ = run_package(generated, "A")
     (n_map,) = con.execute("SELECT COUNT(*) FROM id_map").fetchone()
-    n_stg = sum(con.execute(f"SELECT COUNT(*) FROM stg_{t}").fetchone()[0] for t in schema.TABLES)
-    assert n_map == n_stg
+    n_norm = sum(con.execute(f"SELECT COUNT(*) FROM norm_{t}").fetchone()[0] for t in schema.TABLES)
+    assert n_map == n_norm  # absorbed records map to their survivor
 
 
 def test_package_b_never_reaches_staging(generated):
@@ -131,7 +141,7 @@ def test_a_lost_row_fails_the_check(tmp_path):
     c = staging.conservation(con, "run-0001")
     assert not c.ok
     assert c.lost == [("F-002", 2)]
-    assert c.table_mismatch == {"ledger": (2, 1)}
+    assert c.table_mismatch == {"ledger": (2, 0, 1)}
 
 
 def test_a_duplicated_record_fails_the_check(tmp_path):
@@ -139,7 +149,7 @@ def test_a_duplicated_record_fails_the_check(tmp_path):
     con.execute("""INSERT INTO stg_ledger (run_id, id, source_file, source_row, amount, review_status)
                    VALUES ('run-0001', 'E2-copy', 'F-002', 2, 5000, 'clean')""")
     c = staging.conservation(con, "run-0001")
-    assert not c.ok and c.table_mismatch == {"ledger": (2, 3)}
+    assert not c.ok and c.table_mismatch == {"ledger": (2, 0, 3)}
 
 
 def test_failed_conservation_reverts_the_run_and_clears_staging(tmp_path, monkeypatch):
@@ -170,9 +180,32 @@ def test_rebuild_gives_the_same_staging(tmp_path):
     assert con.execute("SELECT COUNT(*) FROM id_map").fetchone()[0] == 3
 
 
-def test_build_refuses_a_journal_it_cannot_replay_yet(tmp_path):
+def journal_row(con, change_id, op, table, target, field, old, new):
+    con.execute("""INSERT INTO journal (run_id, change_id, op, target_table, target_id, field, old_value,
+                   new_value, decided_by, rule, at) VALUES ('run-0001', ?, ?, ?, ?, ?, ?, ?, 'code', 'test', ?)""",
+                (change_id, op, table, target, field, json.dumps(old), json.dumps(new), NOW))
+
+
+@pytest.mark.parametrize("row,why", [
+    (("CH-0001", "teleport", "ledger", "E1", None, None, None), "unknown op"),
+    (("CH-0001", "repoint", "ledger", "E1", "tenancy_id", "T-9", "T-1"), "journal expects 'T-9'"),
+    (("CH-0001", "repoint", "ledger", "E-404", "tenancy_id", None, "T-1"), "do not exist"),
+    (("CH-0001", "merge", "ledger", "E-404", None, "E-404", "E1"), "do not exist"),
+])
+def test_build_refuses_a_journal_that_does_not_fit(tmp_path, row, why):
     con, _ = run_with(tmp_path, {"l.csv": LEDGER, "b.csv": BANK}, {"l.csv": LEDGER_MAP, "b.csv": BANK_MAP})
-    con.execute("""INSERT INTO journal (run_id, change_id, op, target_table, target_id, decided_by, rule, at)
-                   VALUES ('run-0001', 'C-0001', 'set_field', 'tenancies', 'T1', 'code', 'test', ?)""", (NOW,))
-    with pytest.raises(NotImplementedError):
+    journal_row(con, *row)
+    with pytest.raises(staging.JournalMismatch, match=why):
         staging.build(con, "run-0001", [])
+
+
+def test_rollback_is_delete_journal_and_rebuild(generated):
+    """SPEC §4: rollback of a run = delete its journal rows and rebuild."""
+    con, _ = run_package(generated, "A")
+    assert con.execute("SELECT COUNT(*) FROM stg_landlords").fetchone()[0] == 57
+    with con:
+        con.execute("DELETE FROM journal")
+        staging.build(con, "run-0001", [])
+    assert con.execute("SELECT COUNT(*) FROM stg_landlords").fetchone()[0] == 60
+    norm = [tuple(r) for r in con.execute("SELECT id, landlord_id FROM norm_properties ORDER BY id")]
+    assert [tuple(r) for r in con.execute("SELECT id, landlord_id FROM stg_properties ORDER BY id")] == norm

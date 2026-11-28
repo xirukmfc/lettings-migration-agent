@@ -1,0 +1,29 @@
+"""Phase 4, Investigation. SPEC §3: one case at a time, writes proposals.
+
+Until the Identity agent exists, `rules_identity` stands in for it: it answers
+in the SPEC §6 Identity format, from the check's own evidence only. The
+orchestrator writes the proposal; the decision is made later by `rules`.
+"""
+
+from .checks import Finding
+
+
+def choose_survivor(records: list[str], links: dict[str, int]) -> str:
+    """The record more of the export points at survives; tie -> the first ref.
+    Keeps the number of re-pointed links small."""
+    return sorted(records, key=lambda r: (-links.get(r, 0), r))[0]
+
+
+def rules_identity(f: Finding, links: dict[str, int]) -> dict:
+    """Stand-in for the Identity agent on a duplicate case (SPEC §6 Identity response)."""
+    return {
+        "action": "merge",
+        "records": f.records,
+        "survivor": choose_survivor(f.records, links),
+        "changes": [],
+        "rationale": "shared strong keys: " + ", ".join(f.strong_keys)
+                     + (("; against: " + "; ".join(f.conflicts)) if f.conflicts else ""),
+        "evidence": [{"kind": e.kind, "ref": e.ref, "supports": "for"} for e in f.evidence],
+        "confidence": "high" if not f.conflicts else "low",
+        "missing": None,
+    }

@@ -80,10 +80,14 @@ def report(res: orchestrator.RunResult) -> int:
                   f"not confirmed by the bank")
         for b in g.blocked_by:
             print(f"  blocked: {b}")
+    if res.cases is not None:
+        print(f"cases: {len(res.cases)}")
+        for case_id, case_type, status in res.cases:
+            print(f"  {case_id}  {case_type:<20} {status}")
     if res.staged:
-        print("staging (clean / flagged):")
+        print("staging (clean / flagged / merged):")
         for t in res.staged.clean:
-            print(f"  stg_{t:<16} {res.staged.clean[t]:>5} / {res.staged.flagged[t]}")
+            print(f"  stg_{t:<16} {res.staged.clean[t]:>5} / {res.staged.flagged[t]} / {res.staged.merged[t]}")
     if res.conservation:
         c = res.conservation
         print(f"conservation: {c.line()} -> {'ok' if c.ok else 'FAILED'}")

@@ -1,8 +1,10 @@
 """The orchestrator. SPEC §3: plain code that owns the order of the phases.
 
-Phases so far: 1 Intake, 2 Parse (tables only; the Reader for documents comes later),
-then the money gate, then phase 5 staging with the conservation check. SPEC §3 puts the
-gate after phase 4; it moves there when phases 3 and 4 exist.
+Order (SPEC §3): 1 Intake, 2 Parse (tables; the Reader comes later), 3 Checks,
+4 Investigation (a code stand-in until the Identity agent exists), money gate,
+5 Write: decision rules, journal, staging and the conservation check.
+
+Agents and checks only return data. Every write is here (CLAUDE.md rule 6).
 """
 
 import json
@@ -10,7 +12,7 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import intake, money_gate, normalize, staging
+from . import checks, intake, investigate, journal, money_gate, normalize, rules, staging
 
 
 @dataclass
@@ -23,6 +25,7 @@ class RunResult:
     stop_reason: str | None = None
     staged: staging.StageResult | None = None
     conservation: staging.Conservation | None = None
+    cases: list[tuple[str, str, str]] | None = None  # (case_id, case_type, status)
 
 
 def new_run_id(con: sqlite3.Connection) -> str:
@@ -71,13 +74,30 @@ def run_folder(con: sqlite3.Connection, folder: Path, now: str,
         stop(con, run_id, f"parse failed: {type(e).__name__}: {e}")
         raise
 
+    # SPEC §3 phases 3 and 4: checks open cases, the investigator proposes.
+    try:
+        with con:
+            cases = open_cases(con, run_id, checks.run(con, run_id))
+            proposals = propose(con, run_id, cases)
+    except Exception as e:
+        stop(con, run_id, f"checks failed: {type(e).__name__}: {e}")
+        raise
+
     # SPEC §7 Reconciliation: any difference stops the run and nothing is written after it.
     gate = money_gate.decide(*money_gate.load(con, run_id))
     with con:
         save_gate(con, run_id, gate)
     if not gate.passed:
         stop(con, run_id, gate.reason())
-        return RunResult(run_id, "stopped", files, parsed, gate, gate.reason())
+        return RunResult(run_id, "stopped", files, parsed, gate, gate.reason(), cases=case_list(con, run_id))
+
+    # SPEC §3 phase 5: decision rules, then the journal.
+    try:
+        with con:
+            decide(con, run_id, proposals, now)
+    except Exception as e:
+        stop(con, run_id, f"decisions failed: {type(e).__name__}: {e}")
+        raise
 
     # SPEC §3 phase 5: staging, then the conservation check. If it fails, the run is reverted.
     try:
@@ -93,11 +113,92 @@ def run_folder(con: sqlite3.Connection, folder: Path, now: str,
         with con:
             staging.clear(con, run_id)
             con.execute("UPDATE runs SET status = 'reverted', stop_reason = ? WHERE run_id = ?", (reason, run_id))
-        return RunResult(run_id, "reverted", files, parsed, gate, reason, staged, cons)
+        return RunResult(run_id, "reverted", files, parsed, gate, reason, staged, cons, case_list(con, run_id))
 
     with con:
         con.execute("UPDATE runs SET status = 'done' WHERE run_id = ?", (run_id,))
-    return RunResult(run_id, "done", files, parsed, gate, None, staged, cons)
+    return RunResult(run_id, "done", files, parsed, gate, None, staged, cons, case_list(con, run_id))
+
+
+# --- phases 3 to 5 ----------------------------------------------------------------------
+
+@dataclass
+class OpenCase:
+    case_id: str
+    finding: checks.Finding
+
+
+@dataclass
+class Proposal:
+    proposal_id: str
+    case: OpenCase
+    body: dict            # SPEC §6 Identity response
+    problems: list[str]   # SPEC §6 code checks that failed
+
+
+def open_cases(con: sqlite3.Connection, run_id: str, findings: list[checks.Finding]) -> list[OpenCase]:
+    """Phase 3 writes: one case per finding, its records and its evidence."""
+    out = []
+    n_ev = 0
+    for i, f in enumerate(findings, start=1):
+        case_id = f"C-{i:04d}"
+        con.execute("INSERT INTO cases (run_id, case_id, case_type, status, opened_by) VALUES (?, ?, ?, 'open', 'checks')",
+                    (run_id, case_id, f.case_type))
+        for rec in f.records:
+            table, rid = rec.split(":", 1)
+            con.execute("INSERT INTO case_records (run_id, case_id, table_name, record_id) VALUES (?, ?, ?, ?)",
+                        (run_id, case_id, table, rid))
+        for e in f.evidence:
+            n_ev += 1
+            con.execute("INSERT INTO evidence (run_id, evidence_id, case_id, kind, ref, summary) VALUES (?, ?, ?, ?, ?, ?)",
+                        (run_id, f"EV-{n_ev:04d}", case_id, e.kind, e.ref, e.summary))
+        out.append(OpenCase(case_id, f))
+    return out
+
+
+def propose(con: sqlite3.Connection, run_id: str, cases: list[OpenCase]) -> list[Proposal]:
+    """Phase 4: one proposal per case. The proposer only returns data; this writes it."""
+    out = []
+    links: dict[str, dict[str, int]] = {}
+    for i, c in enumerate(cases, start=1):
+        table = c.finding.records[0].split(":", 1)[0]
+        if table not in links:
+            links[table] = journal.link_counts(con, run_id, table)
+        body = investigate.rules_identity(c.finding, links[table])
+        problems = rules.identity_problems(body, c.finding)
+        pid = f"P-{i:04d}"
+        con.execute(
+            """INSERT INTO proposals (run_id, proposal_id, case_id, agent, model, action, payload, rationale)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (run_id, pid, c.case_id, "rules", None, body["action"], json.dumps(body), body["rationale"]),
+        )
+        con.execute("UPDATE cases SET status = 'proposed' WHERE run_id = ? AND case_id = ?", (run_id, c.case_id))
+        out.append(Proposal(pid, c, body, problems))
+    return out
+
+
+def decide(con: sqlite3.Connection, run_id: str, proposals: list[Proposal], now: str) -> None:
+    """Phase 5: SPEC §7 rules decide each proposal; applied ones go to the journal."""
+    for p in proposals:
+        f, body = p.case.finding, p.body
+        if body["action"] == "merge":
+            d = rules.merge(body["records"], f.strong_keys, f.conflicts)
+        else:
+            d = rules.Decision(False, "SPEC §7", f"action {body['action']!r} has no rule yet")
+        if p.problems:  # a failed code check always flags; the reason keeps the rule's own words too
+            reasons = p.problems + ([d.reason] if not d.apply else [])
+            d = rules.Decision(False, "SPEC §6 code checks", "; ".join(reasons))
+        if d.apply:
+            journal.merge(con, run_id, p.case.case_id, body["records"], body["survivor"], "code", d.rule, now)
+        outcome, status = ("applied", "applied") if d.apply else ("flagged", "flagged")
+        con.execute("UPDATE proposals SET outcome = ?, rule_applied = ? WHERE run_id = ? AND proposal_id = ?",
+                    (outcome, f"{d.rule}: {d.reason}", run_id, p.proposal_id))
+        con.execute("UPDATE cases SET status = ? WHERE run_id = ? AND case_id = ?", (status, run_id, p.case.case_id))
+
+
+def case_list(con: sqlite3.Connection, run_id: str) -> list[tuple[str, str, str]]:
+    return [tuple(r) for r in con.execute(
+        "SELECT case_id, case_type, status FROM cases WHERE run_id = ? ORDER BY case_id", (run_id,))]
 
 
 def save_gate(con: sqlite3.Connection, run_id: str, g: money_gate.GateResult) -> None:

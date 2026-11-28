@@ -42,6 +42,18 @@ TABLES: dict[str, dict[str, str]] = {
     "balances": {"id": "ref", "account": "text", "statement_date": "date", "closing_balance": "pence"},
 }
 
+# Which ref field points at which table. SPEC §4. Used to re-point links when records
+# are merged, and to find broken links.
+REFERENCES: dict[tuple[str, str], str] = {
+    ("properties", "landlord_id"): "landlords",
+    ("ledger", "landlord_id"): "landlords",
+    ("tenancies", "property_id"): "properties",
+    ("tenancy_tenants", "tenancy_id"): "tenancies",
+    ("tenancy_tenants", "tenant_id"): "tenants",
+    ("deposits", "tenancy_id"): "tenancies",
+    ("ledger", "tenancy_id"): "tenancies",
+}
+
 SQL_TYPE = {"pence": "INTEGER", "bool": "INTEGER"}  # everything else is TEXT
 
 # Every norm record also carries where it came from. SPEC §4 Normalised layer.
