@@ -38,11 +38,13 @@ def main(argv: list[str] | None = None) -> int:
     u.add_argument("--db", type=Path, default=DEFAULT_DB)
     u.add_argument("--target", default=None,
                    help=f"where Import sends (default $LETMIGA_TARGET or http://127.0.0.1:{DEFAULT_PORT})")
-    im = sub.add_parser("import", help="import one finished run into the target (SPEC §3 Import mode, manual)")
-    im.add_argument("run_id")
-    im.add_argument("--db", type=Path, default=DEFAULT_DB)
-    im.add_argument("--target", default=None,
-                    help=f"target sandbox URL (default $LETMIGA_TARGET or http://127.0.0.1:{DEFAULT_PORT})")
+    for name, about in (("import", "import one finished run into our data (SPEC §3 Import mode, manual)"),
+                        ("unimport", "take one run's import back out of our data (SPEC §9)")):
+        im = sub.add_parser(name, help=about)
+        im.add_argument("run_id")
+        im.add_argument("--db", type=Path, default=DEFAULT_DB)
+        im.add_argument("--target", default=None,
+                        help=f"target sandbox URL (default $LETMIGA_TARGET or http://127.0.0.1:{DEFAULT_PORT})")
     rv = sub.add_parser("revert", help="roll back one run: delete its journal rows and rebuild staging (SPEC §4)")
     rv.add_argument("run_id")
     rv.add_argument("--db", type=Path, default=DEFAULT_DB)
@@ -79,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
             print("sandbox stopped")
         return 0
 
-    if args.cmd in ("ui", "import"):
+    if args.cmd in ("ui", "import", "unimport"):
         import os
         from . import handover
         from .killswitch import KillSwitch
@@ -87,7 +89,17 @@ def main(argv: list[str] | None = None) -> int:
                                       or f"http://127.0.0.1:{DEFAULT_PORT}")
 
         def import_now(run_id: str) -> dict:  # SPEC §3 Import mode, manual
-            return orchestrator.import_run(db.connect(args.db), run_id, target, KillSwitch(args.db.parent))
+            return orchestrator.import_run(db.connect(args.db), run_id, target, watch.utc_now(),
+                                           KillSwitch(args.db.parent))
+
+    if args.cmd == "unimport":
+        try:
+            u = orchestrator.unimport_run(db.connect(args.db), args.run_id, target)
+        except orchestrator.ImportRefused as e:
+            print(f"REFUSED: {e}")
+            return 1
+        print(f"took {args.run_id} back out of our data: {u['removed']} records removed, {u['restored']} fields restored")
+        return 0
 
     if args.cmd == "import":
         try:

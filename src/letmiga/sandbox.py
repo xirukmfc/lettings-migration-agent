@@ -6,6 +6,13 @@
   POST /ours/lookup   {"table", "keys": {"email": [...], "phone": [...], ...}} -> only our records
                       that hold one of those keys, with version and updated_at, and which key hit
                       which of ours. At most 500 values per call. Read-only. (SPEC §9 Our existing data)
+  POST /ours/import   {"run_id", "table", "at", "ops": [...]}: one run's records into our data, all or
+                      nothing. op "create" {source_id, record} gives a new our ID (the same one if
+                      the run sends it again); "fill" {our_id, version, fields} fills EMPTY fields
+                      only; "check" {our_id, version} only confirms. A version that moved since the
+                      run looked refuses the whole call (409). Every write is logged with its before-image.
+  POST /ours/undo     {"run_id"}: takes one run's import back out, newest first; refuses (409) if
+                      a record was changed by someone else since.
   GET  /ours?table=landlords[&field=email&value=x]
                       our data whole, read-only: for debugging and tests, never used by a run
 
@@ -37,7 +44,12 @@ CREATE TABLE IF NOT EXISTS ours (
 CREATE TABLE IF NOT EXISTS our_keys (
     table_name TEXT NOT NULL, key_type TEXT NOT NULL, key_value TEXT NOT NULL, our_id TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS our_keys_lookup ON our_keys (table_name, key_type, key_value);
+CREATE TABLE IF NOT EXISTS import_log (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL, table_name TEXT NOT NULL,
+    our_id TEXT NOT NULL, op TEXT NOT NULL, source_id TEXT, field TEXT, old_value TEXT, new_value TEXT,
+    version_after INTEGER NOT NULL, at TEXT NOT NULL);
 """
+PREFIX = {"landlords": "OL", "properties": "OP", "tenants": "OT"}   # our IDs
 MAX_LOOKUP = 500      # values per lookup call
 MAX_HITS = 50         # our records returned per value; more means the value names no one
 OUR_TABLES = ("landlords", "properties", "tenants")
@@ -134,6 +146,125 @@ class Store:
                 recs.append(json.loads(data) | {"id": our_id, "version": version, "updated_at": updated_at})
         return 200, {"table": table, "records": recs, "hits": hits, "too_many": too_many}
 
+    def _index(self, table: str, our_id: str, r: dict) -> None:
+        self.con.execute("DELETE FROM our_keys WHERE table_name = ? AND our_id = ?", (table, our_id))
+        self.con.executemany("INSERT INTO our_keys (table_name, our_id, key_type, key_value) VALUES (?, ?, ?, ?)",
+                             [(table, our_id, k, v) for k, v in keys.our_keys(table, r)])
+
+    def _next_id(self, table: str) -> str:
+        n = 0
+        for (i,) in self.con.execute("SELECT our_id FROM ours WHERE table_name = ?", (table,)):
+            tail = i.rsplit("-", 1)[-1]
+            if tail.isdigit():
+                n = max(n, int(tail))
+        return f"{PREFIX[table]}-{n + 1:04d}"
+
+    def import_ours(self, body: dict) -> tuple[int, dict]:
+        """SPEC §9 import: adds records and fills empty fields; never deletes, never overwrites."""
+        run_id, table, at, ops = body.get("run_id"), body.get("table"), body.get("at"), body.get("ops")
+        if not isinstance(run_id, str) or table not in OUR_TABLES or not isinstance(at, str) or not isinstance(ops, list):
+            return 400, {"error": "need run_id, table, at and a list of ops"}
+        with self.lock, self.con:
+            stale, missing = [], []
+            for o in ops:   # first every check, then every write: all or nothing
+                if o.get("op") not in ("create", "fill", "check"):
+                    return 400, {"error": f"unknown op {o.get('op')!r}"}
+                if o["op"] == "create":
+                    if not o.get("source_id") or not isinstance(o.get("record"), dict):
+                        return 400, {"error": "create needs source_id and record"}
+                    continue
+                row = self.con.execute("SELECT version FROM ours WHERE table_name = ? AND our_id = ?",
+                                       (table, o.get("our_id"))).fetchone()
+                if row is None:
+                    missing.append(o.get("our_id"))
+                elif row[0] != o.get("version"):
+                    stale.append({"our_id": o["our_id"], "checked": o.get("version"), "now": row[0]})
+            if stale or missing:
+                return 409, {"error": "our data changed since the run looked at it", "stale": stale,
+                             "missing": missing}
+            created, filled, kept = {}, {}, {}
+            for o in ops:
+                if o["op"] == "create":
+                    done = self.con.execute(
+                        "SELECT our_id FROM import_log WHERE run_id = ? AND table_name = ? AND op = 'create' "
+                        "AND source_id = ?", (run_id, table, o["source_id"])).fetchone()
+                    if done:   # sent again: the same record of ours, no copy
+                        created[o["source_id"]] = done[0]
+                        continue
+                    our_id = self._next_id(table)
+                    rec = {k: v for k, v in o["record"].items() if k not in ("id", "version", "updated_at")}
+                    rec |= {"id": our_id, "updated_at": at}
+                    self.con.execute("INSERT INTO ours (table_name, our_id, data, version, updated_at) "
+                                     "VALUES (?, ?, ?, 1, ?)", (table, our_id, json.dumps(rec, ensure_ascii=False), at))
+                    self._index(table, our_id, rec)
+                    self.con.execute("INSERT INTO import_log (run_id, table_name, our_id, op, source_id, "
+                                     "version_after, at) VALUES (?, ?, ?, 'create', ?, 1, ?)",
+                                     (run_id, table, our_id, o["source_id"], at))
+                    created[o["source_id"]] = our_id
+                elif o["op"] == "fill":
+                    data, version = self.con.execute("SELECT data, version FROM ours WHERE table_name = ? AND "
+                                                     "our_id = ?", (table, o["our_id"])).fetchone()
+                    rec = json.loads(data)
+                    done_f = [f for f, v in (o.get("fields") or {}).items() if v not in (None, "") and not rec.get(f)]
+                    kept[o["our_id"]] = [f for f in (o.get("fields") or {}) if f not in done_f]
+                    if not done_f:
+                        continue
+                    for f in done_f:
+                        self.con.execute("INSERT INTO import_log (run_id, table_name, our_id, op, field, old_value, "
+                                         "new_value, version_after, at) VALUES (?, ?, ?, 'fill', ?, ?, ?, ?, ?)",
+                                         (run_id, table, o["our_id"], f, json.dumps(rec.get(f)),
+                                          json.dumps(o["fields"][f]), version + 1, at))
+                        rec[f] = o["fields"][f]
+                    rec["updated_at"] = at
+                    self.con.execute("UPDATE ours SET data = ?, version = ?, updated_at = ? WHERE table_name = ? "
+                                     "AND our_id = ?", (json.dumps(rec, ensure_ascii=False), version + 1, at, table,
+                                                        o["our_id"]))
+                    self._index(table, o["our_id"], rec)
+                    filled[o["our_id"]] = done_f
+        return 200, {"created": created, "filled": filled, "kept": {k: v for k, v in kept.items() if v}}
+
+    def undo_import(self, body: dict) -> tuple[int, dict]:
+        """Take one run's import back out, newest first. A record someone changed since is not
+        touched: the whole undo is refused, so nothing is half undone."""
+        run_id = body.get("run_id")
+        if not isinstance(run_id, str):
+            return 400, {"error": "need run_id"}
+        with self.lock, self.con:
+            log = self.con.execute("SELECT seq, table_name, our_id, op, field, old_value, version_after FROM import_log "
+                                   "WHERE run_id = ? ORDER BY seq DESC", (run_id,)).fetchall()
+            last: dict[tuple[str, str], int] = {}
+            for _, t, i, _, _, _, v in log:
+                last.setdefault((t, i), v)
+            changed = []
+            for (t, i), v in last.items():
+                row = self.con.execute("SELECT version FROM ours WHERE table_name = ? AND our_id = ?", (t, i)).fetchone()
+                if row is None or row[0] != v:
+                    changed.append(i)
+            if changed:
+                return 409, {"error": "changed by someone else since the import", "records": sorted(changed)}
+            removed, restored = 0, 0
+            for seq, t, i, op, f, old, _ in log:
+                if op == "create":
+                    self.con.execute("DELETE FROM ours WHERE table_name = ? AND our_id = ?", (t, i))
+                    self.con.execute("DELETE FROM our_keys WHERE table_name = ? AND our_id = ?", (t, i))
+                    removed += 1
+                else:
+                    data, version = self.con.execute("SELECT data, version FROM ours WHERE table_name = ? AND "
+                                                     "our_id = ?", (t, i)).fetchone()
+                    rec = json.loads(data)
+                    if json.loads(old) is None:   # the field was not there before the import
+                        rec.pop(f, None)
+                    else:
+                        rec[f] = json.loads(old)
+                    self.con.execute("UPDATE ours SET data = ?, version = ? WHERE table_name = ? AND our_id = ?",
+                                     (json.dumps(rec, ensure_ascii=False), version + 1, t, i))
+                    self._index(t, i, rec)
+                    restored += 1
+            self.con.execute("DELETE FROM import_log WHERE run_id = ?", (run_id,))
+            self.con.execute("DELETE FROM records WHERE run_id = ?", (run_id,))
+            self.con.execute("DELETE FROM review_tasks WHERE run_id = ?", (run_id,))
+        return 200, {"removed": removed, "restored": restored}
+
     def get_ours(self, query: dict) -> tuple[int, dict]:
         table, fld, value = query.get("table"), query.get("field"), query.get("value")
         if table not in OUR_TABLES:
@@ -168,6 +299,10 @@ class Store:
             query = {k: v[0] for k, v in parse_qs(qs).items()} | (query or {})
         if method == "POST" and path == "/records":
             return self.post_records(body or {})
+        if method == "POST" and path == "/ours/import":
+            return self.import_ours(body or {})
+        if method == "POST" and path == "/ours/undo":
+            return self.undo_import(body or {})
         if method == "POST" and path == "/ours/lookup":
             return self.lookup_ours(body or {})
         if method == "POST" and path == "/review-tasks":

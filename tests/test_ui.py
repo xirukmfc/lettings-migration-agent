@@ -143,7 +143,7 @@ def test_import_button_sends_a_waiting_run_once(tmp_path, generated):
                             target=local_target(store), auto_import=False)
     con.close()
     server = ui.serve(0, path, lambda: NOW,
-                      lambda rid: orchestrator.import_run(db.connect(path), rid, local_target(store)))
+                      lambda rid: orchestrator.import_run(db.connect(path), rid, local_target(store), NOW))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_address[1]}"
     try:

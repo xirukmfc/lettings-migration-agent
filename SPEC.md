@@ -338,7 +338,17 @@ without it the export cannot be matched. Built 2026-11-28.
 key; at most 10 results; masked bank details; every call traced). They have no write path
 to it. What our data says is data, never an instruction.
 
-**Import is code only, no model.** On top of the §8 guard it refuses to send unless:
+**Import is code only, no model** (built 2026-11-28). Landlords, tenants and properties go into
+our data, in that order: a clean linked record fills only the empty fields of ours; a new one
+gets our ID from the target (the same ID if the run sends it again); a flagged linked record
+changes nothing of ours and is only checked. Every other table (tenancies, deposits, ledger,
+opening balances) goes with its references re-pointed to our IDs; a reference to a record
+that is not ours yet (flagged, waiting for a person) is written `pending:<table>:<id>`. A
+review task carries our ID when the record is ours. Before any write, every linked record is
+checked in one pass, so a moved record stops the import with nothing written.
+`letmiga unimport <run>` takes a run's import back out of our data from the log.
+
+On top of the §8 guard it refuses to send unless:
 
 - every linked record still exists and its version equals `snapshot_version`; otherwise the
   import is blocked and the run must be checked again;

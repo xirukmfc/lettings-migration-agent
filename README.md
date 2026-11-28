@@ -28,6 +28,10 @@ Import is manual by default: a finished run waits at staging, and the Import but
 run screen (or `uv run letmiga import run-0001`) sends it to the sandbox. `--import auto` on
 `watch` or `run` sends it at the end of the run instead.
 
+Our existing clients: the run looks the export's keys up in our data (never reads it whole),
+links what is already ours, and the import adds the rest under our IDs; it never overwrites a
+filled field of ours. `uv run letmiga unimport run-0001` takes an import back out.
+
 The run screen shows the phase, the money check, cases, model calls and cost as the run
 goes; each case opens to the records before and after, the evidence and the rule that
 decided. Its Stop button is the kill switch.

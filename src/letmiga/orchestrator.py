@@ -304,32 +304,52 @@ def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
     # SPEC §3 phase 6: handover, behind the SPEC §8 guard. Without a target, or in manual import
     # mode (SPEC §3 Import mode), the run ends at staging and waits for `import_run`.
     if target is not None and auto_import:
-        why = handover.guard(gate.passed, cons.ok, killed())
+        why = handover.guard(gate.passed, cons.ok, killed()) + handover.our_guard(con, run_id)
         if why:
             reason = "handover blocked: " + "; ".join(why)
             save_handover(con, run_id, target, "blocked", handover.Sent(), reason)
             stop(con, run_id, reason)
             return RunResult(run_id, "stopped", files, parsed, gate, reason, staged, cons, case_list(con, run_id))
         try:
-            sent = handover.send(con, run_id, target, killed)
+            sent = handover.send(con, run_id, target, killed, now)
         except handover.HandoverFailed as e:
             reason = f"handover failed: {e}"
             save_handover(con, run_id, target, "failed", handover.Sent(), reason)
             stop(con, run_id, reason)
             return RunResult(run_id, "stopped", files, parsed, gate, reason, staged, cons, case_list(con, run_id))
         save_handover(con, run_id, target, "sent", sent,
-                      f"{sum(sent.records.values())} records, {sent.tasks} review tasks")
+                      sent_line(sent))
 
     with con:
         con.execute("UPDATE runs SET status = 'done' WHERE run_id = ?", (run_id,))
     return RunResult(run_id, "done", files, parsed, gate, None, staged, cons, case_list(con, run_id))
 
 
+def sent_line(sent: handover.Sent) -> str:
+    return (f"{sum(sent.records.values())} records, {sent.tasks} review tasks; our data: {sent.created} new, "
+            f"{sent.linked} already ours, {sent.filled} empty fields filled")
+
+
+def unimport_run(con: sqlite3.Connection, run_id: str, target: handover.Target) -> dict:
+    """SPEC §9: take one run's import back out of our data (the target undoes it from its log, newest
+    first, and refuses if someone changed a record since). The run is then waiting to import again."""
+    row = con.execute("SELECT status FROM handovers WHERE run_id = ?", (run_id,)).fetchone()
+    if row is None:
+        raise ImportRefused(f"{run_id} was not imported")
+    status, body = target.send("POST", "/ours/undo", {"run_id": run_id})
+    if status != 200:
+        raise ImportRefused(f"our data refused the undo: {body.get('error', status)} {body.get('records', '')}".strip())
+    with con:
+        con.execute("DELETE FROM handovers WHERE run_id = ?", (run_id,))
+    return body
+
+
 class ImportRefused(Exception):
     """The run cannot be imported at all (not finished, or already imported)."""
 
 
-def import_run(con: sqlite3.Connection, run_id: str, target: handover.Target, killed=lambda: False) -> dict:
+def import_run(con: sqlite3.Connection, run_id: str, target: handover.Target, now: str,
+               killed=lambda: False) -> dict:
     """SPEC §3 Import mode, manual: phase 6 started by a person on a finished run. The same SPEC §8
     guard as the automatic handover: money gate passed, conservation holds, kill switch off.
     A blocked or failed import is recorded and may be tried again; the sandbox keeps one copy."""
@@ -342,17 +362,18 @@ def import_run(con: sqlite3.Connection, run_id: str, target: handover.Target, ki
     if prev and prev[0] == "sent":
         raise ImportRefused(f"{run_id} is already imported")
     gate = con.execute("SELECT passed FROM money_gate WHERE run_id = ?", (run_id,)).fetchone()
-    why = handover.guard(bool(gate and gate[0]), staging.conservation(con, run_id).ok, killed())
+    why = handover.guard(bool(gate and gate[0]), staging.conservation(con, run_id).ok, killed()) \
+        + handover.our_guard(con, run_id)
     if why:
         save_handover(con, run_id, target, "blocked", handover.Sent(), "import blocked: " + "; ".join(why))
     else:
         try:
-            sent = handover.send(con, run_id, target, killed)
+            sent = handover.send(con, run_id, target, killed, now)
         except handover.HandoverFailed as e:
             save_handover(con, run_id, target, "failed", handover.Sent(), f"import failed: {e}")
         else:
             save_handover(con, run_id, target, "sent", sent,
-                          f"{sum(sent.records.values())} records, {sent.tasks} review tasks")
+                          sent_line(sent))
     status, records_sent, tasks_sent, detail = con.execute(
         "SELECT status, records_sent, tasks_sent, detail FROM handovers WHERE run_id = ?", (run_id,)).fetchone()
     return {"status": status, "records_sent": records_sent, "tasks_sent": tasks_sent, "detail": detail}

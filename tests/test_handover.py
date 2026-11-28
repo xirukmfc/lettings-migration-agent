@@ -77,10 +77,12 @@ def test_package_a_clean_records_arrive_flagged_become_review_tasks(generated):
     store = Store()
     con, res = run(generated, target=local_target(store))
     assert res.status == "done" and res.handover["status"] == "sent"
-    got = store.handle("GET", "/summary", None)[1]["runs"]["run-0001"]
+    summary = store.handle("GET", "/summary", None)[1]
+    got = summary["runs"]["run-0001"]
     for t in ("landlords", "properties", "tenants", "tenancies", "tenancy_tenants", "deposits", "ledger", "balances"):
         (n,) = con.execute(f"SELECT COUNT(*) FROM stg_{t} WHERE review_status = 'clean'").fetchone()
-        assert got["records"].get(t, 0) == n, t
+        # SPEC §9: landlords, tenants and properties become records of ours; the rest stay with the run
+        assert (summary["ours"].get(t, 0) if t in handover.OURS else got["records"].get(t, 0)) == n, t
     flagged = sum(con.execute(f"SELECT COUNT(*) FROM stg_{t} WHERE review_status = 'flagged'").fetchone()[0]
                   for t in ("landlords", "properties", "tenants", "tenancies", "tenancy_tenants", "deposits",
                             "ledger", "balances"))
@@ -146,7 +148,7 @@ def test_handover_over_http_to_a_real_sandbox(generated, sandbox_url):
     with urllib.request.urlopen(sandbox_url + "/summary") as r:
         summary = json.loads(r.read())
     # 57 landlords after merges; L-001 (overdrawn) and L-002 (report differs) go as review tasks
-    assert summary["runs"]["run-0001"]["records"]["landlords"] == 55
+    assert summary["ours"]["landlords"] == 55
     assert summary["runs"]["run-0001"]["records"]["opening_balances"] > 0
     assert summary["runs"]["run-0001"]["review_tasks"] == res.handover["tasks_sent"]
 
@@ -163,25 +165,25 @@ def test_manual_mode_ends_at_staging_and_sends_nothing(generated):
 def test_import_sends_a_finished_run_once(generated):
     store = Store()
     con, res = run(generated, target=local_target(store), auto_import=False)
-    h = orchestrator.import_run(con, res.run_id, local_target(store))
+    h = orchestrator.import_run(con, res.run_id, local_target(store), NOW)
     assert h["status"] == "sent" and h["records_sent"] > 0 and h["tasks_sent"] > 0
     assert store.handle("GET", "/summary", None)[1]["runs"][res.run_id]["review_tasks"] == h["tasks_sent"]
     with pytest.raises(orchestrator.ImportRefused, match="already imported"):
-        orchestrator.import_run(con, res.run_id, local_target(store))
+        orchestrator.import_run(con, res.run_id, local_target(store), NOW)
 
 
 def test_import_is_blocked_by_the_kill_switch_and_can_be_tried_again(generated):
     store = Store()
     con, res = run(generated, target=local_target(store), auto_import=False)
-    h = orchestrator.import_run(con, res.run_id, local_target(store), killed=lambda: True)
+    h = orchestrator.import_run(con, res.run_id, local_target(store), NOW, killed=lambda: True)
     assert h["status"] == "blocked" and "kill switch is on" in h["detail"]
     assert store.handle("GET", "/summary", None)[1] == {"runs": {}}
-    assert orchestrator.import_run(con, res.run_id, local_target(store))["status"] == "sent"
+    assert orchestrator.import_run(con, res.run_id, local_target(store), NOW)["status"] == "sent"
 
 
 def test_a_stopped_run_cannot_be_imported(generated):
     store = Store()
     con, res = run(generated, "B", target=local_target(store), auto_import=False)
     with pytest.raises(orchestrator.ImportRefused, match="only a finished run"):
-        orchestrator.import_run(con, res.run_id, local_target(store))
+        orchestrator.import_run(con, res.run_id, local_target(store), NOW)
     assert store.handle("GET", "/summary", None)[1] == {"runs": {}}

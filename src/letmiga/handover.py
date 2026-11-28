@@ -75,6 +75,62 @@ def guard(gate_passed: bool, conservation_ok: bool, killed: bool) -> list[str]:
 class Sent:
     records: dict[str, int] = field(default_factory=dict)
     tasks: int = 0
+    created: int = 0     # SPEC §9: new records of ours
+    linked: int = 0      # records that were already ours
+    filled: int = 0      # empty fields of ours that the import filled
+
+
+# --- SPEC §9 Our existing data: what goes into our data, and how -------------------------
+
+OURS = ("landlords", "tenants", "properties")        # in this order: a property needs its landlord
+OUR_FIELDS = {
+    "landlords": ("kind", "full_name", "company_number", "email", "phone", "postcode", "bank"),
+    "tenants": ("full_name", "email", "phone"),
+    "properties": ("landlord_id", "unit", "building_no", "street", "town", "postcode", "uprn", "epc_valid_until"),
+}
+
+
+def our_guard(con: sqlite3.Connection, run_id: str) -> list[str]:
+    """SPEC §9 import guard: one record of ours may be the target of only one incoming record
+    of a table; a shared office email matching everyone is a wrong match, not a merge."""
+    return [f"{n} records of {t} link to our {oid}" for t, oid, n in con.execute(
+        "SELECT source_table, our_id, COUNT(*) FROM our_links WHERE run_id = ? GROUP BY 1, 2 HAVING COUNT(*) > 1 "
+        "ORDER BY 1, 2", (run_id,))]
+
+
+def _bank(v):
+    """Our data keeps bank details as 'sort code account'; the export gives the digits."""
+    d = "".join(ch for ch in str(v or "") if ch.isdigit())
+    return f"{d[0:2]}-{d[2:4]}-{d[4:6]} {d[6:]}" if len(d) == 14 else (d or None)
+
+
+def _ours_record(table: str, r: dict) -> dict:
+    rec = dict(r)
+    if table == "landlords":
+        rec["bank"] = _bank(rec.pop("bank_key", None))
+    return {k: rec[k] for k in OUR_FIELDS[table] if rec.get(k) not in (None, "")}
+
+
+def _ours_call(target: Target, run_id: str, table: str, at: str, ops: list[dict]) -> dict:
+    status, data = target.send("POST", "/ours/import", {"run_id": run_id, "table": table, "at": at, "ops": ops})
+    if status == 409:
+        moved = [f"{x['our_id']} (version {x['checked']} -> {x['now']})" for x in data.get("stale", [])]
+        raise HandoverFailed(f"our {table} changed since the run checked them: "
+                             + ", ".join(moved + [f"{m} is gone" for m in data.get("missing", [])])
+                             + "; nothing was written; run the folder again")
+    if status != 200:
+        raise HandoverFailed(f"target refused our {table}: HTTP {status} {data.get('error', '')}")
+    return data
+
+
+def _repoint(table: str, r: dict, ids: dict[tuple[str, str], str]) -> dict:
+    """References to landlords, tenants and properties become our IDs. One whose record is not
+    ours yet (flagged, waiting for a person) is marked pending, never left to look like ours."""
+    out = dict(r)
+    for (src, fld), to in schema.REFERENCES.items():
+        if src == table and to in OURS and out.get(fld):
+            out[fld] = ids.get((to, out[fld])) or f"pending:{to}:{out[fld]}"
+    return out
 
 
 def payload(con: sqlite3.Connection, run_id: str) -> tuple[dict[str, list[dict]], list[dict]]:
@@ -120,12 +176,54 @@ def opening_balances(con: sqlite3.Connection, run_id: str) -> list[dict]:
     return out
 
 
-def send(con: sqlite3.Connection, run_id: str, target: Target, cancelled: Callable[[], bool]) -> Sent:
-    """Send everything; stop between batches if the kill switch is pressed. Sending again is
-    safe: the sandbox keeps one copy of each record."""
+def send(con: sqlite3.Connection, run_id: str, target: Target, cancelled: Callable[[], bool], at: str) -> Sent:
+    """Send everything; stop between calls if the kill switch is pressed. Sending again is safe:
+    our data gives the same ID to a record sent twice, and the sandbox keeps one copy of the rest.
+
+    SPEC §9: landlords, tenants and properties go into our data: a linked record fills only the
+    empty fields of ours (checked against the version the run saw), a new one gets our ID, and a
+    flagged one that is linked is still checked. Every other table goes with its references
+    re-pointed to our IDs; review tasks carry our ID when the record is ours."""
     records, tasks = payload(con, run_id)
-    records["opening_balances"] = opening_balances(con, run_id)
     out = Sent()
+    links = {(t, s): (o, v) for t, s, o, v in con.execute(
+        "SELECT source_table, source_id, our_id, version FROM our_links WHERE run_id = ?", (run_id,))}
+    ids = {k: o for k, (o, _) in links.items()}
+    # Before any write: every record of ours the run linked must still be as the run saw it.
+    for table in OURS:
+        checks = [{"op": "check", "our_id": o, "version": v} for (t, _), (o, v) in sorted(links.items()) if t == table]
+        if checks:
+            _ours_call(target, run_id, table, at, checks)
+    for table in OURS:
+        if cancelled():
+            raise HandoverFailed("kill switch pressed during handover")
+        clean = records.pop(table, [])
+        sent = {r["id"] for r in clean}
+        ops = []
+        for r in clean:
+            rec = _ours_record(table, _repoint(table, r, ids))
+            if (table, r["id"]) in links:
+                oid, v = links[(table, r["id"])]
+                ops.append({"op": "fill", "our_id": oid, "version": v, "fields": rec})
+            else:
+                ops.append({"op": "create", "source_id": r["id"], "record": rec})
+        ops += [{"op": "check", "our_id": o, "version": v} for (t, s), (o, v) in sorted(links.items())
+                if t == table and s not in sent]
+        if not ops:
+            continue
+        data = _ours_call(target, run_id, table, at, ops)
+        ids.update({(table, s): o for s, o in data.get("created", {}).items()})
+        out.records[table] = len(clean)
+        out.created += len(data.get("created", {}))
+        out.linked += sum(1 for o in ops if o["op"] != "create")
+        out.filled += sum(len(f) for f in data.get("filled", {}).values())
+    records = {t: [_repoint(t, r, ids) for r in recs] for t, recs in records.items()}
+    records["opening_balances"] = [b | ({"client_id": ids.get(("landlords", b["client_id"]))
+                                         or f"pending:landlords:{b['client_id']}"} if b.get("client_id") else {})
+                                   for b in opening_balances(con, run_id)]
+    tasks = [t | {"record": (_repoint(t["table"], t["record"], ids) if t["table"] in schema.TABLES else t["record"])
+                  | ({"our_id": ids[(t["table"], t["record_id"])]} if (t["table"], t["record_id"]) in ids else {})}
+             for t in tasks]
     for table, recs in records.items():
         for i in range(0, len(recs), BATCH):
             if cancelled():
