@@ -502,9 +502,9 @@ function drawOverview(s, o) {
     h("div", {class: "cols"},
       h("div", {}, sec("Found in the export"),
         found.length || ours.length ? grid(["Problem", ["Cases", "r"]], [
-            ours.map(([k, l]) => clickRow(() => { location.hash = link(run.run_id, "cases"); },
+            ours.map(([k, l]) => clickRow(() => { location.hash = link(run.run_id, "cases", "all", k === "linked" ? "in_ours" : k); },
               h("td", {}, h("b", {style: "font-weight:600"}, "Our database: "), l), h("td", {class: "r"}, nf(u[k])))),
-            found.map(([k, n]) => clickRow(() => { location.hash = link(run.run_id, "cases"); },
+            found.map(([k, n]) => clickRow(() => { location.hash = link(run.run_id, "cases", "all", k); },
               h("td", {}, LABEL[k] || k), h("td", {class: "r"}, nf(n))))])
           : h("p", {class: "empty"}, "No problems found.")),
       h("div", {}, sec("Ready to import"),
@@ -589,14 +589,20 @@ function drawRecord(s, d) {
 }
 
 // ---- cases ---------------------------------------------------------------------------------
-function drawCases(s, cases, filter) {
+// #/run/<run>/cases/<status>/<case type>: a click on a problem on the overview opens only its cases
+function drawCases(s, all, filter, type) {
   const run = s.run.run_id;
+  const cases = type ? all.filter(c => c.case_type === type) : all;
   const statuses = ["all", ...new Set(cases.map(c => c.status))];
   const shown = filter && filter !== "all" ? cases.filter(c => c.status === filter) : cases;
   frame(s, "Cases", {},
-    h("div", {class: "toolbar"}, h("div", {class: "seg", role: "group", "aria-label": "Decision"},
+    h("div", {class: "toolbar"},
+      type ? h("a", {class: "btn", href: link(run, "cases", filter || "all"), title: "Show every kind of case"},
+        LABEL[type] || type, h("span", {class: "muted", style: "margin-left:4px"}, "✕")) : null,
+      h("div", {class: "seg", role: "group", "aria-label": "Decision"},
       statuses.map(st => h("button", {"aria-pressed": (filter || "all") === st ? "true" : "false",
-        onclick: () => { location.hash = link(run, "cases", st); }}, st === "all" ? "All" : cap(st.replace("_", " ")),
+        onclick: () => { location.hash = type ? link(run, "cases", st, type) : link(run, "cases", st); }},
+        st === "all" ? "All" : cap(st.replace("_", " ")),
         h("span", {class: "count"}, st === "all" ? cases.length : cases.filter(c => c.status === st).length))))),
     shown.length ? grid(["Case", "Problem", "Records", "Decision", "Why"], shown.map(c => clickRow(() => { location.hash = link(run, "case", c.case_id); },
       h("td", {class: "id"}, c.case_id), h("td", {}, LABEL[c.case_type] || c.case_type), h("td", {class: "muted"}, c.records.join(", ")),
@@ -692,7 +698,7 @@ async function tick(force) {
           await get(base + "/records/" + enc(table) + "?status=" + enc(status) + (q ? "&q=" + enc(q) : "")));
       }
       else if (r.view === "record") drawRecord(s, await get(base + "/record/" + enc(r.a) + "/" + enc(r.b)));
-      else if (r.view === "cases") drawCases(s, (await get(base + "/cases")).cases, r.a);
+      else if (r.view === "cases") drawCases(s, (await get(base + "/cases")).cases, r.a, r.b);
       else if (r.view === "case") drawCase(s, await get(base + "/case/" + enc(r.a)));
       else if (r.view === "money") drawMoney(s, await get(base + "/money"));
       else if (r.view === "calls") drawCalls(s);
