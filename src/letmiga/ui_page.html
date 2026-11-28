@@ -101,6 +101,7 @@
   .callout svg { color: var(--red-ink); margin-top: 2px; }
   .callout.calm { border-color: var(--teal-line); background: var(--teal-bg); } .callout.calm svg { color: var(--teal-ink); }
   .callout.grey { border-color: var(--grey-line); background: var(--grey-bg); } .callout.grey svg { color: var(--grey-ink); }
+  .callout.warn { border-color: var(--yel-line); background: var(--yel-bg); } .callout.warn svg { color: var(--yel-ink); }
 
   .pill { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px; border: 1px solid;
           font: 500 12.5px/1 var(--sans); white-space: nowrap; vertical-align: middle; }
@@ -327,6 +328,16 @@ const TABLE_LABEL = {landlords: "Landlords", properties: "Properties", tenants: 
   tenancy_tenants: "Tenancy links", deposits: "Deposits", ledger: "Ledger", balances: "Bank", client_balances: "Client report"};
 const STATE_LABEL = {clean: "ready", review: "needs review", merged: "merged", created: "new"};
 const IMPORT_LABEL = {sent: "Imported", blocked: "Import blocked", failed: "Import failed"};
+// What a run's status means to a person: a finished run is ready to import, imported, or partly
+// imported (records that need a person went as review tasks, not as records).
+function runState(s) {
+  const run = s.run, h_ = s.handover;
+  if (run.status !== "done") return [run.status, run.status];
+  if (!h_) return ["proposed", "Ready to import"];
+  if (h_.status !== "sent") return [h_.status === "blocked" ? "blocked" : "bad", IMPORT_LABEL[h_.status] || h_.status];
+  return h_.tasks_sent ? ["partial", "Partially imported"] : ["done", "Imported"];
+}
+const statePill = (s) => { const [c, t] = runState(s); return pill(c, t); };
 const VIEW_TITLE = {overview: "Overview", files: "Files", records: "Records", cases: "Cases", money: "Money", calls: "Model calls", journal: "Journal"};
 const STEPS = [
   {label: "Intake"}, {label: "Parse"},
@@ -350,7 +361,7 @@ function frame(s, title, opts, ...body) {
   const run = s.run;
   put($("title"),
     opts.crumb ? h("a", {class: "crumb", href: opts.crumb[0]}, icon("back"), opts.crumb[1]) : null,
-    h("div", {class: "sub", style: "margin-top:0"}, h("h1", {}, title), opts.meta || pill(run.status, run.status)));
+    h("div", {class: "sub", style: "margin-top:0"}, h("h1", {}, title), opts.meta || statePill(s)));
   put($("actions"), run.langfuse_url ? h("a", {class: "btn", href: run.langfuse_url, target: "_blank", rel: "noopener"},
     icon("link"), "Trace") : null, opts.actions || null);
   put($("main"), body);
@@ -455,10 +466,16 @@ function drawOverview(s, o) {
       const r = await act("/api/run/" + enc(run.run_id) + "/import");
       if (!r.ok) alert(r.body.error); tick(true);
     }}, icon("upload"), s.handover ? "Retry import" : "Import") : null;
-  frame(s, "Overview", {actions: [importBtn, revert], meta: [pill(run.status, run.status),
+  frame(s, "Overview", {actions: [importBtn, revert], meta: [statePill(s),
       h("span", {class: "meta"}, icon("folder"), folderOf(run)), h("span", {class: "meta"}, icon("clock"), "Started " + when(run.started_at))]},
     notes(s), imported ? null : steps(s),
     s.handover && !imported ? callout("", s.handover.detail) : null,
+    imported ? (s.handover.tasks_sent
+      ? callout("warn", h("b", {}, "Partially imported. "), nf(s.handover.records_sent) + " records went into our system. "
+          + nf(s.handover.tasks_sent) + " need a person and were not imported as records: they went as review tasks. ",
+          h("a", {href: link(run.run_id, "cases", "flagged")}, "See what waits"))
+      : callout("calm", h("b", {}, "Imported. "), "Every record went into our system; nothing waits for a person."))
+      : null,
     h("div", {style: "margin-top:14px"}, kpis(5,
       kpi("Rows in", nf(rowsIn)),
       kpi("Problems found", nf(found.reduce((a, [, n]) => a + n, 0) + ourDoubts)),
@@ -476,7 +493,7 @@ function drawOverview(s, o) {
       h("div", {}, sec("Ready to import"),
         staged ? grid(["State", ["Records", "r"]], ["clean", "review", "merged", "created"]
             .map(k => h("tr", {}, h("td", {}, pill(k, STATE_LABEL[k])), h("td", {class: "r"}, nf(sum(k))))),
-            imported ? [pill("sent", IMPORT_LABEL.sent),
+            imported ? [statePill(s),
               h("span", {}, nf(s.handover.records_sent) + " records · " + nf(s.handover.tasks_sent) + " review tasks"
                 + (s.handover.ours_created != null ? " · ours: " + nf(s.handover.ours_created) + " new, "
                    + nf(s.handover.ours_linked) + " already ours, " + nf(s.handover.ours_filled) + " fields filled" : ""))]
