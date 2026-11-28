@@ -56,6 +56,27 @@ def split(cell: str, names: list[str]) -> Decision:
     return Decision(True, rule, f"cell {cell!r} holds {len(names)} names")
 
 
+def money_fields() -> set[str]:
+    from . import schema
+    return {f for fields in schema.TABLES.values() for f, t in fields.items() if t == "pence"}
+
+
+def set_field(changes: list[dict], evidence_kinds: list[str]) -> Decision:
+    """SPEC §7 Money: a change to an amount is always flagged. SPEC §7 Status and structure:
+    a change backed by evidence inside the export is applied. SPEC §7 Text only: a fact
+    from a note alone is not enough. No change at all is a decision too (left as is)."""
+    money = [c["field"] for c in changes if c.get("field") in money_fields()]
+    if money:
+        return Decision(False, "SPEC §7 Money", "changes an amount: " + ", ".join(money))
+    if not changes:
+        return Decision(True, "SPEC §7 Status and structure", "evidence shows no change is needed")
+    inside = [k for k in evidence_kinds if k in ("row", "payment", "registry")]
+    if not inside:
+        return Decision(False, "SPEC §7 Text only", "the only evidence is text")
+    return Decision(True, "SPEC §7 Status and structure",
+                    "; ".join(f"{c['field']} {c.get('from')!r} -> {c.get('to')!r}" for c in changes))
+
+
 def identity_problems(body: dict, finding) -> list[str]:
     """SPEC §6 Identity code checks that do not depend on the action's rule.
     Every evidence ref must be one the case really has; low confidence becomes a flag."""
@@ -66,6 +87,12 @@ def identity_problems(body: dict, finding) -> list[str]:
         problems.append(f"evidence not in the case: {', '.join(unknown)}")
     if body.get("confidence") == "low":
         problems.append("confidence low")
+    if body.get("action") == "set_field":
+        if len(body.get("records", [])) != 1:
+            problems.append("set_field takes exactly one record")
+        for c in body.get("changes", []):
+            if not {"field", "from", "to"} <= set(c):
+                problems.append(f"change needs field, from and to: {c}")
     if body.get("action") == "split" and len(body.get("records", [])) != 1:
         problems.append("a split takes exactly one record")
     if body.get("action") == "merge":

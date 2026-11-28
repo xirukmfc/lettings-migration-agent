@@ -188,6 +188,8 @@ def decide(con: sqlite3.Connection, run_id: str, proposals: list[Proposal], now:
         elif body["action"] == "split":
             into = next((c["into"] for c in body.get("changes", []) if c.get("field") == "full_name"), [])
             d = rules.split(f.details.get("cell", ""), into)
+        elif body["action"] == "set_field":
+            d = rules.set_field(body.get("changes", []), [e.kind for e in f.evidence])
         elif body["action"] == "flag":
             d = rules.Decision(False, "SPEC §6 Identity flag", body["rationale"])
         else:
@@ -205,7 +207,13 @@ def decide(con: sqlite3.Connection, run_id: str, proposals: list[Proposal], now:
             into = next(c["into"] for c in body["changes"] if c.get("field") == "full_name")
             journal.split_person(con, run_id, p.case.case_id, body["records"][0], into, "code", d.rule, now)
             outcome, status = "applied", "applied"
-        else:  # keep_separate: a decision with no change to any record
+        elif body["action"] == "set_field" and body["changes"]:
+            table, rid = body["records"][0].split(":", 1)
+            for c in body["changes"]:
+                journal.write(con, run_id, p.case.case_id, "set_field", table, rid, c["field"], c["from"], c["to"],
+                              "code", d.rule, now)
+            outcome, status = "applied", "applied"
+        else:  # keep_separate, or set_field with nothing to set: a decision with no change
             outcome, status = "accepted", "no_action"
         con.execute("UPDATE proposals SET outcome = ?, rule_applied = ? WHERE run_id = ? AND proposal_id = ?",
                     (outcome, f"{d.rule}: {d.reason}", run_id, p.proposal_id))

@@ -258,6 +258,44 @@ def joint_tenants(tenants: list[dict]) -> list[Finding]:
     return findings
 
 
+LIVE_STATUSES = {"current", "active", "live", "periodic"}
+
+
+def expired_tenancies(tenancies: list[dict], ledger: list[dict], as_of: str | None) -> list[Finding]:
+    """SPEC §11 #8. A live tenancy whose end date is before the export date (`as_of`, the
+    last bank statement date, passed in: no wall clock). Money received for it after the
+    end date shows the tenant stayed on; none shows it ended. Both are a case, so the
+    decision is logged either way."""
+    if as_of is None:
+        return []
+    receipts: dict[str, list[dict]] = {}
+    for e in ledger:
+        if e.get("tenancy_id") and e.get("amount") is not None and e["amount"] > 0 and e.get("entry_date"):
+            receipts.setdefault(e["tenancy_id"], []).append(e)
+    findings = []
+    for t in tenancies:
+        end = t.get("end_date")
+        if (t.get("status") or "") not in LIVE_STATUSES or not end or end >= as_of:
+            continue
+        after = sorted((e for e in receipts.get(t["id"], []) if e["entry_date"] > end),
+                       key=lambda e: (e["entry_date"], e["id"]))
+        evidence = [Evidence("row", f"tenancies:{t['id']}", f"status {t['status']}, end date {end}, export date {as_of}")]
+        evidence += [Evidence("payment", f"ledger:{e['id']}", f"{e['amount']}p received {e['entry_date']}, after the end date")
+                     for e in after]
+        findings.append(Finding("expired_tenancy", [f"tenancies:{t['id']}"], evidence, strong_keys=[], conflicts=[],
+                                details={"status": t["status"], "end_date": end, "as_of": as_of,
+                                         "paid_after_end": [e["id"] for e in after]}))
+    return findings
+
+
+def export_date(con, run_id: str) -> str | None:
+    """The date the export describes: the last bank statement, else the last ledger entry."""
+    (d,) = con.execute("SELECT MAX(statement_date) FROM norm_balances WHERE run_id = ?", (run_id,)).fetchone()
+    if d is None:
+        (d,) = con.execute("SELECT MAX(entry_date) FROM norm_ledger WHERE run_id = ?", (run_id,)).fetchone()
+    return d
+
+
 def run(con, run_id: str) -> list[Finding]:
     """All checks built so far, in a fixed order."""
     landlords = [dict(r) for r in con.execute(
@@ -269,7 +307,10 @@ def run(con, run_id: str) -> list[Finding]:
     dupes = duplicate_landlords(landlords)
     tenants = [dict(r) for r in con.execute(
         "SELECT * FROM norm_tenants WHERE run_id = ? ORDER BY id", (run_id,))]
+    ledger = [dict(r) for r in con.execute(
+        "SELECT * FROM norm_ledger WHERE run_id = ? ORDER BY id", (run_id,))]
     return (dupes + similar_landlords(landlords, dupes)
             + duplicate_properties(properties, tenancies, same_landlord_groups(dupes))
             + unit_variants(properties, tenancies)
-            + joint_tenants(tenants))
+            + joint_tenants(tenants)
+            + expired_tenancies(tenancies, ledger, export_date(con, run_id)))

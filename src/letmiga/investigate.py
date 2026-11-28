@@ -16,6 +16,24 @@ def choose_survivor(records: list[str], links: dict[str, int]) -> str:
 
 def rules_identity(f: Finding, links: dict[str, int]) -> dict:
     """Stand-in for the Identity agent (SPEC §6 Identity response)."""
+    if f.case_type == "expired_tenancy":
+        d = f.details
+        if d["paid_after_end"]:
+            changes, why = [], (f"end date {d['end_date']} has passed, but {len(d['paid_after_end'])} payments "
+                                f"came after it: the tenant stayed on, status left as {d['status']!r}")
+        else:
+            changes = [{"field": "status", "from": d["status"], "to": "ended"}]
+            why = f"end date {d['end_date']} has passed and no money came in after it"
+        return {
+            "action": "set_field",
+            "records": f.records,
+            "survivor": None,
+            "changes": changes,
+            "rationale": why,
+            "evidence": [{"kind": e.kind, "ref": e.ref, "supports": "for"} for e in f.evidence],
+            "confidence": "high",
+            "missing": None,
+        }
     if f.case_type == "joint_tenant_cell":
         names = f.details["names"]
         return {

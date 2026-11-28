@@ -543,3 +543,110 @@ def test_package_a_has_150_tenants_after_split_and_146_after_rollback(generated)
         con.execute("DELETE FROM journal")
         staging.build(con, "run-0001", [])
     assert con.execute("SELECT COUNT(*) FROM stg_tenants").fetchone()[0] == 146
+
+
+# --- SPEC §11 #8: tenancy past its end date, still marked current -----------------------
+
+from letmiga.checks import expired_tenancies  # noqa: E402
+
+
+def TT(i, end, status="current"):
+    return {"id": i, "property_id": "P-1", "status": status, "end_date": end}
+
+
+def EN(i, tenancy, d, amount):
+    return {"id": i, "tenancy_id": tenancy, "entry_date": d, "amount": amount}
+
+
+AS_OF = "2026-11-20"
+
+
+def test_ended_with_no_money_after_is_set_to_ended():
+    [f] = expired_tenancies([TT("T-1", "2026-08-31")], [EN("E1", "T-1", "2026-08-01", 100000)], AS_OF)
+    assert f.case_type == "expired_tenancy" and f.details["paid_after_end"] == []
+    body = stand_in(f, {})
+    assert body["action"] == "set_field" and body["changes"] == [{"field": "status", "from": "current", "to": "ended"}]
+    assert rules.identity_problems(body, f) == []
+    d = rules.set_field(body["changes"], [e.kind for e in f.evidence])
+    assert d.apply and d.rule == "SPEC §7 Status and structure"
+
+
+def test_tenant_still_paying_is_left_as_it_is():
+    ledger = [EN("E1", "T-1", "2026-08-01", 100000), EN("E2", "T-1", "2026-09-01", 100000),
+              EN("E3", "T-1", "2026-10-01", 100000)]
+    [f] = expired_tenancies([TT("T-1", "2026-08-14")], ledger, AS_OF)
+    assert f.details["paid_after_end"] == ["E2", "E3"]
+    assert [e.kind for e in f.evidence] == ["row", "payment", "payment"]
+    body = stand_in(f, {})
+    assert body["changes"] == [] and "stayed on" in body["rationale"]
+    d = rules.set_field(body["changes"], [e.kind for e in f.evidence])
+    assert d.apply and "no change" in d.reason
+
+
+def test_money_going_out_after_the_end_does_not_mean_the_tenant_stayed():
+    [f] = expired_tenancies([TT("T-1", "2026-08-31")], [EN("E1", "T-1", "2026-09-05", -150000)], AS_OF)
+    assert f.details["paid_after_end"] == []  # a deposit returned is not rent coming in
+
+
+@pytest.mark.parametrize("t,as_of", [
+    (TT("T-1", "2026-12-31"), AS_OF),               # not ended yet
+    (TT("T-1", "2026-11-20"), AS_OF),               # ends on the export date
+    (TT("T-1", "2026-08-31", status="ended"), AS_OF),
+    (TT("T-1", None), AS_OF),                       # no end date: periodic
+    (TT("T-1", "2026-08-31"), None),                # no export date to judge by
+])
+def test_not_an_expired_tenancy_case(t, as_of):
+    assert expired_tenancies([t], [], as_of) == []
+
+
+# --- SPEC §7 Money and Text only (set_field) --------------------------------------------
+
+def test_money_rule_always_flags_a_change_to_an_amount():
+    d = rules.set_field([{"field": "rent_amount", "from": 150000, "to": 145000}], ["row", "payment"])
+    assert not d.apply and d.rule == "SPEC §7 Money"
+
+
+def test_text_only_rule_flags_a_change_backed_only_by_a_note():
+    d = rules.set_field([{"field": "status", "from": "current", "to": "ended"}], ["fact"])
+    assert not d.apply and d.rule == "SPEC §7 Text only"
+
+
+def test_set_field_code_checks():
+    [f] = expired_tenancies([TT("T-1", "2026-08-31")], [], AS_OF)
+    body = stand_in(f, {}) | {"changes": [{"field": "status", "to": "ended"}]}
+    assert any("needs field, from and to" in p for p in rules.identity_problems(body, f))
+
+
+def run_tenancy(tmp_path, ledger_rows):
+    maps = {
+        "t.csv": {"file_kind": "tenancies", "mappings": [
+            M("Ref", "tenancies.id"), M("Status", "tenancies.status"), M("End", "tenancies.end_date", "date_dmy")]},
+        "e.csv": {"file_kind": "ledger", "mappings": [M("Ref", "ledger.id"), M("Date", "ledger.entry_date", "date_dmy"),
+                                                      M("Tenancy", "ledger.tenancy_id"),
+                                                      M("Amount", "ledger.amount", "pounds_to_pence")]},
+        "b.csv": MAPS["b.csv"],
+    }
+    total = sum(float(r.split(",")[3]) for r in ledger_rows)
+    files = {"t.csv": "Ref,Status,End\nT-1,Current,31/08/2026\n",
+             "e.csv": "Ref,Date,Tenancy,Amount\n" + "\n".join(ledger_rows) + "\n",
+             "b.csv": f"Date,Balance\n20/11/2026,{total:.2f}\n"}
+    for n, t in files.items():
+        (tmp_path / n).write_text(t)
+    con = db.connect(":memory:")
+    return con, orchestrator.run_folder(con, tmp_path, NOW, lambda name, h, s: maps.get(name))
+
+
+def test_expired_end_to_end_status_set_ended(tmp_path):
+    con, res = run_tenancy(tmp_path, ["E1,01/08/2026,T-1,1000.00"])
+    assert res.cases == [("C-0001", "expired_tenancy", "applied")]
+    assert con.execute("SELECT status FROM stg_tenancies").fetchone()[0] == "ended"
+    assert con.execute("SELECT status FROM norm_tenancies").fetchone()[0] == "current"  # norm is not touched
+    j = con.execute("SELECT op, field, old_value, new_value, rule FROM journal").fetchone()
+    assert tuple(j) == ("set_field", "status", '"current"', '"ended"', "SPEC §7 Status and structure")
+
+
+def test_still_paying_end_to_end_changes_nothing(tmp_path):
+    con, res = run_tenancy(tmp_path, ["E1,01/08/2026,T-1,1000.00", "E2,01/09/2026,T-1,1000.00"])
+    assert res.cases == [("C-0001", "expired_tenancy", "no_action")]
+    assert con.execute("SELECT status FROM stg_tenancies").fetchone()[0] == "current"
+    assert con.execute("SELECT COUNT(*) FROM journal").fetchone()[0] == 0
