@@ -153,3 +153,8 @@ def test_history_row_is_appended(tmp_path):
     rows = list(csv.reader(open(path)))
     assert rows[0] == evaluate.HISTORY_COLUMNS and len(rows) == 3
     assert rows[1][1:] == ["format1", "0", "0", "0", "0/9", "0.0000", "ok", "0"]
+
+
+def test_documents_match_by_file_name_in_any_folder():
+    assert evaluate.same_doc("docs/handover_email.txt", "notes/handover_email.txt")
+    assert not evaluate.same_doc("docs/landlord_notes.txt", "notes/handover_email.txt")

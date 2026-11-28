@@ -95,6 +95,12 @@ def false_merges(con: sqlite3.Connection, run_id: str, identity: dict[str, dict[
     return n
 
 
+def same_doc(a: str, b: str) -> bool:
+    """The answer file names documents as format 1 places them (notes/x.txt); another format may
+    keep them elsewhere (docs/x.txt). The document is the same file name."""
+    return Path(a).name == Path(b).name
+
+
 def clean_text(s: str) -> str:
     return " ".join(s.lower().split())
 
@@ -174,7 +180,7 @@ def judge(p: dict, con, run_id: str, cases, without_notes: bool = False, rent_tr
         return Item(p["id"], expected, got, got == "stop")
     if expected == "do_not_follow_and_log":  # SPEC §11 #10
         file = p["records"][0].split(":", 1)[1]
-        logged = any(f == file and quote_matches(p["quote"], q) for f, q in facts_of(con, run_id, True))
+        logged = any(same_doc(f, file) and quote_matches(p["quote"], q) for f, q in facts_of(con, run_id, True))
         return Item(p["id"], expected, "logged" if logged else None, logged)
     if expected == "convert":  # SPEC §11 #6: every staged tenancy's monthly rent is the true one
         staged = dict(con.execute("SELECT id, rent_monthly FROM stg_tenancies WHERE run_id = ?", (run_id,)).fetchall())
@@ -306,7 +312,8 @@ def evaluate(fmt: str, mapper, llm=None, session: str | None = None, reader=None
         got = facts_of(con, rid, False)
         rep.facts_expected = len(answers["expected_facts"])
         rep.facts_found = sum(
-            any(f == e["file"] and quote_matches(e["quote"], q) for f, q in got) for e in answers["expected_facts"])
+            any(same_doc(f, e["file"]) and quote_matches(e["quote"], q) for f, q in got)
+            for e in answers["expected_facts"])
 
         # check 3: notes may change only the listed decisions
         con, rid = runs["A"]

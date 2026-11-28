@@ -18,6 +18,38 @@ from .transforms import NOT_YET, TRANSFORMS, clean, per_month, to_type
 # Mapper call: (file name, headers, sample rows) -> response in the SPEC §6 Mapper format.
 MapperFn = Callable[[str, list[str], list[dict]], dict | None]
 SAMPLE_ROWS = 20  # SPEC §5 Mapper input
+PROFILE_MAX_VALUES = 12  # a column with this many distinct values or fewer is shown value by value
+
+
+def spread_sample(rows: list[dict], n: int = SAMPLE_ROWS) -> list[dict]:
+    """The first rows and rows from across the file: a file sorted by kind (all landlords,
+    then all tenants) must not look like one kind."""
+    if len(rows) <= n:
+        return rows
+    head = rows[: n // 2]
+    rest = rows[n // 2:]
+    step = len(rest) / (n - len(head))
+    return head + [rest[int(i * step)] for i in range(n - len(head))]
+
+
+def profile(rows: list[dict], headers: list[str]) -> dict[str, dict]:
+    """Per column: how many rows have a value, how many distinct values, and the values with
+    their counts when there are few (a role or status column shows itself)."""
+    out = {}
+    for h in headers:
+        counts: dict[str, int] = {}
+        filled = 0
+        for r in rows:
+            v = clean(r.get(h))
+            if v is None:
+                continue
+            filled += 1
+            counts[v] = counts.get(v, 0) + 1
+        p = {"filled": filled, "empty": len(rows) - filled, "distinct": len(counts)}
+        if 0 < len(counts) <= PROFILE_MAX_VALUES:
+            p["values"] = dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
+        out[h] = p
+    return out
 
 
 @dataclass
@@ -255,11 +287,13 @@ def ask_mapper(con: sqlite3.Connection, run_id: str, mapper: MapperFn) -> list[t
     ).fetchall()
     answers = []
     for file_id, name in files:
-        sample = [json.loads(d) for (d,) in con.execute(
-            "SELECT data FROM raw_rows WHERE run_id = ? AND file_id = ? ORDER BY row_no LIMIT ?",
-            (run_id, file_id, SAMPLE_ROWS),
-        )]
-        headers = list(dict.fromkeys(k for row in sample for k in row if not k.startswith(EXTRA_PREFIX)))
+        all_rows = [json.loads(d) for (d,) in con.execute(
+            "SELECT data FROM raw_rows WHERE run_id = ? AND file_id = ? ORDER BY row_no", (run_id, file_id))]
+        sample = spread_sample(all_rows)
+        headers = list(dict.fromkeys(k for row in all_rows[:SAMPLE_ROWS] + sample for k in row
+                                     if not k.startswith(EXTRA_PREFIX)))
+        if hasattr(mapper, "set_profile"):  # what every column holds, over all rows
+            mapper.set_profile(profile(all_rows, headers), len(all_rows))
         if hasattr(mapper, "set_rows"):  # a read-only view of this one file, for the Mapper's tools
             mapper.set_rows(lambda offset, limit, f=file_id: [json.loads(d) for (d,) in con.execute(
                 "SELECT data FROM raw_rows WHERE run_id = ? AND file_id = ? ORDER BY row_no LIMIT ? OFFSET ?",

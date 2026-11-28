@@ -64,6 +64,11 @@ Reply with ONE JSON object and nothing else:
 `file_kind` is the main table the file holds (`unknown` if it is not a table of
 this portfolio). Every header appears either in `mappings` or in `unmapped_fields`.
 
+You see rows from across the file and a profile of every column over all rows. Read the
+profile before you decide what the file holds: a column with a few repeating values (a role,
+a type, a status) may show that the rows are of different kinds, and a column that is empty
+in many rows may belong to only one kind of row.
+
 `split_by` is for a file that holds rows of different kinds told apart by one column, e.g. a
 contacts file where a role column says landlord or tenant. Then use `file_kind: "contacts"`,
 map each column to the field it fills for its kind of row (a name column to both

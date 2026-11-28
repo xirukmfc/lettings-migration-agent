@@ -107,3 +107,30 @@ def test_status_words_from_other_systems(word, status):
                                       ("MISC_IN", False), ("deposits returned", True)])
 def test_deposit_entry_words(kind, yes):
     assert is_deposit_entry({"entry_type": kind}) is yes
+
+
+def test_mapper_sees_rows_from_across_the_file_and_a_column_profile():
+    rows = [{"id": f"L{i}", "role": "LL"} for i in range(60)] + [{"id": f"T{i}", "role": "TN"} for i in range(150)]
+    sample = normalize.spread_sample(rows)
+    assert len(sample) == 20 and {r["role"] for r in sample} == {"LL", "TN"}
+    p = normalize.profile(rows, ["id", "role"])
+    assert p["role"] == {"filled": 210, "empty": 0, "distinct": 2, "values": {"TN": 150, "LL": 60}}
+    assert "values" not in p["id"] and p["id"]["distinct"] == 210
+
+
+def test_llm_mapper_gets_the_profile_in_its_message(generated):
+    from letmiga import llm
+    from letmiga.agents.mapper import LLMMapper
+    seen = []
+
+    def model(url, headers, body):
+        seen.append(body["messages"][1]["content"])
+        return 200, {"choices": [{"message": {"role": "assistant", "content": json.dumps(
+            {"file_kind": "unknown", "mappings": [], "split_by": None, "unmapped_fields": []})}}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1}}
+
+    c = llm.LLMClient(env={"OPENAI_API_KEY": "sk-openai-test-secret-0000000000"}, transport=model, trace_dir=None)
+    con = db.connect(":memory:")
+    orchestrator.run_folder(con, generated / "format2" / "handover_A", NOW, LLMMapper(c), llm=c)
+    contacts = next(m for m in seen if m.startswith("File name: contacts.csv"))
+    assert '"role": {"filled": 210' in contacts and '"TN": 150' in contacts
