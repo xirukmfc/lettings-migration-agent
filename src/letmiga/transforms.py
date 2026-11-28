@@ -78,6 +78,13 @@ _KIND = {
     "company": "company", "ltd": "company", "limited": "company", "limited company": "company",
     "plc": "company", "llp": "company", "corporate": "company",
 }
+# Tenancy status words from different systems, to the two the checks know. Others stay as written.
+_STATUS = {
+    "current": "current", "active": "current", "live": "current", "ongoing": "current", "let": "current",
+    "periodic": "current", "statutory periodic": "current", "in tenancy": "current",
+    "ended": "ended", "terminated": "ended", "expired": "ended", "finished": "ended", "closed": "ended",
+    "vacated": "ended", "former": "ended", "past": "ended",
+}
 _FREQUENCY = {
     "monthly": "monthly", "month": "monthly", "pcm": "monthly", "per month": "monthly", "m": "monthly",
     "weekly": "weekly", "week": "weekly", "pw": "weekly", "per week": "weekly", "w": "weekly",
@@ -115,7 +122,7 @@ def to_type(value, ftype: str):
             return _FREQUENCY[key]
         raise ValueError(f"unknown rent frequency: {value!r}")
     if ftype == "status":
-        return key
+        return _STATUS.get(key, key)
     raise ValueError(f"unknown field type {ftype!r}")
 
 

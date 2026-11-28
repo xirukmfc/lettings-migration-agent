@@ -284,9 +284,10 @@ def joint_tenants(tenants: list[dict]) -> list[Finding]:
 
 
 def is_deposit_entry(e: dict) -> bool:
-    """A ledger entry about a deposit: its type says so, in any export ('Deposit B/F',
-    'deposit_received', 'DEP received' ...)."""
-    return bool(re.search(r"\bdep(osit)?\b|deposit", (e.get("entry_type") or "").lower()))
+    """A ledger entry about a deposit: a word of its type says so, in any export
+    ('Deposit B/F', 'deposit_received', 'DEP received', 'DEP_BF' ...)."""
+    words = re.split(r"[^a-z]+", (e.get("entry_type") or "").lower())
+    return any(w in ("dep", "deposit", "deposits") for w in words)
 
 
 def deposit_mismatches(tenancies: list[dict], deposits: list[dict], ledger: list[dict],

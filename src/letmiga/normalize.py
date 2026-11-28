@@ -149,11 +149,38 @@ def check_shape(file_id: str, row_no: int, headers: list[str], data: dict) -> Pr
                    f"row has {have + extra} cells, header has {len(headers)}")
 
 
+NOT_ROUTED = "row not routed"
+
+
+def check_split(split: dict | None, headers: list[str]) -> str | None:
+    """SPEC §6 Mapper split_by: {"field": <header>, "values": {<cell value>: <table>}}."""
+    if not split:
+        return None
+    if not isinstance(split, dict) or split.get("field") not in headers:
+        return f"split_by field not in the file: {split.get('field') if isinstance(split, dict) else split!r}"
+    values = split.get("values")
+    if not isinstance(values, dict) or not values or any(t not in schema.TABLES for t in values.values()):
+        return f"split_by values must map cell values to tables of {sorted(schema.TABLES)}"
+    return None
+
+
+def tables_for(role_table: str, role_tables: set[str], mapped: set[str]) -> set[str]:
+    """A row routed to one table also fills the link tables that point at it (a tenant row
+    fills tenancy_tenants.tenant_id), never another role's table."""
+    out = {role_table}
+    for t in mapped - role_tables:
+        if any(src == t and target == role_table for (src, _), target in schema.REFERENCES.items()):
+            out.add(t)
+    return out
+
+
 def normalise_file(con: sqlite3.Connection, run_id: str, file_id: str, headers: list[str],
-                   mappings: list[Mapping]) -> tuple[dict[str, int], list[Problem]]:
+                   mappings: list[Mapping], split: dict | None = None) -> tuple[dict[str, int], list[Problem]]:
     by_table: dict[str, list[Mapping]] = defaultdict(list)
     for m in mappings:
         by_table[m.target_table].append(m)
+    routes = {str(k).strip().lower(): v for k, v in (split or {}).get("values", {}).items()}
+    role_tables = set(routes.values())
 
     counts: dict[str, int] = defaultdict(int)
     problems: list[Problem] = []
@@ -166,7 +193,18 @@ def normalise_file(con: sqlite3.Connection, run_id: str, file_id: str, headers: 
         data = json.loads(data)
         if (bad := check_shape(file_id, row_no, headers, data)) is not None:
             problems.append(bad)
+        tables = set(by_table)
+        if split:  # SPEC §6 split_by: one file, rows of several kinds told apart by a column
+            role = clean(data.get(split["field"])) or ""
+            target = routes.get(role.lower())
+            if target is None:
+                problems.append(Problem(file_id, row_no, split["field"], role,
+                                        f"{NOT_ROUTED}: {split['field']} {role!r} is not in split_by"))
+                continue
+            tables = tables_for(target, role_tables, set(by_table))
         for table, ms in by_table.items():
+            if table not in tables:
+                continue
             types = schema.TABLES[table]
             rec: dict = {}
             for m in ms:
@@ -248,10 +286,13 @@ def write(con: sqlite3.Connection, run_id: str, answers: list[tuple]) -> ParseRe
         mappings, p = store_field_map(con, run_id, file_id, headers, response, rows)
         problems += p
         problems += missing_required(file_id, mappings)
-        if response.get("split_by"):
-            problems.append(Problem(file_id, None, None, json.dumps(response["split_by"]),
-                                    "split_by not supported yet: rows were not split by role"))
-        c, p = normalise_file(con, run_id, file_id, headers, mappings)
+        split = response.get("split_by") or None
+        bad_split = check_split(split, headers)
+        if bad_split:  # without a sound split every row would land in every table: map nothing
+            problems.append(Problem(file_id, None, None, json.dumps(split), f"file not mapped: {bad_split}"))
+            con.execute("UPDATE field_map SET status = 'rejected' WHERE run_id = ? AND file_id = ?", (run_id, file_id))
+            continue
+        c, p = normalise_file(con, run_id, file_id, headers, mappings, split)
         problems += p
         for t, n in c.items():
             counts[t] += n

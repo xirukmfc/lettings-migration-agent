@@ -185,6 +185,8 @@ def conservation(con: sqlite3.Connection, run_id: str) -> Conservation:
         "SELECT r.file_id, r.row_no FROM raw_rows r JOIN raw_files f USING (run_id, file_id) "
         "WHERE r.run_id = ? AND f.kind = 'table'", (run_id,)
     ).fetchall()
+    not_routed = {(f, r) for f, r in con.execute(
+        "SELECT file_id, row_no FROM parse_problems WHERE run_id = ? AND error LIKE 'row not routed%'", (run_id,))}
     merged_ids = {(t, i) for t, i in con.execute(
         "SELECT target_table, target_id FROM journal WHERE run_id = ? AND op = 'merge'", (run_id,))}
     created: dict[str, list[tuple[str, str, int]]] = defaultdict(list)  # table -> (id, file, row)
@@ -215,8 +217,8 @@ def conservation(con: sqlite3.Connection, run_id: str) -> Conservation:
     c = Conservation(len(raw), 0, 0, 0, 0, table_mismatch=mismatch)
     for file_id, row_no in raw:
         fates = per_row.get((file_id, row_no), [])
-        if file_id not in mapped:
-            c.rejected += 1
+        if file_id not in mapped or ((file_id, row_no) in not_routed and not fates):
+            c.rejected += 1   # a row nothing could take: reported, not migrated
         elif not fates or "lost" in fates:
             c.lost.append((file_id, row_no))
         elif "flagged" in fates:

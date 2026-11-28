@@ -22,7 +22,7 @@ def load_format(name_or_path: str) -> dict:
         fmt = tomllib.load(f)
     opts = fmt["options"]
     for key, allowed in {"money": {"pounds_2dp"}, "rent_period": {"monthly", "weekly"},
-                         "people": {"separate"}, "joint_tenants": {"cell", "rows"}}.items():
+                         "people": {"separate", "contacts"}, "joint_tenants": {"cell", "rows"}}.items():
         if opts[key] not in allowed:
             raise NotImplementedError(f"{fmt['name']}: {key} = {opts[key]!r} is not supported yet")
     return fmt
@@ -31,6 +31,17 @@ def load_format(name_or_path: str) -> dict:
 def pounds(pence: int) -> str:
     sign = "-" if pence < 0 else ""
     return f"{sign}{abs(pence) // 100}.{abs(pence) % 100:02d}"
+
+
+class Contact:
+    """A landlord or a tenant as one row of a shared contacts file. Fields the other kind of
+    person has are blank."""
+
+    def __init__(self, role: str, person):
+        self.role, self.person = role, person
+
+    def __getattr__(self, name):
+        return getattr(self.person, name, "")
 
 
 def _get(obj, field: str):
@@ -60,11 +71,15 @@ def _cell(obj, col: dict, opts: dict) -> str:
         out = value
     if "map" in col:
         key = str(out).lower() if isinstance(out, bool) else str(out)
-        out = col["map"][key]
+        out = col["map"].get(key, "") if key == "" else col["map"][key]
     return str(out)
 
 
 def _rows(ds: Dataset, source: str, package: str, opts: dict) -> list:
+    if source == "contacts":  # people = contacts: landlords and tenants in one file, with a role
+        landlords = [Contact("landlord", r) for r in sorted(ds.landlords, key=lambda r: r.ref)]
+        tenants = [Contact("tenant", r) for r in _rows(ds, "tenants", package, opts)]
+        return landlords + tenants
     if source == "tenants":
         if opts["joint_tenants"] == "rows":
             return sorted(ds.tenants, key=lambda t: t.ref)

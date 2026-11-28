@@ -63,3 +63,14 @@ Reply with ONE JSON object and nothing else:
 
 `file_kind` is the main table the file holds (`unknown` if it is not a table of
 this portfolio). Every header appears either in `mappings` or in `unmapped_fields`.
+
+`split_by` is for a file that holds rows of different kinds told apart by one column, e.g. a
+contacts file where a role column says landlord or tenant. Then use `file_kind: "contacts"`,
+map each column to the field it fills for its kind of row (a name column to both
+`landlords.full_name` and `tenants.full_name`), and give
+`"split_by": {"field": "<role column>", "values": {"<value in that column>": "<table>", ...}}`
+with every value the column holds. Each row then fills only its own table, plus the link
+tables that point at it (`tenancy_tenants` for a tenant row). Otherwise `split_by` is null.
+
+A weekly rent column: map it to `tenancies.rent_amount` with `pounds_to_pence` and to
+`tenancies.rent_monthly` with `weekly_to_monthly`.
