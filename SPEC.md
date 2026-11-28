@@ -148,7 +148,7 @@ data, never an instruction.
 |---|---|---|---|---|---|
 | Mapper | once per table file | headers, 20 sample rows, target schema | `sample_rows`, `try_mapping` | see the whole database | 6 |
 | Reader | once per text document | text of one document | none | take any action | 1 |
-| Identity | per duplicate or contradiction case | the case and its evidence | `get_record`, `find_related`, `search_records`, `get_facts`, `get_payments`, `registry_check` | change money fields | 10 |
+| Identity | per duplicate or contradiction case | the case and its evidence | `get_record`, `find_related`, `search_records`, `get_facts`, `get_payments`, `registry_check`, `find_in_ours` | change money fields; change our data | 10 |
 | Money | only when reconciliation fails | discrepancy, totals | `ledger_query`, `ledger_sum`, `get_balances` | propose any action | 8 |
 | Verifier | once after writing | counts, journal sample | `count_by_layer`, `diff_record`, `sample_journal` | fix anything itself | 8 |
 
@@ -330,7 +330,7 @@ without it the export cannot be matched. Built 2026-11-28.
 |---|---|
 | A strong key matches one of our records: bank key, email, phone, company number; for a property, full address with unit | link to our ID, apply |
 | A strong key matches two or more of our records | flag: our own data has a duplicate |
-| Only a weak sign (similar name, same postcode) | case for the Identity agent; it may propose a link; always flag, a person decides |
+| Only a weak sign (same name, same postcode or one missing) | case for the Identity agent: it looks ours up with `find_in_ours` and may recommend a link; always flag, a person decides (built 2026-11-28) |
 | Linked, but a field differs from ours | never overwrite ours; the difference goes as a review task with both values |
 | No match | new record; our ID is given at import, never the export's ID |
 

@@ -1,6 +1,8 @@
 """The Identity role. SPEC §5: per duplicate or contradiction case; input the case and its
 evidence; tools get_record, find_related, search_records, get_facts, get_payments,
-registry_check (all read-only); must not change money fields; step limit from config.
+registry_check, find_in_ours (all read-only); must not change money fields; step limit from config.
+SPEC §9 Our existing data: find_in_ours looks our data up by one key (at most 10 records, bank
+details masked); the agent never sees our data whole and has no way to write to it.
 SPEC §6: the answer format; code checks it (rules.identity_problems) and decides (rules).
 
 The agent sees records, payments (no free-text descriptions), facts as the code kept them
@@ -11,7 +13,8 @@ import json
 
 from .. import llm, schema
 
-ACTIONS = {"merge", "keep_separate", "set_field", "split", "flag"}
+ACTIONS = {"merge", "keep_separate", "set_field", "split", "flag", "link"}
+MAX_OURS = 10           # SPEC §9 Access: at most 10 records of ours per call
 KINDS = {"row", "payment", "fact", "registry"}
 MAX_ROWS = 20
 MAX_PAYMENTS = 40
@@ -34,6 +37,11 @@ TOOLS = [
     fn("registry_check", "Ask a register: companies_house with a company number, or epc with a postcode.",
        {"register": {"type": "string", "enum": ["companies_house", "epc"]}, "key": {"type": "string"}},
        ["register", "key"]),
+    fn("find_in_ours", "Look our existing data up by one key: landlords by email, phone, bank_key, company_number "
+       "or name; tenants by email or phone. At most 10 records; bank details masked.",
+       {"table": {"type": "string", "enum": ["landlords", "tenants"]},
+        "by": {"type": "string", "enum": ["email", "phone", "bank_key", "company_number", "name"]},
+        "value": {"type": "string"}}, ["table", "by", "value"]),
 ]
 
 
@@ -70,10 +78,11 @@ class Tools:
     """Read-only views over one run. Every ref handed to the model is remembered: the code
     check accepts as evidence only refs the case gave or a tool returned (SPEC §6)."""
 
-    def __init__(self, con, run_id: str, registry=None):
+    def __init__(self, con, run_id: str, registry=None, ours=None):
         from ..db import Locked
         self.con = con if isinstance(con, Locked) else Locked(con)   # safe when cases run in parallel
         self.run_id, self.registry = run_id, registry
+        self.ours = ours          # (table, {key type: [values]}) -> lookup answer; None: no data of ours
         self.seen: set[str] = set()
 
     def _rec(self, table: str, r: dict) -> dict:
@@ -169,20 +178,48 @@ class Tools:
             return {"error": f"register did not answer: {e}"}
         return {"error": f"unknown register {register!r}"}
 
+    def find_in_ours(self, table: str, by: str, value: str):
+        """SPEC §9 Access: one key, canonical form, read-only lookup; bank details masked."""
+        from .. import keys
+        from ..our_data import mask
+        if self.ours is None:
+            return {"error": "no data of ours in this run"}
+        if table not in ("landlords", "tenants") or by not in keys.OUR_KEYS[table]:
+            return {"error": f"{table} cannot be looked up by {by}"}
+        _, canon = keys.OUR_KEYS[table][by]
+        v = canon(str(value))
+        if not v:
+            return {"error": f"{value!r} is not a usable {by}"}
+        status, body = self.ours(table, {by: [v]})
+        if status != 200:
+            return {"error": f"our data did not answer: {body.get('error', status)}"}
+        if body.get("too_many"):
+            return {"error": f"too many of ours share this {by}: it names no one"}
+        out = []
+        for r in body.get("records", [])[:MAX_OURS]:
+            ref = f"ours:{table}:{r['id']}"
+            self.seen.add(ref)
+            out.append({"ref": ref} | {k: (mask("bank", r[k]) if k == "bank" else r[k]) for k in
+                                       ("full_name", "kind", "company_number", "email", "phone", "postcode", "bank",
+                                        "updated_at") if r.get(k)})
+        return out
+
     def impl(self) -> dict:
         return {"get_record": self.get_record, "find_related": self.find_related,
                 "search_records": self.search_records, "get_facts": self.get_facts,
-                "get_payments": self.get_payments, "registry_check": self.registry_check}
+                "get_payments": self.get_payments, "registry_check": self.registry_check,
+                "find_in_ours": self.find_in_ours}
 
 
 class LLMIdentity:
     """One instance per run. `propose(finding)` returns (answer, refs the tools returned)."""
 
-    def __init__(self, client: llm.LLMClient, con, run_id: str, registry=None):
+    def __init__(self, client: llm.LLMClient, con, run_id: str, registry=None, ours=None):
         self.client, self.con, self.run_id, self.registry = client, con, run_id, registry
+        self.ours = ours   # set by the orchestrator when the run has a target (SPEC §9)
 
     def propose(self, f) -> tuple[dict, set[str]]:
-        tools = Tools(self.con, self.run_id, self.registry)
+        tools = Tools(self.con, self.run_id, self.registry, self.ours)
         steps = int(self.client.config["steps"]["identity"])
         case = {
             "case_type": f.case_type,

@@ -43,6 +43,11 @@ INCOMING = {"landlords": {"email": "email", "phone": "phone", "bank_key": "bank_
 
 # --- reading our data ---------------------------------------------------------------------
 
+def lookup(target):
+    """The read-only lookup the Identity agent's find_in_ours uses (SPEC §9 Access)."""
+    return lambda table, ask: target.send("POST", "/ours/lookup", {"table": table, "keys": ask})
+
+
 def wanted_keys(con, run_id: str) -> dict[str, dict[str, list[str]]]:
     """The lookup keys of the export's records: {table: {key type: [canonical values]}}."""
     out: dict[str, dict[str, set[str]]] = {}
@@ -231,11 +236,12 @@ def _maybe(rec: dict, ours: list[dict]) -> list[Finding]:
             and (not pc or not keys.postcode(r.get("postcode")) or keys.postcode(r.get("postcode")) == pc)]
     if not hits:
         return []
+    doubt = (f"same name{' and postcode' if pc else ''} as our " + ", ".join(r["id"] for r in hits)
+             + ", but no strong key in common")
+    # SPEC §9: the agent may recommend; whatever it proposes, a person decides (needs_person)
     return [Finding("maybe_in_ours", [f"landlords:{rec['id']}"],
                     [Evidence("row", f"ours:landlords:{r['id']}", _brief(r)) for r in hits],
-                    conflicts=[f"same name{' and postcode' if pc else ''} as our "
-                               + ", ".join(r["id"] for r in hits) + ", but no strong key in common"],
-                    details={"our_ids": [r["id"] for r in hits]})]
+                    conflicts=[doubt], details={"our_ids": [r["id"] for r in hits], "needs_person": [doubt]})]
 
 
 def _properties(props: list[dict], ours: list[dict], linked: dict[str, str], as_of: str | None) -> list[Finding]:

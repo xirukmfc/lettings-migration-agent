@@ -216,7 +216,10 @@ def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
         with con:
             our_data.save_snapshot(con, run_id, snapshot)
             cases = open_cases(con, run_id, checks.run(con, run_id, registry))
-        asked = ask_proposals(con, run_id, cases, identity(con, run_id, registry) if identity else None)
+        agent = identity(con, run_id, registry) if identity else None
+        if agent is not None and target is not None:  # SPEC §9 Access: lookups only, never a write
+            agent.ours = our_data.lookup(target)
+        asked = ask_proposals(con, run_id, cases, agent)
         with con:
             proposals = propose(con, run_id, asked)
     except Killed:
@@ -443,8 +446,9 @@ NOT_FOR_IDENTITY = {"company_not_active", "company_not_found", "epc_expired", "r
                     # client money: facts of the ledger, never for an agent to weigh or change
                     "negative_client_balance", "client_balance_mismatch", "unprotected_deposit",
                     "document_not_read",
-                    # SPEC §9 Our existing data: code links by strong key; doubts go to a person
-                    "in_ours", "differs_from_ours", "ours_duplicate", "maybe_in_ours"}
+                    # SPEC §9 Our existing data: code links by strong key; doubts go to a person.
+                    # maybe_in_ours goes to the agent: it may look ours up and recommend.
+                    "in_ours", "differs_from_ours", "ours_duplicate"}
 
 
 @dataclass

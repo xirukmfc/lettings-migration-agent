@@ -289,3 +289,78 @@ def test_kill_switch_stops_all_parallel_cases_at_once(generated):
     assert res.status == "stopped" and "kill switch" in res.stop_reason
     assert con.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] == 0
     assert con.execute("SELECT COUNT(*) FROM journal").fetchone()[0] == 0
+
+
+# --- SPEC §9 Our existing data: find_in_ours, read-only, and a person decides ------------
+
+def ours_store():
+    from letmiga.sandbox import Store
+    s = Store()
+    s.load_ours({"landlords": [
+        {"id": "OL-1", "kind": "person", "full_name": "Ann Lee", "email": "ann@x.example.com", "phone": "",
+         "postcode": "BS1 1AA", "bank": "11-22-33 12345678", "company_number": "", "updated_at": "2025-01-01"}]
+        + [{"id": f"OL-S{i}", "full_name": "John Smith", "updated_at": "2025-01-01"} for i in range(60)]})
+    return s
+
+
+def test_find_in_ours_masks_bank_details_and_remembers_refs(run_a):
+    from letmiga.handover import local_target
+    from letmiga.our_data import lookup
+    t = identity_role.Tools(run_a, "run-0001", ours=lookup(local_target(ours_store())))
+    [r] = t.find_in_ours("landlords", "email", " ANN@X.example.com ")
+    assert r["ref"] == "ours:landlords:OL-1" and r["bank"] == "…5678" and "12345678" not in json.dumps(r)
+    assert "ours:landlords:OL-1" in t.seen
+    assert "error" in t.find_in_ours("landlords", "name", "John Smith")       # names no one
+    assert "error" in t.find_in_ours("landlords", "address", "x")
+    assert "error" in t.find_in_ours("ledger", "email", "x")
+    assert "error" in identity_role.Tools(run_a, "run-0001").find_in_ours("landlords", "email", "ann@x.example.com")
+
+
+class OursModel(CaseModel):
+    """For a 'maybe ours' case: look our data up by name, then recommend a link."""
+
+    def __call__(self, url, headers, body):
+        import re
+        msgs = body["messages"]
+        case = json.loads(msgs[1]["content"].split("<case>\n", 1)[1].split("\n</case>")[0])
+        if case["case_type"] != "maybe_in_ours":
+            return super().__call__(url, headers, body)
+        if msgs[-1]["role"] == "user":
+            name = re.search(r"full_name '([^']+)'", case["evidence"][0]["summary"]).group(1)
+            return reply(None, [{"id": "t1", "type": "function", "function": {
+                "name": "find_in_ours", "arguments": json.dumps({"table": "landlords", "by": "name", "value": name})}}])
+        found = json.loads(msgs[-1]["content"])
+        return reply(json.dumps({"action": "link", "records": case["records"], "survivor": found[0]["ref"],
+                                 "changes": [], "rationale": "same name and postcode as our client",
+                                 "evidence": [{"kind": "row", "ref": found[0]["ref"], "supports": "for"}],
+                                 "confidence": "medium", "missing": "no strong key in common"}))
+
+
+def test_the_agent_recommends_a_link_and_a_person_decides(generated):
+    from letmiga.generator.ours import build_ours
+    from letmiga.generator.portfolio import build
+    from letmiga.handover import local_target
+    from letmiga.sandbox import Store
+    data, answer = build_ours(build())
+    store = Store()
+    store.load_ours(data)
+    before = store.handle("GET", "/ours?table=landlords", None)[1]
+    c = llm.LLMClient(env=dict(ENV), transport=OursModel(), trace_dir=None)
+    con = db.connect(":memory:")
+    res = orchestrator.run_folder(
+        con, generated / "format1" / "handover_A", NOW, normalize.fixture_mapper(FIXTURE), llm=c,
+        registry=replay(generated / "registry.json"), target=local_target(store), auto_import=False,
+        identity=lambda con_, rid, reg: identity_role.LLMIdentity(c, con_, rid, reg))
+    look = next(e for e in answer["expected"] if e["case"] == "look_alike")
+    rid = look["incoming"].split(":")[1]
+    agent, action, rule, status = con.execute(
+        "SELECT p.agent, p.action, p.rule_applied, c.status FROM proposals p JOIN cases c USING (run_id, case_id) "
+        "JOIN case_records r USING (run_id, case_id) WHERE c.case_type = 'maybe_in_ours' AND r.record_id = ?",
+        (rid,)).fetchone()
+    assert agent == "identity" and action == "link" and status == "flagged" and "a person must decide" in rule
+    assert con.execute("SELECT COUNT(*) FROM our_links WHERE source_id = ?", (rid,)).fetchone()[0] == 0
+    # the strong-key cases stay with code; our data is unchanged
+    agents = {a for (a,) in con.execute("SELECT DISTINCT p.agent FROM proposals p JOIN cases c USING (run_id, case_id) "
+                                        "WHERE c.case_type IN ('in_ours', 'differs_from_ours', 'ours_duplicate')")}
+    assert agents == {"rules"}
+    assert store.handle("GET", "/ours?table=landlords", None)[1] == before
