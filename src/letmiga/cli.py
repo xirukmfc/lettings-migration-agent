@@ -30,6 +30,9 @@ def main(argv: list[str] | None = None) -> int:
     sb = sub.add_parser("sandbox", help="start the target sandbox: the buyer's system (SPEC §9)")
     sb.add_argument("--port", type=int, default=DEFAULT_PORT)
     sb.add_argument("--db", type=Path, default=Path("state/sandbox.db"))
+    rv = sub.add_parser("revert", help="roll back one run: delete its journal rows and rebuild staging (SPEC §4)")
+    rv.add_argument("run_id")
+    rv.add_argument("--db", type=Path, default=DEFAULT_DB)
     k = sub.add_parser("kill", help="kill switch: stop every run now and forbid writes (SPEC §8)")
     k.add_argument("--off", action="store_true", help="release the switch")
     k.add_argument("--status", action="store_true", help="only show whether it is on")
@@ -52,6 +55,17 @@ def main(argv: list[str] | None = None) -> int:
             server.serve_forever()
         except KeyboardInterrupt:
             print("sandbox stopped")
+        return 0
+
+    if args.cmd == "revert":
+        from .revert import RevertRefused, revert_run
+        try:
+            r = revert_run(db.connect(args.db), args.run_id, watch.utc_now())
+        except RevertRefused as e:
+            print(f"REFUSED: {e}")
+            return 1
+        print(f"REVERTED {r.run_id}: {r.changes_removed} journal changes removed, {r.cases_reverted} cases reverted, "
+              f"staging rebuilt from the export")
         return 0
 
     if args.cmd == "kill":

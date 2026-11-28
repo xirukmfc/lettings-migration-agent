@@ -23,6 +23,9 @@ cp -r generated/format1/handover_A inbox/     # terminal 3: drop a folder
 curl http://127.0.0.1:8765/summary            # what arrived
 ```
 
+Rollback: `uv run letmiga revert run-0001` deletes the run's journal and rebuilds staging
+from the export; refused once the run was handed over.
+
 Kill switch: `uv run letmiga kill` stops every run at once (a pending model call is dropped,
 nothing more is written); `uv run letmiga kill --off` releases it.
 
