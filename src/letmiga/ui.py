@@ -270,6 +270,23 @@ def files(con, run_id: str) -> list[dict]:
     return out
 
 
+def doc_facts(con, run_id: str, file_id: str) -> dict:
+    """What the Reader took from one document (SPEC §4 Facts): each fact with the record it is about,
+    its quote and the cases that used it as evidence; and the instructions found and ignored."""
+    used: dict[str, list[str]] = {}
+    for ref, case_id in con.execute("SELECT ref, case_id FROM evidence WHERE run_id = ? AND kind = 'fact' "
+                                    "ORDER BY case_id", (run_id,)):
+        used.setdefault(ref.split(":", 1)[1], []).append(case_id)
+    facts, ignored = [], []
+    for r in rows(con, "SELECT fact_id, subject_table, subject_id, claim_type, claim_text, quote, fact_date, status, "
+                       "is_instruction FROM facts WHERE run_id = ? AND source_file = ? ORDER BY fact_id", (run_id, file_id)):
+        if r["is_instruction"]:
+            ignored.append({"asks": r["claim_text"], "quote": r["quote"]})
+        else:
+            facts.append(r | {"cases": sorted(set(used.get(r["fact_id"], [])))})
+    return {"facts": facts, "ignored": ignored}
+
+
 def file_content(con, run_id: str, file_id: str, limit: int = 500) -> dict | None:
     """A file as the run stored it at intake (SPEC §4 raw layer): a table's rows, or a document's text.
     The page shows it as text only."""
@@ -278,7 +295,7 @@ def file_content(con, run_id: str, file_id: str, limit: int = 500) -> dict | Non
         return None
     if f["kind"] == "doc":
         d = one(con, "SELECT text FROM raw_docs WHERE run_id = ? AND file_id = ?", (run_id, file_id))
-        return f | {"text": d["text"] if d else ""}
+        return f | {"text": d["text"] if d else ""} | doc_facts(con, run_id, file_id)
     if f["kind"] == "unknown":
         return f | {"format": Path(f["name"]).suffix.lstrip(".").upper() or "binary"}
     out, columns = [], []
