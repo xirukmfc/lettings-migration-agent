@@ -546,7 +546,8 @@ NOTE_SENSITIVE = {"duplicate_landlord", "duplicate_property", "unit_variant", "e
 
 def unread_documents(con, run_id: str) -> list[tuple[str, str]]:
     """(name, why) of every document the run could not read."""
-    return [(v, "a format this tool does not read: a person should open it" if why == "format not read"
+    return [(v, "no text this tool can read (a scan, a damaged or locked file, or a format it does not read): "
+                "a person should open it" if why == "format not read"
              else "the Reader gave no usable answer for this document")
             for v, why in con.execute("SELECT value, source_field FROM parse_problems WHERE run_id = ? "
                                       "AND error = 'document not read' ORDER BY file_id", (run_id,))]

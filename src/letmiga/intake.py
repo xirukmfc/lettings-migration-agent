@@ -40,7 +40,7 @@ def list_files(folder: Path) -> list[Path]:
 
 # Formats this tool does not read (yet). Known by name, so a PDF without a zero byte is never taken
 # for a text and handed to the Reader as noise. Kept as they came, and sent to a person.
-NOT_READ = {".pdf", ".doc", ".rtf", ".odt", ".xls", ".xlsx", ".ods", ".png", ".jpg", ".jpeg", ".gif",
+NOT_READ = {".doc", ".rtf", ".odt", ".xls", ".xlsx", ".ods", ".png", ".jpg", ".jpeg", ".gif",
             ".heic", ".tif", ".tiff", ".zip", ".msg", ".eml"}
 
 
@@ -72,11 +72,32 @@ def docx_text(raw: bytes) -> str | None:
     return text or None
 
 
+def pdf_text(raw: bytes) -> str | None:
+    """The text of a PDF, page by page (pypdf, chosen 2026-11-28: PDF needs a real reader). None for a
+    scan with no text layer, a damaged file or one locked with a password: those go to a person."""
+    import io
+    import logging
+    import re
+    from pypdf import PdfReader
+    logging.getLogger("pypdf").setLevel(logging.ERROR)   # a damaged file is said once, as "not read"
+    try:
+        reader = PdfReader(io.BytesIO(raw))
+        if reader.is_encrypted and not reader.decrypt(""):
+            return None
+        pages = [(pg.extract_text() or "").strip() for pg in reader.pages]
+    except Exception:  # pypdf raises many kinds on a damaged file; all of them mean "not read"
+        return None
+    text = re.sub(r"\n{3,}", "\n\n", "\n\n".join(p for p in pages if p)).strip()
+    return text if len(re.findall(r"[A-Za-z0-9]", text)) >= 20 else None   # a scan has no real text
+
+
 def decode(raw: bytes, suffix: str = "") -> str | None:
-    """Text of the file, or None when it is binary or a format that is not read. A Word .docx is
-    read for its text (the Reader reads it like a note); a .docx with no text stays not read."""
+    """Text of the file, or None when it is binary or a format that is not read. Word .docx and PDF are
+    read for their text (the Reader reads them like notes); one with no text stays not read."""
     if suffix.lower() == ".docx":
         return docx_text(raw)
+    if suffix.lower() == ".pdf":
+        return pdf_text(raw)
     if suffix.lower() in NOT_READ or b"\x00" in raw:
         return None
     for enc in ("utf-8-sig", "cp1252"):
@@ -141,8 +162,8 @@ def load_folder(con: sqlite3.Connection, run_id: str, folder: Path) -> list[Load
         file_id = f"F-{i:03d}"
         name = path.relative_to(folder).as_posix()
         text = decode(raw, path.suffix)
-        # a Word document is always a document: its text is never read as a table
-        table = parse_table(text) if text is not None and path.suffix.lower() != ".docx" else None
+        # a Word or PDF document is always a document: its text is never read as a table
+        table = parse_table(text) if text is not None and path.suffix.lower() not in (".docx", ".pdf") else None
 
         if table is not None:
             kind = "table"

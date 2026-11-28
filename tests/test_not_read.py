@@ -30,6 +30,28 @@ def test_a_word_document_is_read_for_its_text_and_never_as_a_table():
     assert intake.decode(b"PK\x03\x04 broken", ".docx") is None
 
 
+def pdf(*lines: str) -> bytes:
+    stream = "BT /F1 12 Tf 72 760 Td 16 TL " + " ".join(f"({l}) Tj T*" for l in lines) + " ET"
+    objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R "
+            "/Resources << /Font << /F1 5 0 R >> >> >>",
+            f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    out, offs = b"%PDF-1.4\n", []
+    for i, o in enumerate(objs, 1):
+        offs.append(len(out))
+        out += f"{i} 0 obj\n{o}\nendobj\n".encode()
+    x = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode() + b"".join(f"{o:010d} 00000 n \n".encode() for o in offs)
+    return out + f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{x}\n%%EOF\n".encode()
+
+
+def test_a_pdf_with_text_is_read_and_one_without_is_not():
+    got = intake.decode(pdf("Tenancy agreement for Flat 2", "Deposit 1,500.00 GBP"), ".pdf")
+    assert got == "Tenancy agreement for Flat 2\nDeposit 1,500.00 GBP"
+    assert intake.decode(pdf(), ".pdf") is None                 # a page with no text: like a scan
+    assert intake.decode(b"%PDF-1.4 damaged", ".pdf") is None
+
+
 def test_a_pdf_is_never_taken_for_text_even_without_a_zero_byte():
     assert intake.decode(PDF_WITHOUT_ZERO_BYTES, ".pdf") is None
     assert intake.decode(PDF_WITHOUT_ZERO_BYTES, ".PDF") is None
@@ -46,6 +68,7 @@ def run_with_files(tmp_path_factory):
     (folder / "documents" / "lease.pdf").write_bytes(PDF_WITHOUT_ZERO_BYTES)
     (folder / "documents" / "letter.docx").write_bytes(b"PK\x03\x04\x00\x00not a real docx")
     (folder / "documents" / "note.docx").write_bytes(docx("Dear agent, my phone is now 07700 900999.", "Kind regards"))
+    (folder / "documents" / "agreement.pdf").write_bytes(pdf("Tenancy agreement for Flat 2, 19 Brigstocke Road"))
     path = tmp_path_factory.mktemp("db") / "run.db"
     con = db.connect(path)
     res = orchestrator.run_folder(con, folder, NOW, normalize.fixture_mapper(FIXTURE))
@@ -57,14 +80,14 @@ def test_each_unread_file_is_kept_and_becomes_a_case_for_a_person(run_with_files
     kinds = dict(con.execute("SELECT name, kind FROM raw_files WHERE run_id = ? AND name LIKE 'documents/%'",
                              (res.run_id,)).fetchall())
     assert kinds == {"documents/lease.pdf": "unknown", "documents/letter.docx": "unknown",
-                     "documents/note.docx": "doc"}                 # a real .docx is read like a note
+                     "documents/note.docx": "doc", "documents/agreement.pdf": "doc"}   # read like notes
     cases = {r for (r,) in con.execute(
         "SELECT r.record_id FROM cases c JOIN case_records r USING (run_id, case_id) "
         "WHERE c.run_id = ? AND c.case_type = 'document_not_read' AND c.status = 'flagged'", (res.run_id,))}
     assert cases == {"documents/lease.pdf", "documents/letter.docx"}
     ev = [s for (s,) in con.execute("SELECT e.summary FROM evidence e JOIN cases c USING (run_id, case_id) "
                                     "WHERE c.run_id = ? AND c.case_type = 'document_not_read'", (res.run_id,))]
-    assert all("format this tool does not read" in s for s in ev)
+    assert all("a person should open it" in s for s in ev)
 
 
 def test_the_screen_says_it_cannot_read_the_file(run_with_files, monkeypatch):
