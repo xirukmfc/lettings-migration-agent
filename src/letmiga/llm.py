@@ -154,6 +154,8 @@ class LLMClient:
         self._secrets = secret_values(self.env)
         if not any(self._has_key(p) for p in self.config["providers"]):
             raise LLMError("no LLM key: set DEEPSEEK_API_KEY in .env (see .env.example)")
+        from . import langfuse
+        self.sink = langfuse.Sink(self.env, self._redact)   # SPEC §13: LangFuse when its keys are set
 
     # which model a role uses
     def _has_key(self, provider: str) -> bool:
@@ -175,6 +177,15 @@ class LLMClient:
     def begin_run(self, run_id: str) -> None:
         self.run_id = run_id
         self._n = 0
+        label = f"{self.session}_{run_id}" if self.session else run_id
+        if self.sink.enabled:
+            models = {}
+            for role in self.config["roles"]:
+                try:
+                    models[role] = ":".join(self.model_for(role))
+                except LLMError:
+                    models[role] = "no key"
+            self.sink.start_run(label, {"run_id": run_id, "session": self.session, "models": models})
 
     def drain(self) -> list[Call]:
         """Usage records since the last drain; the orchestrator writes them."""
@@ -196,8 +207,9 @@ class LLMClient:
             call = Call(f"{self.run_id}-L{self._n:03d}", role, provider, model)
             self._calls.append(call)
         messages: list[dict] = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        from .langfuse import now_iso
         trace = {"call_id": call.call_id, "run_id": self.run_id, "role": role, "provider": provider,
-                 "model": model, "step_limit": limit, "steps": []}
+                 "model": model, "step_limit": limit, "started": now_iso(), "steps": []}
         retried = False
         try:
             while True:
@@ -208,12 +220,12 @@ class LLMClient:
                         "response_format": {"type": "json_object"}} | self.config["providers"][provider].get("extra", {})
                 if tools:
                     body["tools"] = tools
-                t0 = self.clock()
+                t0, started = self.clock(), now_iso()
                 resp = self._post(provider, body)
                 self._count(call, provider, model, resp.get("usage") or {})
                 msg = (resp.get("choices") or [{}])[0].get("message") or {}
                 step = {"request_messages": len(messages), "response": msg, "usage": resp.get("usage"),
-                        "seconds": round(self.clock() - t0, 3)}
+                        "seconds": round(self.clock() - t0, 3), "started": started, "ended": now_iso()}
                 trace["steps"].append(step)
 
                 if msg.get("tool_calls"):
@@ -257,6 +269,7 @@ class LLMClient:
                               "completion_tokens": call.completion_tokens, "cost_nanos": call.cost_nanos,
                               "tool_calls": call.tool_calls, "ok": call.ok}
             call.trace = self._write_trace(call, trace)
+            self.sink.task(call, trace)
             if self.on_call is not None:
                 self.on_call(call)
 

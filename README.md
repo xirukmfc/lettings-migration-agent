@@ -59,7 +59,8 @@ The run database is `state/letmiga.db`.
 Models per role are in `config/models.toml`: the simple roles (Mapper, Reader, Verifier)
 on `gpt-4.1-mini` when `OPENAI_API_KEY` is set, the hard ones (Identity, Money) on
 `deepseek-flash`. With only `DEEPSEEK_API_KEY`, every role runs on DeepSeek. Each model
-task writes a JSON trace to `traces/`.
+task writes a JSON trace to `traces/`. With the three `LANGFUSE_*` settings, each run is
+also a trace in LangFuse (sent in the background, keys removed); the run screen links to it.
 
 The Mapper maps each table file; the Reader reads each note and email and returns facts and
 instruction attempts. Code checks every quote against the text, links facts to records,

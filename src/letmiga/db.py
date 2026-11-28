@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS runs (
     started_at    TEXT NOT NULL,
     status        TEXT NOT NULL CHECK (status IN ('running', 'stopped', 'done', 'reverted')),
     stop_reason   TEXT,
-    phase         TEXT          -- added 2026-11-28: the phase now running, for the run screen (SPEC §8)
+    phase         TEXT,         -- added 2026-11-28: the phase now running, for the run screen (SPEC §8)
+    langfuse_url  TEXT          -- added 2026-11-28: the run's LangFuse trace, when LangFuse is on (SPEC §13)
 );
 
 -- SPEC §4 Raw layer. kind: 'table' (rows), 'doc' (text) or 'unknown' (kept, not parsed)
@@ -281,6 +282,7 @@ def connect(path: Path | str) -> sqlite3.Connection:
 # Columns added after a database may already exist: (table, column, SQL type).
 ADDED_COLUMNS = [
     ("runs", "phase", "TEXT"),
+    ("runs", "langfuse_url", "TEXT"),
     ("norm_balances", "statement_date", "TEXT"),
     ("stg_balances", "statement_date", "TEXT"),
     ("norm_tenancies", "deposit_amount", "INTEGER"),

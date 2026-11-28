@@ -12,7 +12,10 @@ def _no_network(url, headers, body):
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch, tmp_path_factory):
+    from letmiga import langfuse
     monkeypatch.setattr(llm, "http_transport", _no_network)
+    monkeypatch.setattr(langfuse, "http_post", _no_network)   # LangFuse too: nothing leaves in tests
+    monkeypatch.setattr(langfuse, "http_get", lambda url, headers: _no_network(url, headers, None))
     monkeypatch.setattr(llm, "TRACE_DIR", tmp_path_factory.mktemp("traces"))
 
 

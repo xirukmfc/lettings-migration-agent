@@ -85,6 +85,11 @@ def run_folder(con: sqlite3.Connection, folder: Path, now: str,
     row = con.execute("SELECT * FROM handovers WHERE run_id = ?", (res.run_id,)).fetchone()
     res.handover = dict(row) if row else None
     res.llm_calls = llm_list(con, res.run_id)
+    if llm is not None and llm.sink.enabled:  # SPEC §13: the run's LangFuse trace, sent in the background
+        llm.sink.end_run({"status": res.status, "stop_reason": res.stop_reason})
+        llm.sink.flush()
+        with db_lock(), con:
+            con.execute("UPDATE runs SET langfuse_url = ? WHERE run_id = ?", (llm.sink.trace_url(), res.run_id))
     res.read = facts_count(con, res.run_id)
     return res
 
