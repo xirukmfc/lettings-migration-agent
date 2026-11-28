@@ -117,7 +117,7 @@ def test_kill_switch_during_the_handover_stops_between_batches(generated):
     store, switch, sent = Store(), {"on": False}, []
 
     def send(method, path, body):
-        if method == "GET":  # reading our data (SPEC §9) is not a handover batch
+        if path.startswith("/ours"):  # looking up our data (SPEC §9) is not a handover batch
             return store.handle(method, path, body)
         sent.append(path)
         if len(sent) == 2:

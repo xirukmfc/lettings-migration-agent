@@ -101,3 +101,42 @@ def address(r: dict) -> tuple[str, str, str] | None:
     if not pc or not b:
         return None
     return pc, b, unit(r.get("unit"))
+
+
+# --- names and our data's lookup keys (SPEC §9 Our existing data) -------------------------
+
+NAME_SYNONYMS = {"limited": "ltd", "&": "and", "co": "company"}
+
+
+def name(v: str | None) -> str | None:
+    """Names compare by their words, case and punctuation aside; 'Ltd' and 'Limited' are one.
+    Not a strong key: it only finds candidates for a person to look at."""
+    w = [NAME_SYNONYMS.get(x, x) for x in re.findall(r"[a-z0-9&]+", (v or "").lower())]
+    return " ".join(w) or None
+
+
+def address_key(r: dict) -> str | None:
+    a = address(r)
+    return "|".join(a) if a else None
+
+
+# How our data is looked up, per table: key type -> (our field, canonical form). A field of None
+# means the form takes the whole record. The run asks for these keys of the export's records and
+# gets back only what matches; it never reads our data whole.
+OUR_KEYS = {
+    "landlords": {"email": ("email", email), "phone": ("phone", phone), "bank_key": ("bank", bank_key),
+                  "company_number": ("company_number", company_number), "name": ("full_name", name)},
+    "tenants": {"email": ("email", email), "phone": ("phone", phone)},
+    "properties": {"address": (None, address_key)},
+}
+
+
+def our_keys(table: str, r: dict) -> list[tuple[str, str]]:
+    """(key type, canonical value) of one record of ours."""
+    out = []
+    for kind, (fld, fn) in OUR_KEYS.get(table, {}).items():
+        v = fn(r) if fld is None else fn(r.get(fld) if isinstance(r.get(fld), str) or r.get(fld) is None
+                                         else str(r.get(fld)))
+        if v:
+            out.append((kind, v))
+    return out

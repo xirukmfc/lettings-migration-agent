@@ -139,3 +139,43 @@ def test_our_data_over_http(tmp_path, made):
     finally:
         server.shutdown()
         server.server_close()
+
+
+# --- lookup by key: a run never reads our data whole -----------------------------------------
+
+def test_lookup_returns_only_records_holding_an_asked_key(made):
+    _, ours, expected = made
+    s = Store()
+    s.load_ours(ours)
+    one = ours["landlords"][0]
+    status, body = s.handle("POST", "/ours/lookup", {"table": "landlords",
+                                                    "keys": {"email": [keys.email(one["email"]), "nobody@x.example"]}})
+    assert status == 200 and [r["id"] for r in body["records"]] == [one["id"]]
+    assert body["hits"] == {"email": {keys.email(one["email"]): [one["id"]]}} and body["records"][0]["version"] == 1
+
+
+def test_lookup_finds_a_shared_key_on_two_of_ours(made):
+    _, ours, expected = made
+    s = Store()
+    s.load_ours(ours)
+    shared = next(e for e in expected if e["case"] == "shared_email")
+    email = keys.email(next(r for r in ours["landlords"] if r["id"] == shared["our_ids"][0])["email"])
+    body = s.handle("POST", "/ours/lookup", {"table": "landlords", "keys": {"email": [email]}})[1]
+    assert sorted(r["id"] for r in body["records"]) == shared["our_ids"]
+
+
+@pytest.mark.parametrize("body", [
+    {"table": "ledger", "keys": {}},
+    {"table": "landlords", "keys": {"address": ["x"]}},          # landlords are not looked up by address
+    {"table": "landlords", "keys": {"email": ["a@b.example"] * 501}},
+])
+def test_lookup_refuses_a_bad_question(body):
+    assert Store().handle("POST", "/ours/lookup", body)[0] == 400
+
+
+def test_a_value_that_names_too_many_is_not_an_answer():
+    s = Store()
+    s.load_ours({"landlords": [{"id": f"OL-{i}", "full_name": "John Smith", "updated_at": "2025-01-01"}
+                               for i in range(60)]})
+    body = s.handle("POST", "/ours/lookup", {"table": "landlords", "keys": {"name": ["john smith"]}})[1]
+    assert body["records"] == [] and body["too_many"] == ["name=john smith"]

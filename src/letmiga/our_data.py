@@ -1,8 +1,11 @@
 """Matching the export against our existing data. SPEC §9 Our existing data.
 
-Phase 3 (Checks): plain functions, no LLM (CLAUDE.md rule 14). The snapshot of our data is
-read from the target once per run (read-only) and kept in `our_snapshot`; every incoming
-landlord, tenant and property is compared with it.
+Phase 3 (Checks): plain functions, no LLM (CLAUDE.md rule 14). Our data may hold hundreds of
+thousands of records, so it is never read whole: the run collects the lookup keys of the
+export's records (keys.OUR_KEYS: canonical email, phone, bank, company number, name, address),
+asks the target only for records holding one of them (POST /ours/lookup, read-only, in
+batches), and keeps what came back in `our_snapshot`. Every incoming landlord, tenant and
+property is compared with that.
 
   in_ours            one of ours shares a strong key        -> link to our ID (rule applies)
   differs_from_ours  linked, but a filled field differs      -> flag, with where the truth likely is
@@ -31,21 +34,46 @@ COMPARED = {
     "properties": [("street", "street", keys.street), ("town", "town", keys.street)],
 }
 TOP_RISK = {"bank_key"}            # SPEC §9 Conflicts: a changed bank account is the classic fraud route
-COMPANY_SUFFIX = {"limited": "ltd", "&": "and", "co": "company"}
+BATCH = 500                        # values per lookup call (the target's limit)
+INCOMING = {"landlords": {"email": "email", "phone": "phone", "bank_key": "bank_key",
+                          "company_number": "company_number", "name": "full_name"},
+            "tenants": {"email": "email", "phone": "phone"},
+            "properties": {"address": None}}   # our key type -> incoming field (None: the whole record)
 
 
 # --- reading our data ---------------------------------------------------------------------
 
-def read_snapshot(target) -> dict[str, list[dict]]:
-    """Our data as the target holds it now: {table: [record with id, version, updated_at]}.
-    GET only: the checks never write to our data."""
-    out = {}
-    for t in TABLES:
-        status, body = target.send("GET", f"/ours?table={t}", None)
-        if status != 200:
-            raise RuntimeError(f"could not read our {t}: HTTP {status} {body.get('error', '')}")
-        out[t] = body.get("records", [])
-    return out
+def wanted_keys(con, run_id: str) -> dict[str, dict[str, list[str]]]:
+    """The lookup keys of the export's records: {table: {key type: [canonical values]}}."""
+    out: dict[str, dict[str, set[str]]] = {}
+    for table, fields in INCOMING.items():
+        for r in con.execute(f"SELECT * FROM norm_{table} WHERE run_id = ?", (run_id,)):
+            r = dict(r)
+            for kind, fld in fields.items():
+                _, fn = keys.OUR_KEYS[table][kind]
+                v = fn(r) if fld is None else fn(r.get(fld) if r.get(fld) is None else str(r.get(fld)))
+                if v:
+                    out.setdefault(table, {}).setdefault(kind, set()).add(v)
+    return {t: {k: sorted(v) for k, v in ks.items()} for t, ks in out.items()}
+
+
+def read_snapshot(target, wanted: dict[str, dict[str, list[str]]]) -> dict[str, list[dict]]:
+    """Only our records that hold one of the wanted keys: {table: [record with id, version,
+    updated_at]}. Lookups only (read-only); the checks never write to our data, and never see
+    the rest of it. The number of calls grows with the export, not with our data."""
+    out: dict[str, dict[str, dict]] = {t: {} for t in TABLES}
+    for table, by_kind in wanted.items():
+        flat = [(k, v) for k, vs in by_kind.items() for v in vs]
+        for i in range(0, len(flat), BATCH):
+            ask: dict[str, list[str]] = {}
+            for k, v in flat[i:i + BATCH]:
+                ask.setdefault(k, []).append(v)
+            status, body = target.send("POST", "/ours/lookup", {"table": table, "keys": ask})
+            if status != 200:
+                raise RuntimeError(f"could not look up our {table}: HTTP {status} {body.get('error', '')}")
+            for r in body.get("records", []):
+                out[table][r["id"]] = r
+    return {t: [recs[i] for i in sorted(recs)] for t, recs in out.items()}
 
 
 def save_snapshot(con, run_id: str, snap: dict[str, list[dict]]) -> int:
@@ -67,10 +95,7 @@ def load_snapshot(con, run_id: str) -> dict[str, list[dict]]:
 
 # --- comparing ----------------------------------------------------------------------------
 
-def name_key(v: str | None) -> str | None:
-    """Names compare by their words, case and punctuation aside; 'Ltd' and 'Limited' are one."""
-    w = [COMPANY_SUFFIX.get(x, x) for x in re.findall(r"[a-z0-9&]+", (v or "").lower())]
-    return " ".join(w) or None
+name_key = keys.name
 
 
 def _canon(fn, v):

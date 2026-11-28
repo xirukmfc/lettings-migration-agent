@@ -207,7 +207,7 @@ def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
     # SPEC §9 Our existing data: read ours once (GET only) and keep it with the run. Without it
     # the export cannot be matched, so the run stops rather than risk duplicates of our clients.
     try:
-        snapshot = our_data.read_snapshot(target) if target is not None else {}
+        snapshot = our_data.read_snapshot(target, our_data.wanted_keys(con, run_id)) if target is not None else {}
     except (handover.HandoverFailed, RuntimeError) as e:
         reason = f"could not read our data: {e}"
         stop(con, run_id, reason)

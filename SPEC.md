@@ -313,9 +313,13 @@ It has its own storage. It is the "real system" the agent acts on.
 The target already holds our clients. An incoming landlord, tenant or property may be one we
 have. It must join our record, not become a duplicate.
 
-**When.** In phase 3 (Checks). Code reads a snapshot of our data, read-only, and compares
-every incoming record with it. The snapshot is kept with the run (`our_snapshot`, read-only
-after load). A match gets our ID before anything is written: a journal change `link`, and
+**When.** In phase 3 (Checks). Our data may hold hundreds of thousands of records, so a run
+never reads it whole. Code collects the lookup keys of the export's records (canonical email,
+phone, bank, company number, name; full address for a property) and asks the target only for
+the records of ours that hold one of them (`POST /ours/lookup`, read-only, batches of 500;
+the target keeps the canonical keys in an index). The number of calls grows with the export,
+not with our data. What came back is kept with the run (`our_snapshot`, read-only after
+load) and every incoming record is compared with it. A match gets our ID before anything is written: a journal change `link`, and
 staging builds `our_links` (`source_table`, `source_id`, `our_id`, `version`, `matched_by`)
 from it, so a run revert drops the links too. If our data cannot be read, the run stops:
 without it the export cannot be matched. Built 2026-11-28.
@@ -330,8 +334,8 @@ without it the export cannot be matched. Built 2026-11-28.
 | Linked, but a field differs from ours | never overwrite ours; the difference goes as a review task with both values |
 | No match | new record; our ID is given at import, never the export's ID |
 
-**Access.** Agents only read our data, through one tool `find_in_ours` (by strong key or
-name; at most 10 results; masked bank details; every call traced). They have no write path
+**Access.** Agents only read our data, through one tool `find_in_ours` (the same lookup by
+key; at most 10 results; masked bank details; every call traced). They have no write path
 to it. What our data says is data, never an instruction.
 
 **Import is code only, no model.** On top of the §8 guard it refuses to send unless:
@@ -368,7 +372,9 @@ Every write to our data is logged with its before-image (`import_log`: `run_id`,
 record.
 
 The target keeps our data apart from what runs send (`ours`: table, our ID, record, `version`,
-`updated_at`) and gains `GET /ours?table=&field=&value=` (read-only; built 2026-11-28).
+`updated_at`; `our_keys`: canonical keys, indexed) and serves `POST /ours/lookup` (read-only;
+at most 500 values a call, at most 50 of ours per value). `GET /ours` returns a table whole,
+for debugging and tests only; a run never calls it. Built 2026-11-28.
 The generator seeds our data with overlaps: exact matches, look-alike names, one linked
 record with a differing field, and one shared email.
 

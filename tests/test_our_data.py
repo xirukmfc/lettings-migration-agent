@@ -205,3 +205,39 @@ def test_target_without_our_data_stops_the_run_clearly(generated):
     res = orchestrator.run_folder(con, generated / "format1" / "handover_A", NOW, normalize.fixture_mapper(FIXTURE),
                                   target=Target("t", lambda m, p, b: (404, {"error": "no GET /ours"})))
     assert res.status == "stopped" and res.stop_reason.startswith("could not read our data")
+
+
+# --- scale: our data is looked up, never read whole --------------------------------------
+
+def test_lookups_go_in_batches_and_ask_only_for_the_export_keys():
+    calls = []
+
+    class T:
+        def send(self, method, path, body):
+            calls.append((method, path, sum(len(v) for v in body["keys"].values())))
+            return 200, {"records": []}
+
+    wanted = {"landlords": {"email": [f"p{i}@x.example" for i in range(1200)]}}
+    assert our_data.read_snapshot(T(), wanted) == {"landlords": [], "tenants": [], "properties": []}
+    assert [c[2] for c in calls] == [500, 500, 200] and {c[:2] for c in calls} == {("POST", "/ours/lookup")}
+
+
+def test_a_hundred_thousand_of_ours_cost_only_the_matches(generated, ours):
+    import time
+    data, answer = ours
+    big = dict(data)
+    big["landlords"] = data["landlords"] + [
+        {"id": f"OL-9{i:06d}", "kind": "person", "full_name": f"Client Number {i}", "company_number": "",
+         "email": f"client{i}@scale.example.com", "phone": "", "postcode": "", "bank": f"00-00-00 {i:08d}",
+         "updated_at": "2024-01-01"} for i in range(100_000)]
+    store = Store()
+    store.load_ours(big)
+    t0 = time.perf_counter()
+    con, res = run_a(generated, store)
+    took = time.perf_counter() - t0
+    kept = con.execute("SELECT COUNT(*) FROM our_snapshot WHERE run_id = ?", (res.run_id,)).fetchone()[0]
+    assert res.status == "done" and kept < 40, kept        # the matches, not 100,000 records
+    assert took < 10, f"{took:.1f}s"
+    links = {(t, s) for t, s in con.execute("SELECT source_table, source_id FROM our_links WHERE run_id = ?",
+                                            (res.run_id,))}
+    assert links == {tuple(e["incoming"].split(":")) for e in answer["expected"] if e["expected"] == "link"}
