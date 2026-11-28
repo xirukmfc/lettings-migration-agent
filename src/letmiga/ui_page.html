@@ -389,19 +389,33 @@ const stepIndex = (p) => ({start: 0, intake: 0, parse: 1, "reading documents": 1
 
 let S = {timer: null, lastKey: null, canImport: false, kill: false};
 
-function route() {
-  const parts = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
+function route(hash) {
+  const parts = (hash ?? location.hash).replace(/^#\/?/, "").split("/").map(decodeURIComponent);
   if (parts[0] !== "run" || !parts[1]) return {run: null, view: "runs", a: parts[1]};
   return {run: parts[1], view: parts[2] || "overview", a: parts[3], b: parts[4]};
 }
 const link = (run, ...rest) => "#/run/" + [run, ...rest].map(enc).join("/");
+
+// Where "back" leads: the screen the person came from, named; else the given fallback
+function backTo(run, fallback) {
+  if (!S.from) return fallback;
+  const r = route(S.from);
+  if (r.run !== run) return fallback;
+  const name = r.view === "records" ? "Records · " + (TABLE_LABEL[r.a] || r.a || "Landlords")
+    + (r.b && !r.b.startsWith("all") ? " · " + cap(r.b.split("?")[0]) : "")
+    : r.view === "cases" ? "Cases" + (r.b ? " · " + (LABEL[r.b] || r.b) : r.a && r.a !== "all" ? " · " + cap(r.a.replace("_", " ")) : "")
+    : r.view === "record" ? r.a + ":" + r.b
+    : r.view === "case" ? r.a
+    : VIEW_TITLE[r.view] || r.view;
+  return [S.from, name];
+}
 
 // ---- page frame: title, run line, actions --------------------------------------------------
 function frame(s, title, opts, ...body) {
   const run = s.run;
   put($("title"),
     opts.crumb ? h("a", {class: "crumb", href: opts.crumb[0]}, icon("back"), opts.crumb[1]) : null,
-    h("div", {class: "sub", style: "margin-top:0"}, h("h1", {}, title), opts.meta || statePill(s)));
+    h("div", {class: "sub", style: "margin-top:0"}, h("h1", {}, title), opts.meta || null));   // the run's state: Overview only
   put($("actions"), opts.trace && run.langfuse_url ? h("a", {class: "btn", href: run.langfuse_url, target: "_blank",
     rel: "noopener"}, icon("link"), "Trace") : null, opts.actions || null);   // the trace link: Overview only
   put($("main"), body);
@@ -757,7 +771,7 @@ function drawReview(s, items, filter) {
     const r = await postJSON("/api/run/" + enc(run) + "/review/" + enc(it.key) + "/undo");
     if (!r.ok) alert(r.body.error); tick(true);
   };
-  frame(s, "To review", {actions: reviewedBtn(s), meta: [statePill(s), h("span", {class: "meta"}, nf(items.filter(i => !i.decision).length) + " wait for a person")]},
+  frame(s, "To review", {actions: reviewedBtn(s), meta: [h("span", {class: "meta"}, nf(items.filter(i => !i.decision).length) + " wait for a person")]},
     h("div", {class: "toolbar"},
       h("div", {class: "seg", role: "group", "aria-label": "Show"}, groups.map(([k, l]) =>
         h("button", {"aria-pressed": filter === k ? "true" : "false", onclick: () => { location.hash = link(run, "review", k); }},
@@ -832,7 +846,7 @@ const changeRows = (changes, run, withRecord) => changes.map(j => h("tr", {}, h(
 
 function drawRecord(s, d) {
   const run = s.run.run_id, [table] = d.ref.split(":");
-  frame(s, d.ref, {crumb: [link(run, "records", table, "all"), TABLE_LABEL[table] || table],
+  frame(s, d.ref, {crumb: backTo(run, [link(run, "records", table, "all"), TABLE_LABEL[table] || table]),
       meta: [d.after ? pill(d.after.review_status === "flagged" ? "review" : "clean", STATE_LABEL[d.after.review_status === "flagged" ? "review" : "clean"])
         : pill("merged", "merged into " + (d.target_id || "?")),
         d.ours ? h("span", {class: "meta", title: "matched by " + d.ours.matched_by}, "Ours: ", h("b", {class: "mono"}, d.ours.our_id)) : null,
@@ -869,7 +883,7 @@ function drawCases(s, all, filter, type) {
 
 function drawCase(s, d) {
   const run = s.run.run_id, c = d.case, p = d.proposals[0] || {};
-  frame(s, c.case_id, {crumb: [link(run, "cases"), "Cases"],
+  frame(s, c.case_id, {crumb: backTo(run, [link(run, "cases"), "Cases"]),
       meta: [pill(c.status, c.status), h("span", {}, LABEL[c.case_type] || c.case_type)]},
     h("dl", {class: "kv"},
       h("dt", {}, "Proposed"), h("dd", {}, (p.agent === "identity" ? "Identity agent" + (p.model ? " (" + p.model + ")" : "") : "code") + ": " + (p.action || "—")),
@@ -979,7 +993,19 @@ async function tick(force) {
     S.timer = setTimeout(tick, 4000);
   }
 }
-window.addEventListener("hashchange", () => tick(true));
+// Back links: a detail page (a record, a case) leads back to the screen it was opened from, with its
+// filters and search, which live in that screen's address
+// (a trail: each step into a detail is kept; going back takes the last one off)
+S.trail = [];
+window.addEventListener("hashchange", (e) => {
+  const was = "#" + (e.oldURL.split("#")[1] || ""), here = location.hash, now = route();
+  if (now.view === "record" || now.view === "case") {
+    if (S.trail.length && S.trail[S.trail.length - 1] === here) S.trail.pop();      // went back
+    else if (route(was).run === now.run && was !== here) S.trail.push(was);         // went in
+  } else S.trail = [];
+  S.from = S.trail[S.trail.length - 1] || null;
+  tick(true);
+});
 tick(true);
 </script>
 </body>
