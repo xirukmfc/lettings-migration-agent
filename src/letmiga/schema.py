@@ -38,7 +38,8 @@ TABLES: dict[str, dict[str, str]] = {
         "id": "ref", "entry_date": "date", "tenancy_id": "ref", "landlord_id": "ref",
         "entry_type": "text", "amount": "pence", "description": "text",
     },
-    "balances": {"id": "ref", "account": "text", "closing_balance": "pence"},
+    # statement_date: added 2026-11-28 so the money gate compares a comparable period
+    "balances": {"id": "ref", "account": "text", "statement_date": "date", "closing_balance": "pence"},
 }
 
 SQL_TYPE = {"pence": "INTEGER", "bool": "INTEGER"}  # everything else is TEXT

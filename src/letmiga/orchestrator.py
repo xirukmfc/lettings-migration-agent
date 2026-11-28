@@ -1,13 +1,16 @@
 """The orchestrator. SPEC §3: plain code that owns the order of the phases.
 
-Phases so far: 1 Intake, 2 Parse (tables only; the Reader for documents comes later).
+Phases so far: 1 Intake, 2 Parse (tables only; the Reader for documents comes later),
+then the money gate. SPEC §3 puts the gate after phase 4; it moves there when phases 3
+and 4 exist.
 """
 
+import json
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import intake, normalize
+from . import intake, money_gate, normalize
 
 
 @dataclass
@@ -16,6 +19,8 @@ class RunResult:
     status: str
     files: list[intake.Loaded]
     parse: normalize.ParseResult | None = None
+    gate: money_gate.GateResult | None = None
+    stop_reason: str | None = None
 
 
 def new_run_id(con: sqlite3.Connection) -> str:
@@ -63,6 +68,36 @@ def run_folder(con: sqlite3.Connection, folder: Path, now: str,
         stop(con, run_id, f"parse failed: {type(e).__name__}: {e}")
         raise
 
+    # SPEC §7 Reconciliation: any difference stops the run and nothing is written after it.
+    gate = money_gate.decide(*money_gate.load(con, run_id))
     with con:
-        con.execute("UPDATE runs SET status = 'done' WHERE run_id = ?", (run_id,))
-    return RunResult(run_id, "done", files, parsed)
+        save_gate(con, run_id, gate)
+        if gate.passed:
+            con.execute("UPDATE runs SET status = 'done' WHERE run_id = ?", (run_id,))
+        else:
+            con.execute("UPDATE runs SET status = 'stopped', stop_reason = ? WHERE run_id = ?",
+                        (gate.reason(), run_id))
+    if not gate.passed:
+        return RunResult(run_id, "stopped", files, parsed, gate, gate.reason())
+    return RunResult(run_id, "done", files, parsed, gate)
+
+
+def save_gate(con: sqlite3.Connection, run_id: str, g: money_gate.GateResult) -> None:
+    bad = [p for p in g.points if p.difference_pence != 0]
+    shown = bad[0] if bad else g.latest
+    details = {
+        "points": [{"as_of": p.as_of, "ledger_pence": p.ledger_pence, "bank_pence": p.bank_pence,
+                    "difference_pence": p.difference_pence} for p in g.points],
+        "blocked_by": g.blocked_by,
+        "unconfirmed": g.unconfirmed,
+        "ledger_period": g.ledger_period,
+    }
+    con.execute(
+        """INSERT INTO money_gate (run_id, passed, verdict, coverage, as_of, ledger_pence, bank_pence,
+                                   difference_pence, unconfirmed_count, unconfirmed_pence, details)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (run_id, int(g.passed), g.verdict, g.coverage,
+         shown.as_of if shown else None, shown.ledger_pence if shown else None,
+         shown.bank_pence if shown else None, shown.difference_pence if shown else None,
+         len(g.unconfirmed), g.unconfirmed_pence, json.dumps(details)),
+    )

@@ -26,6 +26,8 @@ def main(argv: list[str] | None = None) -> int:
     res = orchestrator.run_folder(con, args.folder, now, mapper)
 
     print(f"{res.run_id}: {res.status}, {len(res.files)} files, db {args.db}")
+    if res.stop_reason:
+        print(f"  stop: {res.stop_reason}")
     for f in res.files:
         rows = f"{f.row_count} rows" if f.kind == "table" else f.kind
         print(f"  {f.file_id}  {f.name:<32} {rows}")
@@ -36,4 +38,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"problems: {len(res.parse.problems)}")
         for p in res.parse.problems[:20]:
             print(f"  {p.file_id} row {p.row_no} {p.source_field!r}: {p.error}")
+    if res.gate:
+        g = res.gate
+        print(f"money gate: {g.verdict}, coverage {g.coverage}, ledger period {g.ledger_period}")
+        for p in g.points:
+            print(f"  as of {p.as_of}: ledger {p.ledger_pence}p, bank {p.bank_pence}p, "
+                  f"difference {p.difference_pence}p")
+        if g.unconfirmed:
+            print(f"  {len(g.unconfirmed)} entries after the statement date, {g.unconfirmed_pence}p, "
+                  f"not confirmed by the bank")
+        for b in g.blocked_by:
+            print(f"  blocked: {b}")
     return 0

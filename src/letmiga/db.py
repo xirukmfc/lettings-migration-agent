@@ -60,6 +60,22 @@ CREATE TABLE IF NOT EXISTS field_map (
     status       TEXT NOT NULL CHECK (status IN ('accepted', 'rejected')),
     FOREIGN KEY (run_id, file_id) REFERENCES raw_files(run_id, file_id)
 );
+
+-- Money gate result, one row per run. SPEC §7 Reconciliation; added 2026-11-28 for the report.
+-- as_of / ledger / bank / difference are for the first statement date that fails, else the last one.
+CREATE TABLE IF NOT EXISTS money_gate (
+    run_id            TEXT PRIMARY KEY REFERENCES runs(run_id),
+    passed            INTEGER NOT NULL,
+    verdict           TEXT NOT NULL CHECK (verdict IN ('match', 'partial_match', 'no_match', 'blocked')),
+    coverage          TEXT CHECK (coverage IN ('full', 'partial', 'unknown')),
+    as_of             TEXT,
+    ledger_pence      INTEGER,
+    bank_pence        INTEGER,
+    difference_pence  INTEGER,
+    unconfirmed_count INTEGER NOT NULL,
+    unconfirmed_pence INTEGER NOT NULL,
+    details           TEXT NOT NULL
+);
 """
 
 # CLAUDE.md rule 10: raw tables are read-only after load. Inserts stay allowed

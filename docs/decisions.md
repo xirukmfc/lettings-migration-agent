@@ -4,6 +4,10 @@ One line per decision that changes behaviour or numbers. Newest first.
 
 | Date | Decision | Why |
 |---|---|---|
+| 2026-11-28 | Money gate compares a comparable period: ledger entries up to each statement date against the closing balance on that date (accounts on one date are added up). Any difference on any date stops. Undated balance: whole ledger. Unreadable amount or date, or no balance: blocked, stop | Owner's call. A plain ledger-vs-bank sum gives false stops when the export runs past the statement date |
+| 2026-11-28 | Ledger entries after the last statement date do not break the gate; they are listed as unconfirmed and will be flagged in staging (phase 5) | The bank cannot confirm them yet; they must not pass silently |
+| 2026-11-28 | Schema additions: `norm_balances.statement_date`; table `money_gate` (verdict, coverage, as_of, ledger, bank, difference, unconfirmed) | Needed for the period rule and for the report and run screen |
+| 2026-11-28 | Gate runs right after phase 2 until phases 3 and 4 exist, then moves to its SPEC §3 place | Thin path first (rule 11) |
 | 2026-11-28 | Added to scope (owner's call): phase 3 checks also scan table cells for instruction-like text and log each hit as an injection attempt, not followed. Built in step 4 | Reader only covers notes and emails; an attack in a table cell was stored silently. The report should show it was seen |
 | 2026-11-28 | Until the Mapper exists, phase 2 reads saved Mapper responses from `tests/fixtures/format1_field_map.json` (`--field-map`). Normalise code only carries out a map | Thin path first (rule 11) without format code in the pipeline (rule 8); later the same file keeps tests offline (rule 18) |
 | 2026-11-28 | `split_names` and `split_address` are rejected by the field map check for now; joint tenants stay one tenant record (`A & B`) until planted error #5 is built | One planted error at a time (rule 11); splitting creates records and must go through a case and the journal |
