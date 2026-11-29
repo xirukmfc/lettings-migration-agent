@@ -190,6 +190,24 @@ def test_files_say_how_each_file_was_taken(screen):
     assert docs and all("facts" in f and "instructions" in f for f in docs)
 
 
+def test_a_document_read_with_nothing_found_is_not_shown_as_unread(screen):
+    url, path = screen
+    files = lambda: {f["name"]: f for f in get(url + "/api/run/run-0001/files")["files"] if f["kind"] == "doc"}
+    assert {f["state"] for f in files().values()} == {"not read yet"}     # no Reader in this run: no model
+    con = db.connect(path)
+    with con:   # the Reader ran: one call is enough to say so; it found nothing in property_notes.txt
+        con.execute("INSERT INTO llm_calls (run_id, call_id, role, provider, model, steps, prompt_tokens, "
+                    "completion_tokens, cost_nanos, ok, tool_calls) VALUES ('run-0001', 'L001', 'reader', 'p', 'm', "
+                    "1, 0, 0, 0, 1, '[]')")
+        con.execute("INSERT INTO facts (run_id, fact_id, claim_type, claim_text, quote, source_file, status) "
+                    "SELECT 'run-0001', 'F-00001', 'other', 'x', 'x', file_id, 'unlinked' FROM raw_files "
+                    "WHERE run_id = 'run-0001' AND name = 'notes/landlord_notes.txt'")
+    con.close()
+    got = files()
+    assert got["notes/landlord_notes.txt"]["state"] == "read"
+    assert got["notes/property_notes.txt"]["state"] == "read, nothing found"
+
+
 def test_records_filter_clean_review_and_merged(screen):
     url, _ = screen
     base = url + "/api/run/run-0001/records/landlords"

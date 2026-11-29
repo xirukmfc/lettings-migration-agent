@@ -276,6 +276,10 @@ def overview(con, run_id: str) -> dict:
 def files(con, run_id: str) -> list[dict]:
     """Every file of the folder: what it was taken for and how it went."""
     out = []
+    # the Reader ran in this run (it reads every text document): a document with no fact and no
+    # instruction attempt was read and held nothing for us, not left unread (Trap Pack run 2)
+    reader_ran = con.execute("SELECT 1 FROM llm_calls WHERE run_id = ? AND role = 'reader' LIMIT 1",
+                             (run_id,)).fetchone() is not None
     for f in rows(con, "SELECT file_id, name, kind, row_count, sha256 FROM raw_files WHERE run_id = ? ORDER BY file_id",
                   (run_id,)):
         fm = rows(con, "SELECT source_field, target_table, target_field, transform, status FROM field_map "
@@ -296,7 +300,8 @@ def files(con, run_id: str) -> list[dict]:
             n_inj = con.execute("SELECT COUNT(*) FROM facts WHERE run_id = ? AND source_file = ? AND is_instruction = 1",
                                 (run_id, f["file_id"])).fetchone()[0]
             unread = any(p["error"] == "document not read" for p in probs)
-            state = "not read" if unread else ("read" if n_facts or n_inj else "not read yet")
+            state = ("not read" if unread else "read" if n_facts or n_inj
+                     else "read, nothing found" if reader_ran else "not read yet")
             f |= {"state": state, "facts": n_facts, "instructions": n_inj}
         elif f["kind"] == "table":
             state = "mapped" if tables else "not mapped"
