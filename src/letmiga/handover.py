@@ -6,6 +6,7 @@ guard is a plain function (rule 14); the orchestrator calls it right before send
 """
 
 import json
+import re
 import sqlite3
 import urllib.error
 import urllib.request
@@ -142,6 +143,15 @@ def _repoint(table: str, r: dict, ids: dict[tuple[str, str], str]) -> dict:
     return out
 
 
+RULE_REF = re.compile(r"SPEC §[\d.]+(?: [^:;]+)?: ")
+
+
+def for_person(reason: str) -> str:
+    """A review task's reason as the person in the target reads it: the problem, the evidence and
+    the recommendation, without the SPEC rule names (those stay in the journal and the cases)."""
+    return RULE_REF.sub("", reason)
+
+
 def payload(con: sqlite3.Connection, run_id: str) -> tuple[dict[str, list[dict]], list[dict]]:
     """Clean records per table, and one review task per flagged record with its reason."""
     records: dict[str, list[dict]] = {}
@@ -154,14 +164,15 @@ def payload(con: sqlite3.Connection, run_id: str) -> tuple[dict[str, list[dict]]
             if r[-2] == "clean":
                 records.setdefault(table, []).append(rec)
             else:
-                tasks.append({"table": table, "record_id": rec["id"], "reason": r[-1] or "flagged", "record": rec})
+                tasks.append({"table": table, "record_id": rec["id"], "reason": for_person(r[-1] or "flagged"),
+                              "record": rec})
     # a document nobody could read goes to a person too (it is not a record, so not staged)
     for name, reason in con.execute(
             """SELECT r.record_id, p.rule_applied FROM cases c
                JOIN case_records r ON r.run_id = c.run_id AND r.case_id = c.case_id
                LEFT JOIN proposals p ON p.run_id = c.run_id AND p.case_id = c.case_id AND p.outcome = 'flagged'
                WHERE c.run_id = ? AND c.status = 'flagged' AND r.table_name = 'documents'""", (run_id,)):
-        tasks.append({"table": "documents", "record_id": name, "reason": reason or "document not read",
+        tasks.append({"table": "documents", "record_id": name, "reason": for_person(reason or "document not read"),
                       "record": {"document": name}})
     return records, tasks
 

@@ -90,6 +90,19 @@ def test_package_a_clean_records_arrive_flagged_become_review_tasks(generated):
     # a review task carries the reason a human needs
     reasons = [r for (r,) in store.con.execute("SELECT reason FROM review_tasks WHERE record_id = 'T-013'")]
     assert reasons and "recommendation" in reasons[0]
+    # ...in its own words: the SPEC rule names stay in our journal, not in the buyer's task list
+    every = [r for (r,) in store.con.execute("SELECT reason FROM review_tasks")]
+    assert every and not any("SPEC" in r for r in every)
+    staged = con.execute("SELECT review_reason FROM stg_deposits WHERE review_status = 'flagged'").fetchone()[0]
+    assert "SPEC §" in staged                                          # the audit keeps the rule
+
+
+def test_a_reason_for_a_person_drops_only_the_rule_names():
+    assert handover.for_person("C-0018 deposit_mismatch: SPEC §7 Money: changes an amount: deposit_amount; "
+                               "recommendation: 145000p") == \
+        "C-0018 deposit_mismatch: changes an amount: deposit_amount; recommendation: 145000p"
+    assert handover.for_person("C-1 x: SPEC §6 Identity flag: TOP RISK: EPC expired; C-2 y: SPEC §7 Note and data: "
+                               "P-2 never let") == "C-1 x: TOP RISK: EPC expired; C-2 y: P-2 never let"
 
 
 def test_package_b_never_reaches_the_target(generated):
