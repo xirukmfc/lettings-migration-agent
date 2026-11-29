@@ -185,6 +185,29 @@ def _rows(con, sql: str, args=()) -> list[dict]:
     return [dict(zip([c[0] for c in cur.description], row)) for cur in [con.execute(sql, args)] for row in cur.fetchall()]
 
 
+def label(con, run_id: str, ref: str) -> str:
+    """A record in a few words, for a person: a name, an address, an amount."""
+    t, rid = ref.split(":", 1)
+    if t not in schema.TABLES:
+        return rid
+    r = con.execute(f"SELECT * FROM norm_{t} WHERE run_id = ? AND id = ?", (run_id, rid)).fetchone()
+    if r is None:
+        return rid
+    r = dict(r)
+    if t in ("landlords", "tenants"):
+        return r.get("full_name") or rid
+    if t == "properties":
+        street = " ".join(y for y in (r.get("building_no"), r.get("street")) if y)
+        return ", ".join(x for x in (r.get("unit"), street) if x).title() or rid
+    if t == "tenancies":
+        return f"{r.get('status') or 'tenancy'} {r.get('start_date') or ''} → {r.get('end_date') or ''}".strip()
+    if t == "deposits":
+        return f"deposit {_pounds(r['amount'])}" if isinstance(r.get("amount"), int) else "deposit"
+    if t == "ledger":
+        return f"{_pounds(r['amount'])} on {r.get('entry_date')}" if isinstance(r.get("amount"), int) else rid
+    return rid
+
+
 def items(con, run_id: str) -> list[dict]:
     """SPEC §13 To review: what waits for a person. One item per flagged case, and one per flagged
     staged record that no flagged case covers (a parse problem in its row, an unconfirmed payment)."""
@@ -202,7 +225,8 @@ def items(con, run_id: str) -> list[dict]:
         items.append({"kind": "case", "key": c["case_id"], "case_id": c["case_id"], "case_type": c["case_type"],
                       "records": recs, "reason": reason, "suggested_by": "Identity agent" if c["agent"] == "identity"
                       else "code", "recommendation": c["rationale"] if c["rationale"] and c["rationale"] not in reason
-                      else None, "decision": decided.get(c["case_id"])})
+                      else None, "decision": decided.get(c["case_id"]),
+                      "names": {r: label(con, run_id, r) for r in recs}})
     for t in schema.TABLES:
         for rid, why in con.execute(f"SELECT id, review_reason FROM stg_{t} WHERE run_id = ? AND (review_status = 'flagged' "
                                     f"OR 'record:{t}:' || id IN (SELECT item FROM review_decisions WHERE run_id = ?)) "
@@ -211,7 +235,7 @@ def items(con, run_id: str) -> list[dict]:
                 key = f"record:{t}:{rid}"
                 items.append({"kind": "record", "key": key, "case_type": None, "records": [f"{t}:{rid}"],
                               "reason": why or "taken as it is", "suggested_by": "code", "recommendation": None,
-                              "decision": decided.get(key)})
+                              "decision": decided.get(key), "names": {f"{t}:{rid}": label(con, run_id, f"{t}:{rid}")}})
     return items
 
 
