@@ -105,6 +105,9 @@
   .callout.calm { border-color: var(--teal-line); background: var(--teal-bg); } .callout.calm svg { color: var(--teal-ink); }
   .callout.grey { border-color: var(--grey-line); background: var(--grey-bg); } .callout.grey svg { color: var(--grey-ink); }
   .callout.warn { border-color: var(--yel-line); background: var(--yel-bg); } .callout.warn svg { color: var(--yel-ink); }
+  .problems { display: grid; gap: 12px; } .problem .line { margin-top: 3px; color: var(--ink-2); }
+  .problem b { font-weight: 600; } .problem a.mono { margin-left: 8px; font-size: 12px; }
+  .problem .top { margin-left: 8px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--red-ink); }
 
   .pill { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px; border: 1px solid;
           font: 500 12.5px/1 var(--sans); white-space: nowrap; vertical-align: middle; }
@@ -989,11 +992,38 @@ function drawRecords(s, o, table, status, q, data) {
       : h("p", {class: "empty"}, "No records."));
 }
 
-function compareTable(r, afterTitle) {
+// A record's open problems (its review reason): the problem first, in words, then the
+// explanation, one thought per line. Reasons of several cases are joined by "; C-xxxx ".
+function problems(run, text) {
+  const lines = (t) => t.split(/(?<=[a-z0-9)%]\.)\s+(?=[A-Z£])/).map(x => cap(x.replace(/\.$/, "")));
+  const words = (t) => plain(t).replace(/\b[a-z]+(?:_[a-z]+)+\b/g, (f) => FIELD_LABEL[f] ? FIELD_LABEL[f].toLowerCase() : f);
+  return callout("warn", h("div", {class: "problems"}, String(text).split(/; (?=C-\d{4} )/).map(part => {
+    const m = part.match(/^(C-\d{4}) (\w+): ([\s\S]*)$/);
+    if (!m) return h("div", {class: "problem"}, h("b", {}, cap(words(part))));
+    let rest = m[3].replace(/^SPEC §[^:]*:\s*/, "").replace(/^a person must decide:\s*/, "");
+    const top = /^TOP RISK:\s*/.test(rest);
+    rest = rest.replace(/^TOP RISK:\s*/, "");
+    let [said, advice] = rest.split(/;\s*recommendation:\s*/);
+    if (/^changes (an amount|a field|fields)?\b/.test(said)) said = "";       // the advice says it in words
+    return h("div", {class: "problem"},
+      h("div", {}, h("b", {}, LABEL[m[2]] || cap(m[2].replaceAll("_", " "))), top ? h("span", {class: "top"}, "top risk") : null,
+        h("a", {class: "mono muted", href: link(run, "case", m[1])}, m[1])),
+      said ? lines(words(said)).map(l => h("div", {class: "line"}, l)) : null,
+      advice ? lines(words(advice)).map(l => h("div", {class: "line"}, l)) : null);
+  })));
+}
+// The fields a problem names ("changes an amount: deposit_amount"), to mark them in the table.
+function problemFields(text) {
+  const out = new Set();
+  for (const m of String(text || "").matchAll(/changes [^:;]*:\s*([a-z_, ]+)/g)) m[1].split(/[, ]+/).forEach(f => f && out.add(f));
+  for (const m of String(text || "").matchAll(/\b([a-z]+(?:_[a-z]+)+) differs\b/g)) out.add(m[1]);
+  return out;
+}
+function compareTable(r, afterTitle, marked) {
   const fields = r.fields.filter(f => (r.before && r.before[f] !== null) || (r.after && r.after[f] !== null));
   return h("div", {class: "compare"}, grid(["Field", "In the export", afterTitle], [
     fields.map(f => { const b = r.before ? r.before[f] : null, a = r.after ? r.after[f] : null;
-      return h("tr", {}, h("td", {class: "muted"}, fieldName(f)), h("td", {}, show(b, r.types[f])),
+      return h("tr", {class: marked && marked.has(f) ? "diff" : ""}, h("td", {class: "muted"}, fieldName(f)), h("td", {}, show(b, r.types[f])),
         r.after ? h("td", {class: String(a) !== String(b) ? "changed" : ""}, show(a, r.types[f]))
           : h("td", {class: "gone"}, f === "id" ? "merged into " + (r.target_id || "?") : "")); })]));
 }
@@ -1012,8 +1042,8 @@ function drawRecord(s, d) {
         : pill("merged", "merged into " + (d.target_id || "?")),
         d.ours ? h("span", {class: "meta", title: "matched by " + d.ours.matched_by}, "Ours: ", h("b", {class: "mono"}, d.ours.our_id)) : null,
         d.source ? h("span", {}, d.source) : null]},
-    d.after && d.after.review_reason ? callout("", d.after.review_reason) : null,
-    sec("Export → import"), compareTable(d, "To import"),
+    d.after && d.after.review_reason ? problems(run, d.after.review_reason) : null,
+    sec("Export → import"), compareTable(d, "To import", d.after ? problemFields(d.after.review_reason) : null),
     d.cases.length ? [sec("Cases"), grid(["Case", "Problem", "Decision"], d.cases.map(c => clickRow(() => { location.hash = link(run, "case", c.case_id); },
       h("td", {class: "id"}, c.case_id), h("td", {}, LABEL[c.case_type] || c.case_type), h("td", {}, pill(c.status, c.status)))))] : null,
     d.changes.length ? [sec("Changes"), grid(["Change", "Op", "Field", "From", "To", "Rule"], changeRows(d.changes, run, false))] : null);
