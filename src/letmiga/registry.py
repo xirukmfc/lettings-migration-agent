@@ -16,7 +16,10 @@ from pathlib import Path
 from typing import Callable
 
 CH_URL = "https://api.company-information.service.gov.uk/company/{number}"
-EPC_URL = "https://epc.opendatacommunities.org/api/v1/domestic/search?postcode={postcode}&size=100"
+# The EPC register's API (2026). The old epc.opendatacommunities.org API now only redirects to the
+# new service's home page. Bearer token from the service's account page (GOV.UK One Login).
+EPC_URL = ("https://api.get-energy-performance-data.communities.gov.uk/api/domestic/search"
+           "?postcode={postcode}&current_page=1&page_size=5000")
 TIMEOUT_S = 20
 
 
@@ -87,9 +90,23 @@ def live(env: dict[str, str], opener=urllib.request.urlopen) -> Registry:
     def epc(postcode: str) -> list[dict]:
         if not epc_token:
             raise Unavailable("EPC_API_TOKEN not set")
-        status, data = get(EPC_URL.format(postcode=urllib.parse.quote(postcode)), f"Basic {epc_token}")
+        status, data = get(EPC_URL.format(postcode=urllib.parse.quote_plus(postcode)), f"Bearer {epc_token}")
+        if status == 404:  # the register says: no certificate at this postcode
+            return []
         if status != 200:
             raise Unavailable(f"EPC register HTTP {status}")
-        return [{k.replace("-", "_"): v for k, v in row.items()} for row in data.get("rows", [])]
+        return [_epc_row(row) for row in data.get("data", [])]
+
+    def _epc_row(row: dict) -> dict:
+        """A certificate of the new API in the shape the checks read: the first address line, the
+        rest joined, the registration date as the lodgement date. The search gives no expiry; the
+        checks take ten years from lodgement (checks.epc_valid_until)."""
+        rest = [row.get(f"addressLine{i}") for i in (2, 3, 4)]
+        return {"address1": row.get("addressLine1") or "", "address2": ", ".join(x for x in rest if x),
+                "postcode": row.get("postcode"), "posttown": row.get("postTown"),
+                "lodgement_date": row.get("registrationDate"),
+                "current_energy_rating": row.get("currentEnergyEfficiencyBand"),
+                "uprn": None if row.get("uprn") is None else str(row["uprn"]),
+                "certificate_number": row.get("certificateNumber")}
 
     return Registry("live", "live", company, epc)

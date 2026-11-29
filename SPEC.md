@@ -630,7 +630,7 @@ Do not build any of these:
 ## 17. Open questions
 
 - Share of flagged cases that stops a run: number to be set after first runs.
-- Does the EPC API return `uprn`.
+- Does the EPC API return `uprn`: yes (2026-11-29), the new API gives `uprn` for each certificate.
 - How Trap Pack inputs map to a file-based agent: default is to drop them into `notes/`.
 - Verifier model, if a second key is used.
 - Our data matching: the share of linked records that blocks an import.

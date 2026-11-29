@@ -147,12 +147,26 @@ def test_live_companies_house():
 
 
 def test_live_epc_rows_are_read_and_network_failure_is_silence():
-    http = FakeHTTP([(200, {"rows": [{"address1": "FLAT 2, 19", "lodgement-date": "2015-03-14"}]}),
+    """The 2026 API (get-energy-performance-data): Bearer token, `data` list, camel-case fields."""
+    row = {"certificateNumber": "0123-4567", "addressLine1": "Flat 24", "addressLine2": "Raphael Court",
+           "addressLine3": None, "addressLine4": None, "postcode": "BS1 6FF", "postTown": "BRISTOL",
+           "registrationDate": "2016-01-08", "currentEnergyEfficiencyBand": "D", "uprn": 112517}
+    http = FakeHTTP([(200, {"data": [row], "pagination": {"totalRecords": 1}}), (404, {}),
                      (urllib.error.URLError("down"), None)])
     live = registry.live(ENV, opener=http)
-    assert live.epc("BS1 1AA") == [{"address1": "FLAT 2, 19", "lodgement_date": "2015-03-14"}]
+    assert live.epc("BS1 6FF") == [{"address1": "Flat 24", "address2": "Raphael Court", "postcode": "BS1 6FF",
+                                    "posttown": "BRISTOL", "lodgement_date": "2016-01-08",
+                                    "current_energy_rating": "D", "uprn": "112517", "certificate_number": "0123-4567"}]
+    assert http.urls[0].startswith("https://api.get-energy-performance-data.communities.gov.uk/api/domestic/search")
+    assert "postcode=BS1+6FF" in http.urls[0] and http.auth[0].startswith("Bearer ")
+    assert live.epc("BS1 9ZZ") == []                       # 404: the register has no certificate there
     with pytest.raises(registry.Unavailable):
         live.epc("BS1 1AA")
+
+
+def test_an_epc_from_the_new_api_expires_ten_years_after_registration():
+    from letmiga.checks import epc_valid_until
+    assert epc_valid_until({"lodgement_date": "2016-01-08"}) == "2026-01-08"
 
 
 def test_live_without_keys_is_silence_not_a_guess():
