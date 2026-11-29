@@ -129,6 +129,23 @@ def set_field_mismatch(con, run_id: str, record: str, changes: list[dict]) -> st
     return None
 
 
+# SPEC §7 Too many doubts (threshold set 2026-11-29, docs/decisions.md): on the 15 finished runs
+# of the test packages 30-40% of the cases went to a person. Far above that something failed
+# across the run (a model provider down, a file misread), so the run stops instead of importing.
+TOO_MANY_DOUBTS = 0.6
+MIN_CASES_FOR_DOUBTS = 10   # a small export with two cases, both flagged, is not a failure
+
+
+def too_many_doubts(flagged: int, total: int) -> str | None:
+    """SPEC §7 Too many doubts: the stop reason when the share of flagged cases is above the
+    threshold, else None. Plain code: counts in, decision out (CLAUDE.md rule 14)."""
+    if total < MIN_CASES_FOR_DOUBTS or flagged / total <= TOO_MANY_DOUBTS:
+        return None
+    return (f"too many doubts: {flagged} of {total} cases went to a person ({flagged / total:.0%}), "
+            f"above the {TOO_MANY_DOUBTS:.0%} limit; something failed across the run, nothing was "
+            f"staged or imported. Look at the cases, then revert the run and run it again")
+
+
 def identity_problems(body: dict, finding, known: set[str] | None = None) -> list[str]:
     """SPEC §6 Identity code checks that do not depend on the action's rule.
     Every evidence ref must be one the case gave or a tool returned in this case;

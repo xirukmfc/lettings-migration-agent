@@ -15,6 +15,7 @@ these hold:
 | The conservation check passes: every source row is moved, merged, flagged or rejected, none lost | `src/letmiga/staging.py` `conservation` | `tests/test_handover.py::test_guard_needs_all_three` |
 | The kill switch is off | `src/letmiga/handover.py` `guard` | `tests/test_handover.py::test_kill_switch_pressed_after_staging_blocks_the_handover` |
 | No table file was left unread. A file the run could not read waits for a person to decide | `src/letmiga/handover.py` `unread_guard` | `tests/test_review.py::test_a_table_file_not_read_blocks_the_import_until_a_person_decides` |
+| Not too many doubts: if more than 60% of the cases went to a person (10 cases or more), something failed across the run, and it stops before staging | `src/letmiga/rules.py` `too_many_doubts` | `tests/test_too_many_doubts.py` |
 | No two incoming records point at the same record of the buyer's, and no record of theirs changed since the run read it | `src/letmiga/handover.py` `our_guard`, `src/letmiga/sandbox.py` | `tests/test_import.py::test_two_incoming_records_on_one_of_ours_block_the_import` |
 
 More guards on what may change, and who may change it:
@@ -115,8 +116,6 @@ was fixed and the misses are in `tests/trap-pack/RESULTS.md`.
 ## 8. Limits
 
 - The guards were tested on generated exports and on the Trap Pack, not on a real CRM export.
-- There is no stop yet for a run where too many cases are flagged: the threshold is an open
-  question (`SPEC.md` §17). Every flagged case still goes to a person.
 - The Reader reads the plain part of an email when there is one, so text hidden only in the
   HTML part is not seen. Email attachments are named, not read.
 - The Reader sometimes logs a harmless request in a note as an instruction attempt (Trap Pack

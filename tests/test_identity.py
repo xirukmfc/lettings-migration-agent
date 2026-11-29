@@ -164,7 +164,8 @@ def test_identity_agent_proposes_and_rules_decide(generated):
 
 def test_identity_failure_flags_the_case_never_guesses(generated):
     con, res = run_with_identity(generated, lambda u, h, b: reply("not json"))
-    assert res.status == "done"
+    # every case went to a person: SPEC §7 Too many doubts stops the run before staging and import
+    assert res.status == "stopped" and res.stop_reason.startswith("too many doubts:")
     statuses = {s for _, t, s in res.cases}
     assert statuses == {"flagged"}                      # every case, including the register ones
     assert con.execute("SELECT COUNT(*) FROM journal").fetchone()[0] == 0

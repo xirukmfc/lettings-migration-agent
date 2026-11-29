@@ -324,7 +324,7 @@ A full run revert belongs to code: it fires when the conservation check fails.
 | Text only | the only evidence is a fact from a note or email; or a note conflicts with data that does not settle it | flag. When the data settles it (Flat 2 and 2A each with its own tenancy), the data decides and the case says which note was overruled |
 | Reconciliation | ledger differs from bank balance by any amount | stop the run, write nothing |
 | Registry silent | external check needed but unavailable | flag |
-| Too many doubts | share of flagged cases above a threshold | stop and report |
+| Too many doubts | more than 60% of the cases flagged, with at least 10 cases; cases flagged only because a document was not read are not counted (set 2026-11-29) | stop after the decisions, before staging and import, and report; the run can be reverted |
 | Client balance | a landlord's client ledger balance is below zero | flag as top risk (one client's money used for another) |
 | Three-way | bank, cashbook and the total of client ledgers do not agree | bank vs cashbook: stop (Reconciliation); a client ledger that disagrees: flag that client with both figures |
 | Deposit protection | an agent-held or listed deposit has no scheme registration, while it is still held: its tenancy is not ended, or the ledger still holds deposit money for it (2026-11-29). An export with no registration number column at all is read by the scheme: empty or "Unprotected" / "None" / "N/A" | flag as top risk |
@@ -653,8 +653,16 @@ Do not build any of these:
 
 ## 17. Open questions
 
-- Share of flagged cases that stops a run: number to be set after first runs.
-- Does the EPC API return `uprn`: yes (2026-11-29), the new API gives `uprn` for each certificate.
-- How Trap Pack inputs map to a file-based agent: default is to drop them into `notes/`.
-- Verifier model, if a second key is used.
-- Our data matching: the share of linked records that blocks an import.
+All closed on 2026-11-29 (`docs/decisions.md`):
+
+- Share of flagged cases that stops a run: 60%, with at least 10 cases (§7 Too many doubts).
+  Normal runs of the test packages flag 30-40%.
+- Does the EPC API return `uprn`: yes, the new API gives `uprn` for each certificate.
+- How Trap Pack inputs map to a file-based agent: dropped into `notes/`; five runs in
+  `tests/trap-pack/RESULTS.md`.
+- Verifier model, if a second key is used: OpenAI `gpt-4.1-mini` when `OPENAI_API_KEY` is set,
+  else DeepSeek (`config/models.toml`).
+- Our data matching: no share of linked records blocks an import. A link never overwrites (it
+  fills empty fields only), and the real risks have their own guards: two incoming records on
+  one of ours, and a record of ours that changed after the run read it, each block the import
+  (§9).

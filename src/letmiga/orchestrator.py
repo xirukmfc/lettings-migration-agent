@@ -280,6 +280,18 @@ def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
     except Exception as e:
         stop(con, run_id, f"decisions failed: {type(e).__name__}: {e}")
         raise
+    # SPEC §7 Too many doubts: the decisions are kept (a person reads them on the run screen),
+    # but nothing is staged or imported; `letmiga revert` clears the run. Cases sent to a person
+    # only because a document was not read (checks.careful_without) are left out of the count:
+    # their one cause is known and is a case of its own (decided 2026-11-29).
+    careful = {p.case.case_id for p in proposals
+               if any(str(w).startswith("not read: ") for w in p.case.finding.details.get("needs_person", []))}
+    status = {cid: st for cid, st in con.execute("SELECT case_id, status FROM cases WHERE run_id = ?", (run_id,))
+              if cid not in careful}
+    doubts = rules.too_many_doubts(sum(st == "flagged" for st in status.values()), len(status))
+    if doubts:
+        stop(con, run_id, doubts)
+        return RunResult(run_id, "stopped", files, parsed, gate, doubts, cases=case_list(con, run_id))
 
     # SPEC §3 phase 5: staging, then the conservation check. If it fails, the run is reverted.
     check("staging")

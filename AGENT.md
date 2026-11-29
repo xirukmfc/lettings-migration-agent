@@ -99,8 +99,7 @@ On format 1 the agent decides all 27 planted errors as expected, with no false m
   modelled on UK CRMs from their published API fields. No real CRM export has been run.
 - One job: migrating a lettings portfolio. It does not handle calendars, payments, contracts or
   compliance certificates beyond the EPC (`SPEC.md` §16).
-- Still open (`SPEC.md` §17): the share of flagged cases that should stop a run is not set, so
-  there is no such stop yet. The Postcodes.io check is not built.
+- The Postcodes.io check of `SPEC.md` §5 is not built.
 - Model answers vary from run to run. Code rules and guards keep the decisions steady
   (`eval/reliability_format1.txt`), but the Reader's lists of facts and attempts differ a little
   between runs.
