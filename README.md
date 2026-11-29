@@ -18,13 +18,18 @@ reconcile to the penny, it stops and writes nothing.
 
 ## Quick start (about 10 minutes)
 
-You need Python 3.12+, [`uv`](https://docs.astral.sh/uv/) and **one key: `DEEPSEEK_API_KEY`**
-(pay-as-you-go). Every other key is optional (see `.env.example` and `AGENT.md`).
+You need Python 3.12+, [`uv`](https://docs.astral.sh/uv/) and model keys, both pay-as-you-go:
+
+- **Recommended: `DEEPSEEK_API_KEY` and `OPENAI_API_KEY`.** The Reader and the Verifier use OpenAI
+  `gpt-4.1-mini`, and the other roles use DeepSeek. Every number in this repo was measured this way.
+- **Minimum: `DEEPSEEK_API_KEY` alone.** Every role then runs on DeepSeek.
+
+The other keys (LangFuse, the registers) are optional (see `.env.example` and `AGENT.md`).
 
 ```bash
 git clone https://github.com/xirukmfc/lettings-migration-agent.git && cd lettings-migration-agent
 uv sync
-cp .env.example .env            # put your DeepSeek key in DEEPSEEK_API_KEY
+cp .env.example .env            # put your keys in DEEPSEEK_API_KEY and OPENAI_API_KEY
 uv run python -m letmiga.generator --format format1 --out generated   # the seller's export and the buyer's clients (see The test data)
 ```
 
