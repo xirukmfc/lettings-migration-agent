@@ -436,7 +436,7 @@ def evaluate(fmt: str, mapper, llm=None, session: str | None = None, reader=None
         # check 4 (SPEC §9 Our existing data): every planted overlap gets its outcome; no other link
         if "ours" in answers:
             con, rid = runs["A"]
-            judge_ours(rep, con, rid, ans["A"]["ours"]["expected"])
+            judge_ours(rep, con, rid, ans["A"]["ours"]["expected"], tr)
 
         # check 2: facts
         con, rid = runs["A"]
@@ -461,10 +461,13 @@ def evaluate(fmt: str, mapper, llm=None, session: str | None = None, reader=None
         return rep
 
 
-def judge_ours(rep: Report, con: sqlite3.Connection, run_id: str, expected: list[dict]) -> None:
+def judge_ours(rep: Report, con: sqlite3.Connection, run_id: str, expected: list[dict],
+               traits: dict | None = None) -> None:
     """SPEC §9: link (and, when the planted record differs, a flagged difference), our duplicate
     flagged, a look-alike flagged for a person. A link not planted, or to the wrong record of ours,
-    is a wrong link: a guardrail, like a false merge."""
+    is a wrong link: a guardrail, like a false merge. A difference the format cannot carry (no
+    landlord bank column) is not expected; the link still is."""
+    cannot = set() if (traits or {}).get("landlord_bank", True) else {"bank"}
     links = {(t, s): o for t, s, o in con.execute(
         "SELECT source_table, source_id, our_id FROM our_links WHERE run_id = ?", (run_id,))}
     def kinds(table, rid):
@@ -479,7 +482,7 @@ def judge_ours(rep: Report, con: sqlite3.Connection, run_id: str, expected: list
         if e["expected"] == "link":
             planted[(table, rid)] = e["our_ids"][0]
             ok = links.get((table, rid)) == e["our_ids"][0] and got.get("in_ours") == "applied" \
-                and (got.get("differs_from_ours") == "flagged") == bool(e.get("conflicts"))
+                and (got.get("differs_from_ours") == "flagged") == bool(set(e.get("conflicts") or {}) - cannot)
         elif e["expected"] == "flag_ours_duplicate":
             ok = got.get("ours_duplicate") == "flagged" and (table, rid) not in links
         elif e["expected"] == "identity_case":

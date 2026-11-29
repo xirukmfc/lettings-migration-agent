@@ -63,7 +63,10 @@ def traits(fmt: dict) -> dict:
     return {"joint_tenants": opts["joint_tenants"], "rent_period": opts["rent_period"],
             "ledger_total_row": any(f.get("total_row") for f in ledger),
             "ledger_two_columns": any(c.get("kind") in ("money_in", "money_out")
-                                      for f in ledger for c in f["columns"])}
+                                      for f in ledger for c in f["columns"]),
+            # many CRM exports give no landlord bank details: a bank that differs from ours cannot show
+            "landlord_bank": any(c.get("field") in ("bank", "sort_code", "account_number")
+                                 for f in fmt["files"] if f["source"] in ("landlords", "contacts") for c in f["columns"])}
 
 
 def _opaque(*parts: str) -> str:

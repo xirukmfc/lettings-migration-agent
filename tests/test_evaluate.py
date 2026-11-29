@@ -204,3 +204,25 @@ def test_a_deposit_mismatch_on_the_tenancy_alone_is_found():
     p = {"id": "E07-1", "name": "deposit_mismatch", "records": ["tenancies:T-1", "deposits:D-1"],
          "expected": "flag", "expected_without_notes": "flag"}
     assert judge(p, con, "run-0001", case_outcomes(con, "run-0001")).found
+
+
+def test_a_bank_difference_is_not_expected_from_a_format_with_no_landlord_bank():
+    """Many CRM exports give no landlord bank details: the planted 'bank differs from ours' cannot
+    show. The link to ours is still expected; the flagged difference is not."""
+    from letmiga.generator.export import load_format, traits
+    assert traits(load_format("format1"))["landlord_bank"] and traits(load_format("format2"))["landlord_bank"]
+    assert traits(load_format("crm_arthur_payprop"))["landlord_bank"]      # sort code and account number
+    assert not traits(load_format("crm_street"))["landlord_bank"]
+    con = db.connect(":memory:")
+    con.execute("INSERT INTO runs (run_id, source_folder, started_at, status) VALUES ('r', 'x', 't', 'done')")
+    con.execute("INSERT INTO our_links (run_id, source_table, source_id, our_id, version, matched_by) "
+                "VALUES ('r', 'landlords', 'L-020', 'OL-0007', 1, 'email')")
+    con.execute("INSERT INTO cases VALUES ('r', 'C-1', 'in_ours', 'applied', 'checks')")
+    con.execute("INSERT INTO case_records (run_id, case_id, table_name, record_id) VALUES ('r', 'C-1', 'landlords', 'L-020')")
+    planted = [{"case": "bank_differs", "incoming": "landlords:L-020", "expected": "link", "our_ids": ["OL-0007"],
+                "conflicts": {"bank": "top_risk"}}]
+    no_bank, with_bank = Report("crm_street"), Report("format1")
+    evaluate.judge_ours(no_bank, con, "r", planted, {"landlord_bank": False})
+    evaluate.judge_ours(with_bank, con, "r", planted, {"landlord_bank": True})
+    assert (no_bank.ours_found, no_bank.wrong_links) == (1, 0)
+    assert with_bank.ours_found == 0 and with_bank.ours_missed == ["bank_differs:landlords:L-020"]
