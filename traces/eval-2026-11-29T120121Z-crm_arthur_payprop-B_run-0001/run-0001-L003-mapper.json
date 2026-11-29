@@ -1,0 +1,99 @@
+{
+  "call_id": "run-0001-L003",
+  "run_id": "run-0001",
+  "role": "mapper",
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "step_limit": 6,
+  "started": "2026-11-29T12:04:16.508Z",
+  "steps": [
+    {
+      "request_messages": 2,
+      "response": {
+        "role": "assistant",
+        "content": "{\"file_kind\":\"properties\",\"mappings\":[{\"source_field\":\"id\",\"target\":\"properties.id\",\"transform\":\"none\",\"confidence\":0.99},{\"source_field\":\"unit_ref\",\"target\":\"properties.unit\",\"transform\":\"none\",\"confidence\":0.95},{\"source_field\":\"address_line_1\",\"target\":\"properties.building_no\",\"transform\":\"none\",\"confidence\":0.82},{\"source_field\":\"address_line_2\",\"target\":\"properties.street\",\"transform\":\"none\",\"confidence\":0.9},{\"source_field\":\"city\",\"target\":\"properties.town\",\"transform\":\"none\",\"confidence\":0.95},{\"source_field\":\"postcode\",\"target\":\"properties.postcode\",\"transform\":\"none\",\"confidence\":0.99},{\"source_field\":\"owner_id\",\"target\":\"properties.landlord_id\",\"transform\":\"none\",\"confidence\":0.95}],\"split_by\":null,\"unmapped_fields\":[\"property_id\",\"unit_type\",\"area\",\"county\",\"owner_full_name\",\"unit_status\"]}",
+        "reasoning_content": "We need answer JSON only. Need determine mappings.\n\nFile properties. Columns:\nid -> properties.id (ref, none)\nproperty_id -> maybe building ref? Hmm properties.id is record's own reference. id \"P-001\" is unit ref. property_id \"B-F75ED2\" is building ID, repeated (93 distinct over 120 rows) maybe parent building. Target schema properties has id, landlord_id, unit, building_no, street, town, postcode, uprn, epc_valid_until. No building id field. So property_id likely unmapped? But could be properties.id? The note: id is record's own reference in this file. So id -> properties.id. property_id references a building (not target table), so unmapped.\n\nunit_ref -> properties.unit\nunit_type -> unmapped? No field for property type.\naddress_line_1, address_line_2 -> need building_no and street. Let's examine: address_line_1 sometimes \"Flat 29\"? No that's unit_ref. address_line_1 \"Raphael Court\" (building name), address_line_2 \"Somerset Street\". For P-003, address_line_1 \"7\", address_line_2 \"Victoria Square\" -> building_no 7, street Victoria Square. For P-001, address_line_1 \"Raphael Court\" is building name; building_no? target properties.building_no likely number. Could be building_no is address_line_1 even if name? Hmm.\n\nTarget properties: unit, building_no, street, town, postcode. Address comprised address_line_1 and address_line_2. Which is building_no and which street? In examples where address_line_1 is number \"7\", line2 \"Victoria Square\" — line1 is building_no. But when line1 is building name \"Raphael Court\", line2 \"Somerset Street\" — building name contains the number? Not exactly. Could map address_line_1 -> building_no, address_line_2 -> street. The building no field can hold building name? In data, \"The Maltings, 12\" includes name and number, \"Church House\" no number. Likely address_line_1 -> building_no. Yes.\n\ntown -> city.\npostcode -> postcode.\nowner_id -> properties.landlord_id.\nowner_full_name -> unmapped because landlords has a file? Instruction: Do not create records of a table that has a file of its own (a landlord name in a properties file): map ref to link field and leave rest. So owner_full_name unmapped. Even if no evidence of landlords file, file holds only properties; owner_full_name likely unmapped.\n\narea -> maybe town? city is town. area could be unmapped; no field. County empty.\n\nunit_status -> no target property status. Unmapped.\n\nNeed possibly address joins? address_line_1 and 2 are distinct fields building_no and street, so map separately.\n\nBut consider address_line_1 as building_no: Some are \"Raphael Court\" no number. Could it be that properties.building_no field should take address_line_1, street line2. Yes.\n\nCould address_line_1 include road + number? Actually \"The Maltings, 12\" line1, \"Uppingham Road\" line2. The building_no could be \"The Maltings, 12\" (building name and no) fine.\n\nNeed maybe property_id -> properties.id? Let's think. \"id\" P-001, \"property_id\" B-F75ED2. Which one is property record id? The file_kind properties. The note id is record's own reference in this file. So id=P-001 is own. property_id maybe a property/building reference not in target. However distinct 93, id 120. Some property_id repeats (same building, multiple flats). Target properties may represent units, each row. So yes id is unit/property record id. property_id unmapped.\n\nCould have split_by? No, all same kind.\n\nNeed map area? There is no properties.area. Could be town? city already town. No.\n\nCould map postcode only not join full address. Good.\n\nNeed confidence.\n\nLet's use try_mapping maybe unnecessary but could check source fields, no transforms fail. We have 6 steps max but no need. However the instructions say use before answer when transform could fail. All none. So no.\n\nNeed ensure every header appears either mappings or unmapped_fields. Headers: id, property_id, unit_ref, unit_type, address_line_1, address_line_2, area, city, county, postcode, owner_id, owner_full_name, unit_status.\n\nMappings:\nid -> properties.id none 0.99\nunit_ref -> properties.unit none 0.95\naddress_line_1 -> properties.building_no none 0.85\naddress_line_2 -> properties.street none 0.9\ncity -> properties.town none 0.95\npostcode -> properties.postcode none 0.99\nowner_id -> properties.landlord_id none 0.95\n\nUnmapped: property_id? Could property_id be the actual property id and id is unit id? Wait target properties has id and unit. The row id P-001 might be unit id, property_id B-F75ED2 might be building id. But schema doesn't have building. It only has properties.id. Could be property_id should map to properties.id because that's the building property and P-001 is something else? Let's examine repeated property_id: B-16C973 appears P-007 Flat1 and P-088 Flat10 same address Church House, Church Road. Both same property_id but different id. So indeed property_id is building, id is unit. Target properties table appears one row per property/unit? It includes unit field. Could represent a property record that is a unit within a building. Then id = unit record. property_id = parent building. No parent field. So unmapped.\n\nBut maybe building_no from property_id? no.\n\nPotential issue: address_line_1 may be street if it's a name? Let's think about building_no field. In UK address schema, building_no and street: for \"Raphael Court, Somerset Street\", building_no is \"Raphael Court\", street \"Somerset Street\" — okay. For \"7 Victoria Square\": building_no \"7\", street \"Victoria Square\". Fine.\n\nCould unit field be unit_ref (yes).\n\nUnit_type no target.\n\nUnit_status maybe tenancies.status? This properties file has unit_status \"Let\", not tenancy. Should not map to tenancies.status because no tenancy info and status values are Let/available, but target tenancy status expects current/ended maybe. So unmapped.\n\nowner_full_name unmapped because no landlord creation from properties file, per instruction. But maybe if there is no other landlord file? Instruction says \"Do not create records of a table that has a file of its own (a landlord name in a properties file)\" — implies landlord table has its own file. So leave.\n\nconfidence okay.\n\nNeed answer JSON only. Use source_field exactly. Include unmapped_fields. No split_by.\n\nLet's ensure no mapping for property_id. Could it map to properties.uprn? No UPRN is a 12-digit identifier. B-F75ED2 not UPRN. So unmapped.\n\nCould id map properties.id and property_id map something else? yes.\n\nMaybe there is a properties.building_no but address_line_1 could be \"Raphael Court\" (building name) and address_line_2 street. Fine.\n\nLet's final."
+      },
+      "usage": {
+        "prompt_tokens": 6051,
+        "completion_tokens": 1796,
+        "total_tokens": 7847,
+        "prompt_tokens_details": {
+          "cached_tokens": 5888
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 1595
+        },
+        "prompt_cache_hit_tokens": 5888,
+        "prompt_cache_miss_tokens": 163
+      },
+      "seconds": 9.795,
+      "started": "2026-11-29T12:04:16.508Z",
+      "ended": "2026-11-29T12:04:26.303Z"
+    }
+  ],
+  "answer": {
+    "file_kind": "properties",
+    "mappings": [
+      {
+        "source_field": "id",
+        "target": "properties.id",
+        "transform": "none",
+        "confidence": 0.99
+      },
+      {
+        "source_field": "unit_ref",
+        "target": "properties.unit",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "address_line_1",
+        "target": "properties.building_no",
+        "transform": "none",
+        "confidence": 0.82
+      },
+      {
+        "source_field": "address_line_2",
+        "target": "properties.street",
+        "transform": "none",
+        "confidence": 0.9
+      },
+      {
+        "source_field": "city",
+        "target": "properties.town",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "postcode",
+        "target": "properties.postcode",
+        "transform": "none",
+        "confidence": 0.99
+      },
+      {
+        "source_field": "owner_id",
+        "target": "properties.landlord_id",
+        "transform": "none",
+        "confidence": 0.95
+      }
+    ],
+    "split_by": null,
+    "unmapped_fields": [
+      "property_id",
+      "unit_type",
+      "area",
+      "county",
+      "owner_full_name",
+      "unit_status"
+    ]
+  },
+  "usage": {
+    "steps": 1,
+    "prompt_tokens": 6051,
+    "completion_tokens": 1796,
+    "cost_nanos": 3970500,
+    "tool_calls": [],
+    "ok": true
+  }
+}

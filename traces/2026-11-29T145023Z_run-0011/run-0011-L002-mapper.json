@@ -1,0 +1,180 @@
+{
+  "call_id": "run-0011-L002",
+  "run_id": "run-0011",
+  "role": "mapper",
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "step_limit": 6,
+  "started": "2026-11-29T15:17:36.035Z",
+  "steps": [
+    {
+      "request_messages": 2,
+      "response": {
+        "role": "assistant",
+        "content": "",
+        "reasoning_content": "Properties file. Map:\n\n- id -> properties.id (none) — is there a second identifier? No. Only id.\n- address_buildingName -> properties.building_no with source_fields joined with address_buildingNumber? Instruction: when file has no column for the flat and it is written inside building name, map building name column (joined with building number column if there is one) to properties.building_no. But here buildingNumber exists as separate column. Rule says \"a column that has a field of its own (a building number, a street) is mapped there, not joined into another\" — conflicting. Hmm. The building name contains \"Flat 29, Raphael Court\" and buildingNumber \"7\" separate. The instruction for properties: \"When the file has no column for the flat and it is written inside the building name (\"Flat 29, Raphael Court\"), map the building name column (joined with the building number column if there is one: source_fields, join: \", \") to properties.building_no; code moves a leading flat to unit. Never leave a building name column unmapped.\"\n\nSo buildingName alone in this file contains flat. buildingNumber is separate column with its own field target properties.building_no? But building_no is \"the building's name and / or number\" — one field. So if buildingName has flat inside, join buildingName + buildingNumber into building_no. That's what the instruction says: join with building number column if there is one. So mapping: source_fields [\"address_buildingName\", \"address_buildingNumber\"], join \", \", target properties.building_no.\n\nThen unit is filled by code moving leading flat. So we don't map unit separately.\n\n- address_line1 -> properties.street\n- address_line2 -> ? line2 sometimes \"Redcliffe\", \"Congresbury\", \"Syston\", \"Filton\", \"Billesdon\", \"Clifton\", and line3 is town (Bristol/Leicester). So line2 is a locality/suburb. Town is line3. Street = line1. So line2 unmapped (no field for locality; town is line3). Hmm, but maybe line2+line3 joined as town? No—town only values Bristol/Leicester in line3. Line2 locality has no target field. Leave unmapped.\n\nActually careful: could address_line2 be part of town? The town field values distinct 2 in line3. Line2 has 29 distinct values like Redcliffe, Filton, Congresbury, Syston, Billesdon, Clifton — these are localities. Town = line3. Leave line2 unmapped.\n\n- address_postcode -> properties.postcode\n- type/style -> unmapped\n- letting_landlordId -> properties.landlord_id\n- letting_agentRole -> unmapped\n- epc_created -> properties.epc_valid_until with epc_issued_to_expiry\n- address_countryId -> unmapped\n- marketingMode -> unmapped\n\nShould I try_mapping for epc? It's straightforward, but date transform check... maybe use one try_mapping call to verify. Let's do it quickly with a few mappings.\n\nActually could also check id -> properties.alt_id? No second identifier. Only id.\n\nLet me do a try_mapping call.",
+        "tool_calls": [
+          {
+            "index": 0,
+            "id": "call_00_lUgtKs0RMdTSbluMzM6q8937",
+            "type": "function",
+            "function": {
+              "name": "try_mapping",
+              "arguments": "{\"mappings\": [{\"source_field\": \"epc_created\", \"target\": \"properties.epc_valid_until\", \"transform\": \"epc_issued_to_expiry\"}, {\"source_fields\": [\"address_buildingName\", \"address_buildingNumber\"], \"join\": \", \", \"target\": \"properties.building_no\", \"transform\": \"none\"}, {\"source_field\": \"id\", \"target\": \"properties.id\", \"transform\": \"none\"}, {\"source_field\": \"letting_landlordId\", \"target\": \"properties.landlord_id\", \"transform\": \"none\"}]}"
+            }
+          }
+        ]
+      },
+      "usage": {
+        "prompt_tokens": 7343,
+        "completion_tokens": 845,
+        "total_tokens": 8188,
+        "prompt_tokens_details": {
+          "cached_tokens": 7168
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 686
+        },
+        "prompt_cache_hit_tokens": 7168,
+        "prompt_cache_miss_tokens": 175
+      },
+      "seconds": 5.313,
+      "started": "2026-11-29T15:17:36.035Z",
+      "ended": "2026-11-29T15:17:41.349Z",
+      "tool_results": [
+        {
+          "name": "try_mapping",
+          "result": [
+            {
+              "source_field": "epc_created",
+              "target": "properties.epc_valid_until",
+              "transform": "epc_issued_to_expiry",
+              "converted": 120,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "address_buildingName + address_buildingNumber",
+              "target": "properties.building_no",
+              "transform": "none",
+              "converted": 120,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "id",
+              "target": "properties.id",
+              "transform": "none",
+              "converted": 120,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "letting_landlordId",
+              "target": "properties.landlord_id",
+              "transform": "none",
+              "converted": 120,
+              "failed": 0,
+              "examples_failed": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "request_messages": 4,
+      "response": {
+        "role": "assistant",
+        "content": "{\"file_kind\": \"properties\", \"mappings\": [{\"source_field\": \"id\", \"target\": \"properties.id\", \"transform\": \"none\", \"confidence\": 0.97}, {\"source_fields\": [\"address_buildingName\", \"address_buildingNumber\"], \"join\": \", \", \"target\": \"properties.building_no\", \"transform\": \"none\", \"confidence\": 0.9}, {\"source_field\": \"address_line1\", \"target\": \"properties.street\", \"transform\": \"none\", \"confidence\": 0.95}, {\"source_field\": \"address_line3\", \"target\": \"properties.town\", \"transform\": \"none\", \"confidence\": 0.93}, {\"source_field\": \"address_postcode\", \"target\": \"properties.postcode\", \"transform\": \"none\", \"confidence\": 0.97}, {\"source_field\": \"letting_landlordId\", \"target\": \"properties.landlord_id\", \"transform\": \"none\", \"confidence\": 0.95}, {\"source_field\": \"epc_created\", \"target\": \"properties.epc_valid_until\", \"transform\": \"epc_issued_to_expiry\", \"confidence\": 0.92}], \"split_by\": null, \"unmapped_fields\": [\"marketingMode\", \"address_line2\", \"address_line4\", \"address_countryId\", \"type\", \"style\", \"letting_agentRole\"]}",
+        "reasoning_content": "All good. Final answer."
+      },
+      "usage": {
+        "prompt_tokens": 8392,
+        "completion_tokens": 311,
+        "total_tokens": 8703,
+        "prompt_tokens_details": {
+          "cached_tokens": 8064
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 6
+        },
+        "prompt_cache_hit_tokens": 8064,
+        "prompt_cache_miss_tokens": 328
+      },
+      "seconds": 2.395,
+      "started": "2026-11-29T15:17:41.352Z",
+      "ended": "2026-11-29T15:17:43.746Z"
+    }
+  ],
+  "answer": {
+    "file_kind": "properties",
+    "mappings": [
+      {
+        "source_field": "id",
+        "target": "properties.id",
+        "transform": "none",
+        "confidence": 0.97
+      },
+      {
+        "source_fields": [
+          "address_buildingName",
+          "address_buildingNumber"
+        ],
+        "join": ", ",
+        "target": "properties.building_no",
+        "transform": "none",
+        "confidence": 0.9
+      },
+      {
+        "source_field": "address_line1",
+        "target": "properties.street",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "address_line3",
+        "target": "properties.town",
+        "transform": "none",
+        "confidence": 0.93
+      },
+      {
+        "source_field": "address_postcode",
+        "target": "properties.postcode",
+        "transform": "none",
+        "confidence": 0.97
+      },
+      {
+        "source_field": "letting_landlordId",
+        "target": "properties.landlord_id",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "epc_created",
+        "target": "properties.epc_valid_until",
+        "transform": "epc_issued_to_expiry",
+        "confidence": 0.92
+      }
+    ],
+    "split_by": null,
+    "unmapped_fields": [
+      "marketingMode",
+      "address_line2",
+      "address_line4",
+      "address_countryId",
+      "type",
+      "style",
+      "letting_agentRole"
+    ]
+  },
+  "usage": {
+    "steps": 2,
+    "prompt_tokens": 15735,
+    "completion_tokens": 1156,
+    "cost_nanos": 6107700,
+    "tool_calls": [
+      "try_mapping"
+    ],
+    "ok": true
+  }
+}

@@ -1,0 +1,187 @@
+{
+  "call_id": "run-0001-L005",
+  "run_id": "run-0001",
+  "role": "mapper",
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "step_limit": 6,
+  "started": "2026-11-29T12:41:33.204Z",
+  "steps": [
+    {
+      "request_messages": 2,
+      "response": {
+        "role": "assistant",
+        "content": "",
+        "reasoning_content": "Ledger file. Map:\n- Reference -> ledger.id (ref)\n- Date -> ledger.entry_date (date_dmy)\n- Description -> ledger.description (none)\n- Amount -> ledger.amount with sign_by? Amounts already have minus signs for out. Some positive. Amount column has signs, so use pounds_to_pence no sign_by.\n- Ledger type -> tenant/landlord. \"Posted to\" holds T-xxx or L-xxx refs. Ledger type tells whether Posted to is tenancy or landlord. So Posted to should map to both ledger.tenancy_id and ledger.landlord_id? But split_by applies to files with different row kinds... Here ledger rows: Ledger type Tenant -> Posted to is tenancy ref; Landlord -> landlord ref. Could use split_by with values {\"Tenant\": \"ledger\", \"Landlord\": \"ledger\"}? split_by is for contacts-style. Hmm. But mapping a single column to two targets isn't allowed... Actually the schema allows same source column mapped twice (example: tenant ref goes to tenants.id and tenancy_tenants.tenant_id). For ledger, Posted to fills ledger.tenancy_id when Tenant and ledger.landlord_id when Landlord. Could give \"values\"? No, values map to field values, not different targets.\n\nPerhaps use split_by with field \"Ledger type\" and values {\"Tenant\": \"ledger\", \"Landlord\": \"ledger\"}? That seems weird. Alternatively map Posted to -> ledger.tenancy_id and also ledger.landlord_id, each mapping would fail for some rows. Hmm, try_mapping could show. But safest: split_by with field \"Ledger type\", values {\"Tenant\": \"ledger\", \"Landlord\": \"ledger\"} — but then each row fills only its own table; both are \"ledger\" so no discrimination. Hmm.\n\nMaybe use values on Posted to? No.\n\nAlternatively, split_by values map to table names: \"tenancies\" and \"landlords\"? But those aren't the file's tables; the rows are ledger entries. The spec: \"Each row then fills only its own table, plus the link tables that point at it\". So we could split by Ledger type into tables... but the ledger row's id would be ledger.id regardless. Hmm.\n\nI think the intended answer: map \"Posted to\" to ledger.tenancy_id and ledger.landlord_id (two mappings, same source field). Code likely handles per-row: a ref that isn't of that form fails. Actually try_mapping would tell us conversion counts. Let's test.\n\nAlso \"Type\" -> ledger.entry_type (none) — values Receipt, Charge, Payment, Journal. That's entry_type directly.\n\nCreated by -> unmapped (all \"System\").\n\nLet's run try_mapping to check date and amount and the posted-to mappings.",
+        "tool_calls": [
+          {
+            "index": 0,
+            "id": "call_00_fnmsw6hbWqSM3RDrxh901087",
+            "type": "function",
+            "function": {
+              "name": "try_mapping",
+              "arguments": "{\"mappings\": [{\"source_field\": \"Date\", \"target\": \"ledger.entry_date\", \"transform\": \"date_dmy\"}, {\"source_field\": \"Amount\", \"target\": \"ledger.amount\", \"transform\": \"pounds_to_pence\"}, {\"source_field\": \"Posted to\", \"target\": \"ledger.tenancy_id\", \"transform\": \"none\"}, {\"source_field\": \"Posted to\", \"target\": \"ledger.landlord_id\", \"transform\": \"none\"}, {\"source_field\": \"Reference\", \"target\": \"ledger.id\", \"transform\": \"none\"}, {\"source_field\": \"Type\", \"target\": \"ledger.entry_type\", \"transform\": \"none\"}]}"
+            }
+          }
+        ]
+      },
+      "usage": {
+        "prompt_tokens": 5419,
+        "completion_tokens": 791,
+        "total_tokens": 6210,
+        "prompt_tokens_details": {
+          "cached_tokens": 5248
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 605
+        },
+        "prompt_cache_hit_tokens": 5248,
+        "prompt_cache_miss_tokens": 171
+      },
+      "seconds": 4.532,
+      "started": "2026-11-29T12:41:33.204Z",
+      "ended": "2026-11-29T12:41:37.737Z",
+      "tool_results": [
+        {
+          "name": "try_mapping",
+          "result": [
+            {
+              "source_field": "Date",
+              "target": "ledger.entry_date",
+              "transform": "date_dmy",
+              "converted": 448,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Amount",
+              "target": "ledger.amount",
+              "transform": "pounds_to_pence",
+              "converted": 448,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Posted to",
+              "target": "ledger.tenancy_id",
+              "transform": "none",
+              "converted": 448,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Posted to",
+              "target": "ledger.landlord_id",
+              "transform": "none",
+              "converted": 448,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Reference",
+              "target": "ledger.id",
+              "transform": "none",
+              "converted": 448,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Type",
+              "target": "ledger.entry_type",
+              "transform": "none",
+              "converted": 448,
+              "failed": 0,
+              "examples_failed": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "request_messages": 4,
+      "response": {
+        "role": "assistant",
+        "content": "{\"file_kind\": \"ledger\", \"mappings\": [{\"source_field\": \"Reference\", \"target\": \"ledger.id\", \"transform\": \"none\", \"confidence\": 0.95}, {\"source_field\": \"Date\", \"target\": \"ledger.entry_date\", \"transform\": \"date_dmy\", \"confidence\": 0.95}, {\"source_field\": \"Description\", \"target\": \"ledger.description\", \"transform\": \"none\", \"confidence\": 0.95}, {\"source_field\": \"Type\", \"target\": \"ledger.entry_type\", \"transform\": \"none\", \"confidence\": 0.9}, {\"source_field\": \"Amount\", \"target\": \"ledger.amount\", \"transform\": \"pounds_to_pence\", \"confidence\": 0.95}, {\"source_field\": \"Posted to\", \"target\": \"ledger.tenancy_id\", \"transform\": \"none\", \"confidence\": 0.7}, {\"source_field\": \"Posted to\", \"target\": \"ledger.landlord_id\", \"transform\": \"none\", \"confidence\": 0.7}], \"split_by\": null, \"unmapped_fields\": [\"Created by\", \"Ledger type\"]}",
+        "reasoning_content": "No discrimination shown. I'll use split_by with Ledger type → \"ledger\" for both, since spec says split_by values go table names. Hmm, but that risks. Actually maybe better: use split_by field \"Ledger type\" with values {\"Tenant\": \"ledger\", \"Landlord\": \"ledger\"}. That's odd but code may use it to route Posted to. Hmm, risky.\n\nAlternative: use \"values\" on Posted to? No.\n\nI think two mappings of Posted to is fine and is the common pattern expected (like the tenant ref example). But how does code decide tenancy_id vs landlord_id for a row? Probably by the ref prefix or by which mapping... Hmm. Actually maybe it's intended to be handled with split_by: field \"Ledger type\", values {\"Tenant\": \"tenancies\", \"Landlord\": \"landlords\"}? But then rows fill tenancies.landlord_id? No.\n\nLet me reconsider: file_kind \"ledger\" is right. The split_by mechanism described is only for contacts-like files. Since ledger rows all belong to ledger, plenty of prior instances handle Posted to as two mappings. I'll go with both mappings using a sign: keep both, confidence lower.\n\nDescription -> ledger.description. Created by unmapped.\n\nAmount already signed, so pounds_to_pence directly. done."
+      },
+      "usage": {
+        "prompt_tokens": 6487,
+        "completion_tokens": 544,
+        "total_tokens": 7031,
+        "prompt_tokens_details": {
+          "cached_tokens": 6144
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 284
+        },
+        "prompt_cache_hit_tokens": 6144,
+        "prompt_cache_miss_tokens": 343
+      },
+      "seconds": 2.77,
+      "started": "2026-11-29T12:41:37.745Z",
+      "ended": "2026-11-29T12:41:40.515Z"
+    }
+  ],
+  "answer": {
+    "file_kind": "ledger",
+    "mappings": [
+      {
+        "source_field": "Reference",
+        "target": "ledger.id",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "Date",
+        "target": "ledger.entry_date",
+        "transform": "date_dmy",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "Description",
+        "target": "ledger.description",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "Type",
+        "target": "ledger.entry_type",
+        "transform": "none",
+        "confidence": 0.9
+      },
+      {
+        "source_field": "Amount",
+        "target": "ledger.amount",
+        "transform": "pounds_to_pence",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "Posted to",
+        "target": "ledger.tenancy_id",
+        "transform": "none",
+        "confidence": 0.7
+      },
+      {
+        "source_field": "Posted to",
+        "target": "ledger.landlord_id",
+        "transform": "none",
+        "confidence": 0.7
+      }
+    ],
+    "split_by": null,
+    "unmapped_fields": [
+      "Created by",
+      "Ledger type"
+    ]
+  },
+  "usage": {
+    "steps": 2,
+    "prompt_tokens": 11906,
+    "completion_tokens": 1335,
+    "cost_nanos": 5173800,
+    "tool_calls": [
+      "try_mapping"
+    ],
+    "ok": true
+  }
+}

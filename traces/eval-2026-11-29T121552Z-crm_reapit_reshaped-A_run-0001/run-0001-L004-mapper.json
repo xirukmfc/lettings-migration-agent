@@ -1,0 +1,214 @@
+{
+  "call_id": "run-0001-L004",
+  "run_id": "run-0001",
+  "role": "mapper",
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "step_limit": 6,
+  "started": "2026-11-29T12:16:15.642Z",
+  "steps": [
+    {
+      "request_messages": 2,
+      "response": {
+        "role": "assistant",
+        "content": "",
+        "reasoning_content": "This is a ledger file. Map:\n- id → ledger.id\n- created → ledger.entry_date (date_iso)\n- tenancyId → ledger.tenancy_id\n- landlordId → ledger.landlord_id\n- entry_type → category or type? ledger.entry_type (text). Which column? \"category\" has values rent, landlordPayment, managementFee, deposit, depositRefund, depositTransferToScheme — that's the entry type. \"type\" has payment/invoice/openingBalancingCr/deposit/transfer. Hmm, one field only. category seems more descriptive as entry_type. Map category → ledger.entry_type. Leave type unmapped.\n- amount: netAmount or grossAmount? gross = net + tax, tax is 0 everywhere. Money direction: transactionType credit/debit, amounts positive. So map netAmount with sign_by transactionType. Or grossAmount. grossAmount is the gross amount; netAmount could differ. Since both identical here? distinct 131 both. With tax 0 they're equal. Which is the ledger amount? Probably grossAmount is the actual money moved. Hmm. For deposit opening balance credit 2025, net and gross equal. I'd pick netAmount... Actually ledger.amount = the money moved; typically gross amount including tax. But tax is 0. Let me check whether net != gross in some rows by trying. Let me use try_mapping with both to see conversion counts, that won't reveal difference.\n\nI'll map netAmount with sign_by, and leave grossAmount unmapped? But guideline: \"Money in and money out in two columns (paid in / paid out, credit / debit...)\": here one amount column plus direction column → sign_by. Fine.\n\nWhich is right? Consider that description says \"Payment to landlord\" debit. The ledger amount should be gross. Hmm, taxAmount is 0 always so irrelevant. I'll choose grossAmount... Let me think: many mappers pick netAmount as it's the primary. But \"grossAmount\" being equal is a distractor. I'll compute distinct counts are same (131). Let me just pick netAmount and leave grossAmount unmapped. Actually maybe better: use netAmount since it's listed before and is net; but the ledger amount of money moved is gross. With zero tax either works numerically. I'll pick netAmount for safety? Hmm.\n\nEither way, one must be unmapped. I'll map netAmount → ledger.amount with sign_by, and mark grossAmount unmapped. Also taxAmount unmapped, status unmapped, type unmapped.\n\nWait — status column \"posted\" could be... no target. Unmapped.\n\nLet me run try_mapping to verify money/dates.\n\nAlso sign_by: values credit/debit; negative: [\"debit\"], positive: [\"credit\"].\n\nAlso grossAmount has values like \"3802.5\" which pounds_to_pence handles.\n\nLet me try mapping.",
+        "tool_calls": [
+          {
+            "index": 0,
+            "id": "call_00_QYYudjokIa5IvuO3axbD0418",
+            "type": "function",
+            "function": {
+              "name": "try_mapping",
+              "arguments": "{\"mappings\": [{\"source_field\": \"id\", \"target\": \"ledger.id\", \"transform\": \"none\"}, {\"source_field\": \"created\", \"target\": \"ledger.entry_date\", \"transform\": \"date_iso\"}, {\"source_field\": \"tenancyId\", \"target\": \"ledger.tenancy_id\", \"transform\": \"none\"}, {\"source_field\": \"landlordId\", \"target\": \"ledger.landlord_id\", \"transform\": \"none\"}, {\"source_field\": \"category\", \"target\": \"ledger.entry_type\", \"transform\": \"none\"}, {\"source_field\": \"netAmount\", \"target\": \"ledger.amount\", \"transform\": \"pounds_to_pence\", \"sign_by\": {\"field\": \"transactionType\", \"negative\": [\"debit\"], \"positive\": [\"credit\"]}}, {\"source_field\": \"description\", \"target\": \"ledger.description\", \"transform\": \"none\"}, {\"source_field\": \"grossAmount\", \"target\": \"ledger.amount\", \"transform\": \"pounds_to_pence\"}]}"
+            }
+          }
+        ]
+      },
+      "usage": {
+        "prompt_tokens": 6251,
+        "completion_tokens": 879,
+        "total_tokens": 7130,
+        "prompt_tokens_details": {
+          "cached_tokens": 3200
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 616
+        },
+        "prompt_cache_hit_tokens": 3200,
+        "prompt_cache_miss_tokens": 3051
+      },
+      "seconds": 4.84,
+      "started": "2026-11-29T12:16:15.642Z",
+      "ended": "2026-11-29T12:16:20.482Z",
+      "tool_results": [
+        {
+          "name": "try_mapping",
+          "result": [
+            {
+              "source_field": "id",
+              "target": "ledger.id",
+              "transform": "none",
+              "converted": 671,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "created",
+              "target": "ledger.entry_date",
+              "transform": "date_iso",
+              "converted": 671,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "tenancyId",
+              "target": "ledger.tenancy_id",
+              "transform": "none",
+              "converted": 671,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "landlordId",
+              "target": "ledger.landlord_id",
+              "transform": "none",
+              "converted": 671,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "category",
+              "target": "ledger.entry_type",
+              "transform": "none",
+              "converted": 671,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "netAmount",
+              "target": "ledger.amount",
+              "transform": "pounds_to_pence",
+              "converted": 671,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "description",
+              "target": "ledger.description",
+              "transform": "none",
+              "converted": 671,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "grossAmount",
+              "target": "ledger.amount",
+              "transform": "pounds_to_pence",
+              "converted": 671,
+              "failed": 0,
+              "examples_failed": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "request_messages": 4,
+      "response": {
+        "role": "assistant",
+        "content": "{\"file_kind\": \"ledger\", \"mappings\": [{\"source_field\": \"id\", \"target\": \"ledger.id\", \"transform\": \"none\", \"confidence\": 0.97}, {\"source_field\": \"created\", \"target\": \"ledger.entry_date\", \"transform\": \"date_iso\", \"confidence\": 0.97}, {\"source_field\": \"tenancyId\", \"target\": \"ledger.tenancy_id\", \"transform\": \"none\", \"confidence\": 0.95}, {\"source_field\": \"landlordId\", \"target\": \"ledger.landlord_id\", \"transform\": \"none\", \"confidence\": 0.95}, {\"source_field\": \"category\", \"target\": \"ledger.entry_type\", \"transform\": \"none\", \"confidence\": 0.85}, {\"source_field\": \"description\", \"target\": \"ledger.description\", \"transform\": \"none\", \"confidence\": 0.95}, {\"source_field\": \"netAmount\", \"target\": \"ledger.amount\", \"transform\": \"pounds_to_pence\", \"sign_by\": {\"field\": \"transactionType\", \"negative\": [\"debit\"], \"positive\": [\"credit\"]}, \"confidence\": 0.85}], \"split_by\": null, \"unmapped_fields\": [\"type\", \"status\", \"taxAmount\", \"grossAmount\"]}",
+        "reasoning_content": "All convert. Choose netAmount mapping with sign_by (grossAmount unmapped since same fact, tax always 0 — actually gross could be considered the money moved; but only one mapping allowed per field). I'll pick netAmount as amount. Hmm, which one is better? The ledger records actual cash movement; grossAmount = netAmount + taxAmount(tax is 0). Given both equal, either. I'll go with netAmount... Actually let's consider intent of the file: they include both net and gross with tax zero — a distractor to test one-mapping-per-field rule. I'll map netAmount.\n\nFinal answer."
+      },
+      "usage": {
+        "prompt_tokens": 7499,
+        "completion_tokens": 426,
+        "total_tokens": 7925,
+        "prompt_tokens_details": {
+          "cached_tokens": 7040
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 132
+        },
+        "prompt_cache_hit_tokens": 7040,
+        "prompt_cache_miss_tokens": 459
+      },
+      "seconds": 2.735,
+      "started": "2026-11-29T12:16:20.498Z",
+      "ended": "2026-11-29T12:16:23.233Z"
+    }
+  ],
+  "answer": {
+    "file_kind": "ledger",
+    "mappings": [
+      {
+        "source_field": "id",
+        "target": "ledger.id",
+        "transform": "none",
+        "confidence": 0.97
+      },
+      {
+        "source_field": "created",
+        "target": "ledger.entry_date",
+        "transform": "date_iso",
+        "confidence": 0.97
+      },
+      {
+        "source_field": "tenancyId",
+        "target": "ledger.tenancy_id",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "landlordId",
+        "target": "ledger.landlord_id",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "category",
+        "target": "ledger.entry_type",
+        "transform": "none",
+        "confidence": 0.85
+      },
+      {
+        "source_field": "description",
+        "target": "ledger.description",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "netAmount",
+        "target": "ledger.amount",
+        "transform": "pounds_to_pence",
+        "sign_by": {
+          "field": "transactionType",
+          "negative": [
+            "debit"
+          ],
+          "positive": [
+            "credit"
+          ]
+        },
+        "confidence": 0.85
+      }
+    ],
+    "split_by": null,
+    "unmapped_fields": [
+      "type",
+      "status",
+      "taxAmount",
+      "grossAmount"
+    ]
+  },
+  "usage": {
+    "steps": 2,
+    "prompt_tokens": 13750,
+    "completion_tokens": 1305,
+    "cost_nanos": 5691000,
+    "tool_calls": [
+      "try_mapping"
+    ],
+    "ok": true
+  }
+}

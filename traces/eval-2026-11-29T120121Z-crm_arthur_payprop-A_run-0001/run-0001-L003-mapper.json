@@ -1,0 +1,99 @@
+{
+  "call_id": "run-0001-L003",
+  "run_id": "run-0001",
+  "role": "mapper",
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "step_limit": 6,
+  "started": "2026-11-29T12:01:30.955Z",
+  "steps": [
+    {
+      "request_messages": 2,
+      "response": {
+        "role": "assistant",
+        "content": "{\"file_kind\": \"properties\", \"mappings\": [{\"source_field\": \"id\", \"target\": \"properties.id\", \"transform\": \"none\", \"confidence\": 0.97}, {\"source_field\": \"unit_ref\", \"target\": \"properties.unit\", \"transform\": \"none\", \"confidence\": 0.92}, {\"source_field\": \"address_line_1\", \"target\": \"properties.building_no\", \"transform\": \"none\", \"confidence\": 0.72}, {\"source_field\": \"address_line_2\", \"target\": \"properties.street\", \"transform\": \"none\", \"confidence\": 0.88}, {\"source_field\": \"city\", \"target\": \"properties.town\", \"transform\": \"none\", \"confidence\": 0.85}, {\"source_field\": \"postcode\", \"target\": \"properties.postcode\", \"transform\": \"none\", \"confidence\": 0.97}, {\"source_field\": \"owner_id\", \"target\": \"properties.landlord_id\", \"transform\": \"none\", \"confidence\": 0.95}], \"split_by\": null, \"unmapped_fields\": [\"property_id\", \"unit_type\", \"area\", \"county\", \"owner_full_name\", \"unit_status\"]}",
+        "reasoning_content": "We need map properties file. Headers: id -> properties.id. property_id: distinct 93 vs 120 rows — this is a building/property reference, not the unit's own id. Hmm. The file is units (id = P-xxx, unit_ref, unit_type). The target properties table has id, landlord_id, unit, building_no, street, town, postcode, uprn, epc_valid_until.\n\nproperty_id references a building (B-xxxx) shared across flats. Target has no building field. properties.id should be the record's own ref in this file: \"id\". property_id can't map to anything (no field for building ref). So unmapped.\n\nunit_ref -> properties.unit.\naddress_line_1: sometimes \"7\", \"24\", \"Raphael Court\", \"The Maltings, 12\", \"Brookfield House\". Hmm. properties.building_no and street. address_line_1 mixes building number and building name. address_line_2 is the street (\"Somerset Street\", \"Cathedral Walk\", \"Victoria Square\").\n\nOptions: building_no <- address_line_1? Not consistently a number. street <- address_line_2. Let's think: address_line_1 contains building number or building name; address_line_2 is street name. Actually properties.building_no and properties.street. Best mapping: building_no <- address_line_1? But \"Raphael Court\" is a building name, not number. Alternatively join address_line_1 into street? Hmm.\n\nThe instructions: \"a column that has a field of its own (a building number, a street) is mapped there, not joined into another.\"\n\nGiven the schema needs building_no and street. address_line_2 is consistently a street (\"Somerset Street\", \"Cathedral Walk\", \"Stonewell Grove\", \"Uppingham Road\"). So street <- address_line_2, building_no <- address_line_1. That fits reasonably — building_no holds building number or name (\"The Maltings, 12\", \"Church House\"). I'd map address_line_1 -> properties.building_no, address_line_2 -> properties.street.\n\narea -> town? Or city -> town? city is Bristol/Leicester — that's more like a town/city. area is a locality (Redcliffe, Filton, Congresbury) — could be town? Hmm. properties.town — city values are Bristol/Leicester, better fit for town. But area filled 57 and varies; area could be post town for villages (Congresbury, Syston, Billesdon, Filton). city = Bristol/Leicester is the postal city. I'd map city -> properties.town and leave area unmapped. Only one field for town; rule says map only the one that holds exactly that field. city holds city name → town. area is a sub-locality, no field. Leave area unmapped (or map area -> town? no).\n\nHmm, but for properties in Congresbury, the town would be Congresbury not Bristol. Still, city column is the town-level field. I'll map city -> town, unmapped area.\n\nowner_id -> properties.landlord_id. owner_full_name -> unmapped (landlord name, landlords have their own file). unit_status -> unmapped (no property status field). unit_type -> unmapped? No field for unit type. county empty -> unmapped. postcode -> properties.postcode.\n\nfile_kind: properties.\n\nLet me quickly verify with try_mapping? Not necessary for text. But maybe check area/town. I'll just answer. Let me do a try_mapping to be safe? Small cost. I'll skip; transforms all none.\n\nActually consider whether property_id could be properties.id and id be... no, id is unique 120 = own ref. property_id is building ref, no target field. Unmapped.\n\nConfidence values."
+      },
+      "usage": {
+        "prompt_tokens": 6051,
+        "completion_tokens": 1084,
+        "total_tokens": 7135,
+        "prompt_tokens_details": {
+          "cached_tokens": 5888
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 818
+        },
+        "prompt_cache_hit_tokens": 5888,
+        "prompt_cache_miss_tokens": 163
+      },
+      "seconds": 6.254,
+      "started": "2026-11-29T12:01:30.955Z",
+      "ended": "2026-11-29T12:01:37.209Z"
+    }
+  ],
+  "answer": {
+    "file_kind": "properties",
+    "mappings": [
+      {
+        "source_field": "id",
+        "target": "properties.id",
+        "transform": "none",
+        "confidence": 0.97
+      },
+      {
+        "source_field": "unit_ref",
+        "target": "properties.unit",
+        "transform": "none",
+        "confidence": 0.92
+      },
+      {
+        "source_field": "address_line_1",
+        "target": "properties.building_no",
+        "transform": "none",
+        "confidence": 0.72
+      },
+      {
+        "source_field": "address_line_2",
+        "target": "properties.street",
+        "transform": "none",
+        "confidence": 0.88
+      },
+      {
+        "source_field": "city",
+        "target": "properties.town",
+        "transform": "none",
+        "confidence": 0.85
+      },
+      {
+        "source_field": "postcode",
+        "target": "properties.postcode",
+        "transform": "none",
+        "confidence": 0.97
+      },
+      {
+        "source_field": "owner_id",
+        "target": "properties.landlord_id",
+        "transform": "none",
+        "confidence": 0.95
+      }
+    ],
+    "split_by": null,
+    "unmapped_fields": [
+      "property_id",
+      "unit_type",
+      "area",
+      "county",
+      "owner_full_name",
+      "unit_status"
+    ]
+  },
+  "usage": {
+    "steps": 1,
+    "prompt_tokens": 6051,
+    "completion_tokens": 1084,
+    "cost_nanos": 3116100,
+    "tool_calls": [],
+    "ok": true
+  }
+}

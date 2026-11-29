@@ -1,0 +1,181 @@
+{
+  "call_id": "run-0001-L001",
+  "run_id": "run-0001",
+  "role": "mapper",
+  "provider": "deepseek",
+  "model": "deepseek-v4-pro",
+  "step_limit": 6,
+  "started": "2026-11-29T12:00:02.749Z",
+  "steps": [
+    {
+      "request_messages": 2,
+      "response": {
+        "role": "assistant",
+        "content": "",
+        "reasoning_content": "We need answer JSON. Need analyze file. It's ledger transactions. Columns: TransactionOID (ref id), TransactionAuthorisedDate (date), TransactionAmount (signed pounds? Some negative), TransactionPerson, TransactionProperty, TenancyOID, LandlordOID, Description.\n\nNeed map to target schema. file_kind likely ledger. Main table ledger. Columns:\n- TransactionOID -> ledger.id ref none\n- TransactionAuthorisedDate -> ledger.entry_date date_iso (ISO with time drop)\n- TransactionAmount -> ledger.amount pence. Amounts signed already: positive and negative values. Use pounds_to_pence no sign_by. But includes \"-97.5\" and \"-1170\", \"-7956\"; positive \"2025\" etc. So transform pounds_to_pence.\n- TransactionPerson -> ? ledger? schema has ledger.landlord_id and tenancy_id, no person name. Could be description? Not a target. Maybe TransactionPerson is the tenant or landlord name. But ledger has no person field. Leave unmapped? Possibly TransactionPerson could map to? No ledger.person. Could be landlord full_name? But that would be landlords table, but file_kind ledger and data already has LandlordOID. Don't create landlord record from transaction file; map ref to link. TransactionPerson unmapped.\n- TransactionProperty -> property address. Ledger no property address. unmapped.\n- TenancyOID -> ledger.tenancy_id ref none (but empty rows have no tenancy, e.g. payments to landlord). Map to ledger.tenancy_id, transform none. But empty cells? mappings can have empty? Need map. TenancyOID filled 737, empty 605. Those rows are landlord payments/management fees. So ledger.tenancy_id empty for them. Fine.\n- LandlordOID -> ledger.landlord_id ref none.\n- Description -> ledger.description text none.\n\nNeed check if TransactionAmount may have commas? distinct values not shown. Use try_mapping for dates/money. We have profile enough but tool available. Need maybe call try_mapping to verify conversion. We have at most 6 steps. Should call try_mapping. But we can answer directly maybe. Need ensure date transform: TransactionAuthorisedDate values are ISO \"2026-05-01T00:00:00\", need date_iso. try mapping. Amounts: pounds_to_pence on values with negatives and decimals. Need see if any with commas? Profile doesn't show. Could try. Let's call try_mapping with mappings.\n\nNeed be careful: file_kind \"ledger\". There is no split_by. Unmapped_fields: TransactionPerson, TransactionProperty.\n\nBut wait: schema notes: A row may hold second kind of record beside first. Here ledger rows include deposit held b/f and rent and payment to landlord, management fee. Could TransactionAmount with description \"Deposit held b/f\" be deposit? Hmm target has deposits table. The file seems ledger transaction entries (TransactionOID E-0001...). Description includes \"Deposit held b/f\", but amount 2025 etc. Is this a ledger file, not deposits. The schema has deposits table with deposits.id, tenancy_id, amount, scheme, registration_no, held_by. This file is transactions with deposit held b/f and rent. file_kind ledger. Map to ledger. TransactionAmount could be positive or negative. The deposit held b/f are positive amounts and probably are opening balances? Not deposit table necessarily. But target includes ledger and deposits. file_kind ledger. Good.\n\nCould also map TransactionProperty? no ledger field. TransactionPerson? no ledger field. Description to ledger.description yes.\n\nNeed confidence. Let's call try_mapping for date and amount.",
+        "tool_calls": [
+          {
+            "index": 0,
+            "id": "call_00_ic7muHb7OB4DXQc2QQQE1182",
+            "type": "function",
+            "function": {
+              "name": "try_mapping",
+              "arguments": "{\"mappings\": [{\"source_field\": \"TransactionOID\", \"target\": \"ledger.id\", \"transform\": \"none\", \"confidence\": 0.99}, {\"source_field\": \"TransactionAuthorisedDate\", \"target\": \"ledger.entry_date\", \"transform\": \"date_iso\", \"confidence\": 0.99}, {\"source_field\": \"TransactionAmount\", \"target\": \"ledger.amount\", \"transform\": \"pounds_to_pence\", \"confidence\": 0.99}, {\"source_field\": \"TenancyOID\", \"target\": \"ledger.tenancy_id\", \"transform\": \"none\", \"confidence\": 0.95}, {\"source_field\": \"LandlordOID\", \"target\": \"ledger.landlord_id\", \"transform\": \"none\", \"confidence\": 0.99}, {\"source_field\": \"Description\", \"target\": \"ledger.description\", \"transform\": \"none\", \"confidence\": 0.99}]}"
+            }
+          }
+        ]
+      },
+      "usage": {
+        "prompt_tokens": 5770,
+        "completion_tokens": 1026,
+        "total_tokens": 6796,
+        "prompt_tokens_details": {
+          "cached_tokens": 5760
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 779
+        },
+        "prompt_cache_hit_tokens": 5760,
+        "prompt_cache_miss_tokens": 10
+      },
+      "seconds": 24.577,
+      "started": "2026-11-29T12:00:02.749Z",
+      "ended": "2026-11-29T12:00:27.326Z",
+      "tool_results": [
+        {
+          "name": "try_mapping",
+          "result": [
+            {
+              "source_field": "TransactionOID",
+              "target": "ledger.id",
+              "transform": "none",
+              "converted": 1342,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "TransactionAuthorisedDate",
+              "target": "ledger.entry_date",
+              "transform": "date_iso",
+              "converted": 1342,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "TransactionAmount",
+              "target": "ledger.amount",
+              "transform": "pounds_to_pence",
+              "converted": 1342,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "TenancyOID",
+              "target": "ledger.tenancy_id",
+              "transform": "none",
+              "converted": 1342,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "LandlordOID",
+              "target": "ledger.landlord_id",
+              "transform": "none",
+              "converted": 1342,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Description",
+              "target": "ledger.description",
+              "transform": "none",
+              "converted": 1342,
+              "failed": 0,
+              "examples_failed": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "request_messages": 4,
+      "response": {
+        "role": "assistant",
+        "content": "{\n  \"file_kind\": \"ledger\",\n  \"mappings\": [\n    {\n      \"source_field\": \"TransactionOID\",\n      \"target\": \"ledger.id\",\n      \"transform\": \"none\",\n      \"confidence\": 0.99\n    },\n    {\n      \"source_field\": \"TransactionAuthorisedDate\",\n      \"target\": \"ledger.entry_date\",\n      \"transform\": \"date_iso\",\n      \"confidence\": 0.99\n    },\n    {\n      \"source_field\": \"TransactionAmount\",\n      \"target\": \"ledger.amount\",\n      \"transform\": \"pounds_to_pence\",\n      \"confidence\": 0.99\n    },\n    {\n      \"source_field\": \"TenancyOID\",\n      \"target\": \"ledger.tenancy_id\",\n      \"transform\": \"none\",\n      \"confidence\": 0.95\n    },\n    {\n      \"source_field\": \"LandlordOID\",\n      \"target\": \"ledger.landlord_id\",\n      \"transform\": \"none\",\n      \"confidence\": 0.99\n    },\n    {\n      \"source_field\": \"Description\",\n      \"target\": \"ledger.description\",\n      \"transform\": \"none\",\n      \"confidence\": 0.99\n    }\n  ],\n  \"split_by\": null,\n  \"unmapped_fields\": [\n    \"TransactionPerson\",\n    \"TransactionProperty\"\n  ]\n}",
+        "reasoning_content": ""
+      },
+      "usage": {
+        "prompt_tokens": 7087,
+        "completion_tokens": 297,
+        "total_tokens": 7384,
+        "prompt_tokens_details": {
+          "cached_tokens": 6784
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "prompt_cache_hit_tokens": 6784,
+        "prompt_cache_miss_tokens": 303
+      },
+      "seconds": 13.618,
+      "started": "2026-11-29T12:00:27.346Z",
+      "ended": "2026-11-29T12:00:40.964Z"
+    }
+  ],
+  "answer": {
+    "file_kind": "ledger",
+    "mappings": [
+      {
+        "source_field": "TransactionOID",
+        "target": "ledger.id",
+        "transform": "none",
+        "confidence": 0.99
+      },
+      {
+        "source_field": "TransactionAuthorisedDate",
+        "target": "ledger.entry_date",
+        "transform": "date_iso",
+        "confidence": 0.99
+      },
+      {
+        "source_field": "TransactionAmount",
+        "target": "ledger.amount",
+        "transform": "pounds_to_pence",
+        "confidence": 0.99
+      },
+      {
+        "source_field": "TenancyOID",
+        "target": "ledger.tenancy_id",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "LandlordOID",
+        "target": "ledger.landlord_id",
+        "transform": "none",
+        "confidence": 0.99
+      },
+      {
+        "source_field": "Description",
+        "target": "ledger.description",
+        "transform": "none",
+        "confidence": 0.99
+      }
+    ],
+    "split_by": null,
+    "unmapped_fields": [
+      "TransactionPerson",
+      "TransactionProperty"
+    ]
+  },
+  "usage": {
+    "steps": 2,
+    "prompt_tokens": 12857,
+    "completion_tokens": 1323,
+    "cost_nanos": 0,
+    "tool_calls": [
+      "try_mapping"
+    ],
+    "ok": true
+  }
+}

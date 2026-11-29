@@ -1,0 +1,99 @@
+{
+  "call_id": "run-0001-L003",
+  "run_id": "run-0001",
+  "role": "mapper",
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "step_limit": 6,
+  "started": "2026-11-29T12:06:16.520Z",
+  "steps": [
+    {
+      "request_messages": 2,
+      "response": {
+        "role": "assistant",
+        "content": "{\"file_kind\": \"properties\", \"mappings\": [{\"source_field\": \"id\", \"target\": \"properties.id\", \"transform\": \"none\", \"confidence\": 0.95}, {\"source_field\": \"unit_ref\", \"target\": \"properties.unit\", \"transform\": \"none\", \"confidence\": 0.9}, {\"source_field\": \"address_line_1\", \"target\": \"properties.building_no\", \"transform\": \"none\", \"confidence\": 0.75}, {\"source_field\": \"address_line_2\", \"target\": \"properties.street\", \"transform\": \"none\", \"confidence\": 0.9}, {\"source_field\": \"city\", \"target\": \"properties.town\", \"transform\": \"none\", \"confidence\": 0.9}, {\"source_field\": \"postcode\", \"target\": \"properties.postcode\", \"transform\": \"none\", \"confidence\": 0.95}, {\"source_field\": \"owner_id\", \"target\": \"properties.landlord_id\", \"transform\": \"none\", \"confidence\": 0.9}], \"split_by\": null, \"unmapped_fields\": [\"property_id\", \"unit_type\", \"area\", \"county\", \"owner_full_name\", \"unit_status\"]}",
+        "reasoning_content": "This is a properties file. Columns:\n\n- id -> properties.id\n- property_id -> building ref? It's a building/property reference that repeats (93 distinct over 120 rows, same address building shares property_id). Hmm. properties.id is the record's own reference in this file (id). property_id points to a building... Target schema has no building table. properties.building_no exists — but that's a building number, not a ref.\n\nHmm, property_id like \"B-F75ED2\" - building reference. Rows with the same property_id have same address (Church House, Church Road). This is a building-level ref. No target field for it. Leave unmapped? Or could be properties.building_no? No — building_no is a number like \"24\". So property_id unmapped.\n\n- unit_ref -> properties.unit (\"Flat 29\") — yes, unit identifier.\n- unit_type -> unmapped (Flat/House — no field).\n- address_line_1: contains either building name (\"Raphael Court\") or a number (\"7\", \"24\", \"29\"). Hmm. Schema: properties.building_no (text), properties.street (text), properties.unit.\n\nAddress line 1 values: \"Raphael Court\", \"Waverley House\", \"7\", \"The Robinson Building\", \"24\", \"2\", \"Church House\", \"The Maltings, 12\", \"29\", \"31\", \"Allen House\", \"Avondale Court\", \"2\", \"The General\", \"Brookfield House\", \"Archfield Court\", \"Lawford Mews, 28\", \"Church House\", \"THE CLOISTERS, 22\", \"53\".\n\nHmm, so address_line_1 is building_no or building name. address_line_2 is street.\n\nHmm, how to map? Options:\n- building_no <- address_line_1? But values like \"Raphael Court\" are not numbers.\n- street <- address_line_2 (all streets). Yes.\n- building_no <- address_line_1. That's the natural mapping: building number/name.\n\nWait, but also `area` could feed town? city has 2 values Bristol/Leicester -> town. area -> unmapped? Could be... no field. Actually area is a suburb (Redcliffe, Filton, Clifton, Syston). properties has unit, building_no, street, town, postcode. No area field. So area unmapped.\n\n- address_line_1 -> properties.building_no (text) - yes, since it holds building numbers or building names.\n- address_line_2 -> properties.street\n- city -> properties.town\n- postcode -> properties.postcode\n- county -> unmapped (all empty)\n- owner_id -> properties.landlord_id\n- owner_full_name -> unmapped (landlords has its own file presumably)\n- unit_status -> all \"Let\" — no status field in properties. Unmapped.\n\nHmm, but should address_line_1 + address_line_2 be joined into street? No, the guidance says a column with a field of its own (a building number, a street) is mapped there. So building_no <- address_line_1, street <- address_line_2.\n\nActually wait, \"The Maltings, 12\" and \"Lawford Mews, 28\", \"THE CLOISTERS, 22\" — building name plus number. Fine as building_no text.\n\nDo dates/money exist? No. So no try_mapping needed really. Let me just answer.\n\nConfidences: id 0.95, unit_ref 0.85, address_line_1 building_no 0.75, address_line_2 street 0.9, city town 0.9, postcode 0.95, owner_id landlord_id 0.9."
+      },
+      "usage": {
+        "prompt_tokens": 6051,
+        "completion_tokens": 1070,
+        "total_tokens": 7121,
+        "prompt_tokens_details": {
+          "cached_tokens": 5888
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 804
+        },
+        "prompt_cache_hit_tokens": 5888,
+        "prompt_cache_miss_tokens": 163
+      },
+      "seconds": 5.59,
+      "started": "2026-11-29T12:06:16.520Z",
+      "ended": "2026-11-29T12:06:22.110Z"
+    }
+  ],
+  "answer": {
+    "file_kind": "properties",
+    "mappings": [
+      {
+        "source_field": "id",
+        "target": "properties.id",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "unit_ref",
+        "target": "properties.unit",
+        "transform": "none",
+        "confidence": 0.9
+      },
+      {
+        "source_field": "address_line_1",
+        "target": "properties.building_no",
+        "transform": "none",
+        "confidence": 0.75
+      },
+      {
+        "source_field": "address_line_2",
+        "target": "properties.street",
+        "transform": "none",
+        "confidence": 0.9
+      },
+      {
+        "source_field": "city",
+        "target": "properties.town",
+        "transform": "none",
+        "confidence": 0.9
+      },
+      {
+        "source_field": "postcode",
+        "target": "properties.postcode",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "owner_id",
+        "target": "properties.landlord_id",
+        "transform": "none",
+        "confidence": 0.9
+      }
+    ],
+    "split_by": null,
+    "unmapped_fields": [
+      "property_id",
+      "unit_type",
+      "area",
+      "county",
+      "owner_full_name",
+      "unit_status"
+    ]
+  },
+  "usage": {
+    "steps": 1,
+    "prompt_tokens": 6051,
+    "completion_tokens": 1070,
+    "cost_nanos": 3099300,
+    "tool_calls": [],
+    "ok": true
+  }
+}

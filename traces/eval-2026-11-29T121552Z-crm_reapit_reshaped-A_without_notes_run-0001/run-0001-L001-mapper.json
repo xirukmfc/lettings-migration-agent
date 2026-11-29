@@ -1,0 +1,206 @@
+{
+  "call_id": "run-0001-L001",
+  "run_id": "run-0001",
+  "role": "mapper",
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "step_limit": 6,
+  "started": "2026-11-29T12:20:48.956Z",
+  "steps": [
+    {
+      "request_messages": 2,
+      "response": {
+        "role": "assistant",
+        "content": "",
+        "reasoning_content": "We have a ledger file. Map:\n- id -> ledger.id\n- created -> ledger.entry_date, date_iso\n- tenancyId -> ledger.tenancy_id\n- landlordId -> ledger.landlord_id\n- grossAmount -> ledger.amount with sign_by transactionType: negative debit, positive credit. Amounts positive (no minus signs presumably). Let's check netAmount: distinct 127, same as gross. taxAmount 0 always. Hmm, amount: gross or net? grossAmount vs netAmount. tax is 0 so they're the same. Which is the \"amount\"? Probably grossAmount. But then netAmount unmapped. Or netAmount as amount. Since taxAmount is 0 for all rows, they're identical. I'll map grossAmount to ledger.amount with sign_by, and leave netAmount unmapped.\n\nActually careful: if both mapped to same field, that violates \"each target field is filled by at most one mapping\". So pick grossAmount.\n\n- description -> ledger.description\n- entry_type -> ... ledger.entry_type (text). Options: category, type, transactionType. entry_type likely \"rent\", \"landlordPayment\" — the category. Or \"payment\"/\"invoice\". Hmm. category has 6 values: rent, landlordPayment, managementFee, deposit,... That looks like entry_type. type has payment/invoice/deposit/transfer — also a kind. I'd map category -> ledger.entry_type, and transactionType used for sign. type -> unmapped? Could map type to entry_type too but only one.\n\nHmm, which is more \"entry type\"? The ledger entry_type would likely be \"rent\", \"deposit\", \"managementFee\". I'll use category.\n\nThen unmapped: taxAmount, status, type, netAmount.\n\nWait, status \"posted\" single value — could map to nothing. Yes unmapped.\n\nSign_by: field transactionType, negative [\"debit\"], positive [\"credit\"].\n\nLet's verify with try_mapping.\n\nAlso entry_date from created ISO datetime -> date_iso.\n\nLet me run try_mapping to verify date_iso and sign_by.",
+        "tool_calls": [
+          {
+            "index": 0,
+            "id": "call_00_w16plaJ5401Z43wvWJKY0354",
+            "type": "function",
+            "function": {
+              "name": "try_mapping",
+              "arguments": "{\"mappings\": [{\"source_field\": \"id\", \"target\": \"ledger.id\", \"transform\": \"none\"}, {\"source_field\": \"created\", \"target\": \"ledger.entry_date\", \"transform\": \"date_iso\"}, {\"source_field\": \"tenancyId\", \"target\": \"ledger.tenancy_id\", \"transform\": \"none\"}, {\"source_field\": \"landlordId\", \"target\": \"ledger.landlord_id\", \"transform\": \"none\"}, {\"source_field\": \"grossAmount\", \"target\": \"ledger.amount\", \"transform\": \"pounds_to_pence\", \"sign_by\": {\"field\": \"transactionType\", \"negative\": [\"debit\"], \"positive\": [\"credit\"]}}, {\"source_field\": \"category\", \"target\": \"ledger.entry_type\", \"transform\": \"none\"}, {\"source_field\": \"description\", \"target\": \"ledger.description\", \"transform\": \"none\"}]}"
+            }
+          }
+        ]
+      },
+      "usage": {
+        "prompt_tokens": 6240,
+        "completion_tokens": 681,
+        "total_tokens": 6921,
+        "prompt_tokens_details": {
+          "cached_tokens": 6016
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 445
+        },
+        "prompt_cache_hit_tokens": 6016,
+        "prompt_cache_miss_tokens": 224
+      },
+      "seconds": 3.252,
+      "started": "2026-11-29T12:20:48.956Z",
+      "ended": "2026-11-29T12:20:52.209Z",
+      "tool_results": [
+        {
+          "name": "try_mapping",
+          "result": [
+            {
+              "source_field": "id",
+              "target": "ledger.id",
+              "transform": "none",
+              "converted": 671,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "created",
+              "target": "ledger.entry_date",
+              "transform": "date_iso",
+              "converted": 671,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "tenancyId",
+              "target": "ledger.tenancy_id",
+              "transform": "none",
+              "converted": 671,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "landlordId",
+              "target": "ledger.landlord_id",
+              "transform": "none",
+              "converted": 671,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "grossAmount",
+              "target": "ledger.amount",
+              "transform": "pounds_to_pence",
+              "converted": 671,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "category",
+              "target": "ledger.entry_type",
+              "transform": "none",
+              "converted": 671,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "description",
+              "target": "ledger.description",
+              "transform": "none",
+              "converted": 671,
+              "failed": 0,
+              "examples_failed": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "request_messages": 4,
+      "response": {
+        "role": "assistant",
+        "content": "{\"file_kind\": \"ledger\", \"mappings\": [{\"source_field\": \"id\", \"target\": \"ledger.id\", \"transform\": \"none\", \"confidence\": 0.97}, {\"source_field\": \"created\", \"target\": \"ledger.entry_date\", \"transform\": \"date_iso\", \"confidence\": 0.97}, {\"source_field\": \"tenancyId\", \"target\": \"ledger.tenancy_id\", \"transform\": \"none\", \"confidence\": 0.95}, {\"source_field\": \"landlordId\", \"target\": \"ledger.landlord_id\", \"transform\": \"none\", \"confidence\": 0.95}, {\"source_field\": \"grossAmount\", \"target\": \"ledger.amount\", \"transform\": \"pounds_to_pence\", \"sign_by\": {\"field\": \"transactionType\", \"negative\": [\"debit\"], \"positive\": [\"credit\"]}, \"confidence\": 0.9}, {\"source_field\": \"category\", \"target\": \"ledger.entry_type\", \"transform\": \"none\", \"confidence\": 0.85}, {\"source_field\": \"description\", \"target\": \"ledger.description\", \"transform\": \"none\", \"confidence\": 0.95}], \"split_by\": null, \"unmapped_fields\": [\"taxAmount\", \"status\", \"type\", \"netAmount\"]}",
+        "reasoning_content": "All conversions fine. Answer."
+      },
+      "usage": {
+        "prompt_tokens": 7243,
+        "completion_tokens": 300,
+        "total_tokens": 7543,
+        "prompt_tokens_details": {
+          "cached_tokens": 6912
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 6
+        },
+        "prompt_cache_hit_tokens": 6912,
+        "prompt_cache_miss_tokens": 331
+      },
+      "seconds": 1.949,
+      "started": "2026-11-29T12:20:52.224Z",
+      "ended": "2026-11-29T12:20:54.173Z"
+    }
+  ],
+  "answer": {
+    "file_kind": "ledger",
+    "mappings": [
+      {
+        "source_field": "id",
+        "target": "ledger.id",
+        "transform": "none",
+        "confidence": 0.97
+      },
+      {
+        "source_field": "created",
+        "target": "ledger.entry_date",
+        "transform": "date_iso",
+        "confidence": 0.97
+      },
+      {
+        "source_field": "tenancyId",
+        "target": "ledger.tenancy_id",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "landlordId",
+        "target": "ledger.landlord_id",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "grossAmount",
+        "target": "ledger.amount",
+        "transform": "pounds_to_pence",
+        "sign_by": {
+          "field": "transactionType",
+          "negative": [
+            "debit"
+          ],
+          "positive": [
+            "credit"
+          ]
+        },
+        "confidence": 0.9
+      },
+      {
+        "source_field": "category",
+        "target": "ledger.entry_type",
+        "transform": "none",
+        "confidence": 0.85
+      },
+      {
+        "source_field": "description",
+        "target": "ledger.description",
+        "transform": "none",
+        "confidence": 0.95
+      }
+    ],
+    "split_by": null,
+    "unmapped_fields": [
+      "taxAmount",
+      "status",
+      "type",
+      "netAmount"
+    ]
+  },
+  "usage": {
+    "steps": 2,
+    "prompt_tokens": 13483,
+    "completion_tokens": 981,
+    "cost_nanos": 5222100,
+    "tool_calls": [
+      "try_mapping"
+    ],
+    "ok": true
+  }
+}

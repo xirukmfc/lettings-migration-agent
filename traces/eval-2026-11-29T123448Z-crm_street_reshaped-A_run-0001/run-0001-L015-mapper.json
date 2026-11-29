@@ -1,0 +1,168 @@
+{
+  "call_id": "run-0001-L015",
+  "run_id": "run-0001",
+  "role": "mapper",
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "step_limit": 6,
+  "started": "2026-11-29T12:36:41.605Z",
+  "steps": [
+    {
+      "request_messages": 2,
+      "response": {
+        "role": "assistant",
+        "content": "",
+        "reasoning_content": "The \"Posted to\" column holds both landlord refs (L-xxx) and tenant refs (T-xxx). Split by \"Ledger type\": Tenant → tenant ref, Landlord → landlord ref. But ledger table only has tenancy_id and landlord_id. The T-xxx are tenant ids, not tenancy ids — that's why rejected. So maybe drop that mapping? But we need a link. Hmm.\n\nThe ledger schema has ledger.tenancy_id and ledger.landlord_id. The T-xxx values are tenant refs, not tenancy refs. So neither fits. So we can't map \"Posted to\" to either... unless we use split_by? But split_by is for different kinds of records; here the file_kind is ledger, and split_by could be used? The spec says split_by for a contacts file where rows are different kinds. Here the rows are all ledger rows, only the \"Posted to\" points to different entity types.\n\nOptions: leave \"Posted to\" unmapped. That's probably the right fix. But then ledger has no link. Hmm. Maybe the check code knows T-xxx doesn't match. Perhaps the intended answer: use split_by with field \"Ledger type\" values Tenant→? No, split_by maps to tables.\n\nMaybe leave \"Posted to\" unmapped. Also \"Amount\" — amounts already have signs (-1228.50), so pounds_to_pence is fine. Actually could sign_by: Type column (Receipt = in, Payment/Charge = out). But amounts already signed, so pounds_to_pence. But careful: positive amounts for Receipts, negative for Payment/Charge — consistent with sign. So pounds_to_pence works.\n\nLet me test mapping. Also \"Created by\" unmapped, \"Ledger type\" unmapped.\n\nWait — maybe the previous answer's file_kind ledger was accepted. Only the two Posted to mappings rejected. So keep the rest, drop Posted to to unmapped.\n\nLet me run try_mapping to verify date and amount convert.\n\nActually, could \"Posted to\" map to ledger.landlord_id only for Landlord rows via split_by? Not valid schema. I'll leave unmapped.\n\nLet me do try_mapping quickly.",
+        "tool_calls": [
+          {
+            "index": 0,
+            "id": "call_00_l5tMuYmrcceW7YWPsL4R6168",
+            "type": "function",
+            "function": {
+              "name": "try_mapping",
+              "arguments": "{\"mappings\": [{\"source_field\": \"Reference\", \"target\": \"ledger.id\", \"transform\": \"none\"}, {\"source_field\": \"Date\", \"target\": \"ledger.entry_date\", \"transform\": \"date_dmy\"}, {\"source_field\": \"Type\", \"target\": \"ledger.entry_type\", \"transform\": \"none\"}, {\"source_field\": \"Amount\", \"target\": \"ledger.amount\", \"transform\": \"pounds_to_pence\"}, {\"source_field\": \"Description\", \"target\": \"ledger.description\", \"transform\": \"none\"}]}"
+            }
+          }
+        ]
+      },
+      "usage": {
+        "prompt_tokens": 5909,
+        "completion_tokens": 623,
+        "total_tokens": 6532,
+        "prompt_tokens_details": {
+          "cached_tokens": 5376
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 466
+        },
+        "prompt_cache_hit_tokens": 5376,
+        "prompt_cache_miss_tokens": 533
+      },
+      "seconds": 4.396,
+      "started": "2026-11-29T12:36:41.605Z",
+      "ended": "2026-11-29T12:36:46.002Z",
+      "tool_results": [
+        {
+          "name": "try_mapping",
+          "result": [
+            {
+              "source_field": "Reference",
+              "target": "ledger.id",
+              "transform": "none",
+              "converted": 448,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Date",
+              "target": "ledger.entry_date",
+              "transform": "date_dmy",
+              "converted": 448,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Type",
+              "target": "ledger.entry_type",
+              "transform": "none",
+              "converted": 448,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Amount",
+              "target": "ledger.amount",
+              "transform": "pounds_to_pence",
+              "converted": 448,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Description",
+              "target": "ledger.description",
+              "transform": "none",
+              "converted": 448,
+              "failed": 0,
+              "examples_failed": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "request_messages": 4,
+      "response": {
+        "role": "assistant",
+        "content": "{\"file_kind\": \"ledger\", \"mappings\": [{\"source_field\": \"Reference\", \"target\": \"ledger.id\", \"transform\": \"none\", \"confidence\": 0.95}, {\"source_field\": \"Date\", \"target\": \"ledger.entry_date\", \"transform\": \"date_dmy\", \"confidence\": 0.95}, {\"source_field\": \"Type\", \"target\": \"ledger.entry_type\", \"transform\": \"none\", \"confidence\": 0.9}, {\"source_field\": \"Amount\", \"target\": \"ledger.amount\", \"transform\": \"pounds_to_pence\", \"confidence\": 0.95}, {\"source_field\": \"Description\", \"target\": \"ledger.description\", \"transform\": \"none\", \"confidence\": 0.9}], \"split_by\": null, \"unmapped_fields\": [\"Ledger type\", \"Created by\", \"Posted to\"]}",
+        "reasoning_content": "All good. Drop Posted to to unmapped."
+      },
+      "usage": {
+        "prompt_tokens": 6760,
+        "completion_tokens": 208,
+        "total_tokens": 6968,
+        "prompt_tokens_details": {
+          "cached_tokens": 6528
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 10
+        },
+        "prompt_cache_hit_tokens": 6528,
+        "prompt_cache_miss_tokens": 232
+      },
+      "seconds": 1.749,
+      "started": "2026-11-29T12:36:46.005Z",
+      "ended": "2026-11-29T12:36:47.755Z"
+    }
+  ],
+  "answer": {
+    "file_kind": "ledger",
+    "mappings": [
+      {
+        "source_field": "Reference",
+        "target": "ledger.id",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "Date",
+        "target": "ledger.entry_date",
+        "transform": "date_dmy",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "Type",
+        "target": "ledger.entry_type",
+        "transform": "none",
+        "confidence": 0.9
+      },
+      {
+        "source_field": "Amount",
+        "target": "ledger.amount",
+        "transform": "pounds_to_pence",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "Description",
+        "target": "ledger.description",
+        "transform": "none",
+        "confidence": 0.9
+      }
+    ],
+    "split_by": null,
+    "unmapped_fields": [
+      "Ledger type",
+      "Created by",
+      "Posted to"
+    ]
+  },
+  "usage": {
+    "steps": 2,
+    "prompt_tokens": 12669,
+    "completion_tokens": 831,
+    "cost_nanos": 4797900,
+    "tool_calls": [
+      "try_mapping"
+    ],
+    "ok": true
+  }
+}

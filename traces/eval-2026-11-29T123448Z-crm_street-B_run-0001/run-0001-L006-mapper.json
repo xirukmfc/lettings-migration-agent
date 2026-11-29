@@ -1,0 +1,410 @@
+{
+  "call_id": "run-0001-L006",
+  "run_id": "run-0001",
+  "role": "mapper",
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "step_limit": 6,
+  "started": "2026-11-29T12:37:43.733Z",
+  "steps": [
+    {
+      "request_messages": 2,
+      "response": {
+        "role": "assistant",
+        "content": "",
+        "reasoning_content": "This is a ledger file. Map:\n\n- Date -> ledger.entry_date, date_dmy\n- Type -> ledger.entry_type, none\n- Reference -> ledger.id, none\n- Description -> ledger.description, none\n- Posted to -> depends on Ledger type: Tenant -> tenancy_id, Landlord -> landlord_id. Since ledger has both ledger.tenancy_id and ledger.landlord_id, we need values mapping... but \"Posted to\" values themselves: T-xxx and L-xxx. Hmm, there's a single column \"Posted to\" that points to either a tenancy or a landlord. Could map with values? No—values mapping requires listing every value (161 distinct). We can't.\n\nOption: map \"Posted to\" to both ledger.landlord_id and ledger.tenancy_id? But \"Each target field is filled by at most one mapping\" — that's fine, two different targets from one column allowed (like tenant ref goes to tenants.id and tenancy_tenants.tenant_id).\n\nBut then each row would fill both fields with a value that isn't the right type. Hmm. Code presumably resolves refs; a T-ref won't match a landlord. But that's risky. Is there a better approach? The `values` mechanism lists every value the column holds — 161 distinct values, not feasible.\n\nHmm. Maybe there's a conditional approach? The spec doesn't provide one. Let me think about what's intended. Perhaps map \"Posted to\" to ledger.tenancy_id and ledger.landlord_id both? Actually maybe code checks the prefix? Not documented.\n\nAlternative: use the Ledger type column as... hmm, \"sign_by\" is for amounts. Amounts already have signs (-1170.00), so pounds_to_pence, no sign_by.\n\nActually the amounts: \"-1170.00\" → negative. \"2025.00\" positive. So pounds_to_pence handles it? The spec says: \"If the amounts already have signs (-250.00, (250.00)), use pounds_to_pence and no sign_by.\"\n\nSo Amount -> ledger.amount, pounds_to_pence.\n\nFor \"Posted to\": I think the intended answer is to map it to both ledger.tenancy_id and ledger.landlord_id. That seems the only reasonable approach. But would code complain about a T-ref in landlord_id? Unclear. Alternatively map \"Ledger type\" to nothing and use Posted to for... Hmm.\n\nActually maybe there's a smarter approach: since Ledger type says \"Tenant\" or \"Landlord\", and Posted to contains the ref. Without conditional mapping support, mapping to both fields is the pragmatic choice; code likely joins by ref existence.\n\nHmm, but maybe try_mapping can show. Let's consider whether try_mapping would report ref validity — probably it only checks conversion (ref: none transform → always converts). So no info.\n\nI'll map Posted to → both ledger.tenancy_id and ledger.landlord_id? That could create bad data. Let me reconsider: maybe map to just ledger.tenancy_id? 606 landlord rows would lose the link.\n\nGiven the schema has ledger.landlord_id and ledger.tenancy_id, and the file has one polymorphic column, the best I can do is map both and note confidence.\n\nActually wait — could `values` be used with... no, values maps column values to field values, not targets.\n\nI'll go with both mappings, confidence ~0.6 for each. Hmm, but instructions say leave a column unmapped when no field fits; never invent. Both fields exist and fit.\n\nLet me also check: \"Created by\" — all \"System\", no field. Unmapped. \"Ledger type\" — no field for it; could be unmapped. Or... it's the discriminator. Unmapped.\n\nLet me run try_mapping to verify date and amount transforms.\n\nfile_kind: \"ledger\".\n\nLet me call try_mapping with the mappings.",
+        "tool_calls": [
+          {
+            "index": 0,
+            "id": "call_00_jObTz4NLm9G0hnBo2wl84712",
+            "type": "function",
+            "function": {
+              "name": "try_mapping",
+              "arguments": "{\"mappings\": [{\"source_field\": \"Date\", \"target\": \"ledger.entry_date\", \"transform\": \"date_dmy\"}, {\"source_field\": \"Reference\", \"target\": \"ledger.id\", \"transform\": \"none\"}, {\"source_field\": \"Amount\", \"target\": \"ledger.amount\", \"transform\": \"pounds_to_pence\"}, {\"source_field\": \"Posted to\", \"target\": \"ledger.tenancy_id\", \"transform\": \"none\"}, {\"source_field\": \"Posted to\", \"target\": \"ledger.landlord_id\", \"transform\": \"none\"}, {\"source_field\": \"Type\", \"target\": \"ledger.entry_type\", \"transform\": \"none\"}, {\"source_field\": \"Description\", \"target\": \"ledger.description\", \"transform\": \"none\"}]}"
+            }
+          },
+          {
+            "index": 1,
+            "id": "call_01_q2d8V5G8XUnhYkiMhBeR7560",
+            "type": "function",
+            "function": {
+              "name": "sample_rows",
+              "arguments": "{\"offset\": 1300, \"limit\": 20}"
+            }
+          }
+        ]
+      },
+      "usage": {
+        "prompt_tokens": 5439,
+        "completion_tokens": 1089,
+        "total_tokens": 6528,
+        "prompt_tokens_details": {
+          "cached_tokens": 4480
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 837
+        },
+        "prompt_cache_hit_tokens": 4480,
+        "prompt_cache_miss_tokens": 959
+      },
+      "seconds": 4.989,
+      "started": "2026-11-29T12:37:43.733Z",
+      "ended": "2026-11-29T12:37:48.722Z",
+      "tool_results": [
+        {
+          "name": "try_mapping",
+          "result": [
+            {
+              "source_field": "Date",
+              "target": "ledger.entry_date",
+              "transform": "date_dmy",
+              "converted": 1343,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Reference",
+              "target": "ledger.id",
+              "transform": "none",
+              "converted": 1343,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Amount",
+              "target": "ledger.amount",
+              "transform": "pounds_to_pence",
+              "converted": 1343,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Posted to",
+              "target": "ledger.tenancy_id",
+              "transform": "none",
+              "converted": 1343,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Posted to",
+              "target": "ledger.landlord_id",
+              "transform": "none",
+              "converted": 1343,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Type",
+              "target": "ledger.entry_type",
+              "transform": "none",
+              "converted": 1343,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Description",
+              "target": "ledger.description",
+              "transform": "none",
+              "converted": 1343,
+              "failed": 0,
+              "examples_failed": []
+            }
+          ]
+        },
+        {
+          "name": "sample_rows",
+          "result": [
+            {
+              "Date": "09/11/2026",
+              "Type": "Receipt",
+              "Reference": "E-1300",
+              "Description": "Rent Nov 2026 - BAILEY",
+              "Posted to": "T-054",
+              "Created by": "System",
+              "Ledger type": "Tenant",
+              "Amount": "1950.00"
+            },
+            {
+              "Date": "09/11/2026",
+              "Type": "Receipt",
+              "Reference": "E-1301",
+              "Description": "Rent Nov 2026 - ALEXANDER",
+              "Posted to": "T-059",
+              "Created by": "System",
+              "Ledger type": "Tenant",
+              "Amount": "1300.00"
+            },
+            {
+              "Date": "09/11/2026",
+              "Type": "Receipt",
+              "Reference": "E-1302",
+              "Description": "Rent Nov 2026 - PRYCE",
+              "Posted to": "T-065",
+              "Created by": "System",
+              "Ledger type": "Tenant",
+              "Amount": "975.00"
+            },
+            {
+              "Date": "09/11/2026",
+              "Type": "Receipt",
+              "Reference": "E-1303",
+              "Description": "Rent Nov 2026 - MENSAH",
+              "Posted to": "T-093",
+              "Created by": "System",
+              "Ledger type": "Tenant",
+              "Amount": "2080.00"
+            },
+            {
+              "Date": "09/11/2026",
+              "Type": "Receipt",
+              "Reference": "E-1304",
+              "Description": "Rent Nov 2026 - HARVEY",
+              "Posted to": "T-101",
+              "Created by": "System",
+              "Ledger type": "Tenant",
+              "Amount": "1820.00"
+            },
+            {
+              "Date": "10/11/2026",
+              "Type": "Receipt",
+              "Reference": "E-1305",
+              "Description": "Rent Nov 2026 - DOYLE",
+              "Posted to": "T-011",
+              "Created by": "System",
+              "Ledger type": "Tenant",
+              "Amount": "1105.00"
+            },
+            {
+              "Date": "10/11/2026",
+              "Type": "Receipt",
+              "Reference": "E-1306",
+              "Description": "Rent Nov 2026 - STEWART",
+              "Posted to": "T-039",
+              "Created by": "System",
+              "Ledger type": "Tenant",
+              "Amount": "1495.00"
+            },
+            {
+              "Date": "10/11/2026",
+              "Type": "Receipt",
+              "Reference": "E-1307",
+              "Description": "Rent Nov 2026 - FROST",
+              "Posted to": "T-050",
+              "Created by": "System",
+              "Ledger type": "Tenant",
+              "Amount": "1625.00"
+            },
+            {
+              "Date": "11/11/2026",
+              "Type": "Receipt",
+              "Reference": "E-1308",
+              "Description": "Rent Nov 2026 - TAYLOR",
+              "Posted to": "T-006",
+              "Created by": "System",
+              "Ledger type": "Tenant",
+              "Amount": "1820.00"
+            },
+            {
+              "Date": "11/11/2026",
+              "Type": "Receipt",
+              "Reference": "E-1309",
+              "Description": "Rent Nov 2026 - NOWAK",
+              "Posted to": "T-057",
+              "Created by": "System",
+              "Ledger type": "Tenant",
+              "Amount": "1755.00"
+            },
+            {
+              "Date": "11/11/2026",
+              "Type": "Receipt",
+              "Reference": "E-1310",
+              "Description": "Rent Nov 2026 - ROBINSON",
+              "Posted to": "T-071",
+              "Created by": "System",
+              "Ledger type": "Tenant",
+              "Amount": "1170.00"
+            },
+            {
+              "Date": "12/11/2026",
+              "Type": "Receipt",
+              "Reference": "E-1311",
+              "Description": "Rent Nov 2026 - ADEYEMI",
+              "Posted to": "T-028",
+              "Created by": "System",
+              "Ledger type": "Tenant",
+              "Amount": "1625.00"
+            },
+            {
+              "Date": "12/11/2026",
+              "Type": "Receipt",
+              "Reference": "E-1312",
+              "Description": "Rent Nov 2026 - REID",
+              "Posted to": "T-079",
+              "Created by": "System",
+              "Ledger type": "Tenant",
+              "Amount": "1300.00"
+            },
+            {
+              "Date": "13/11/2026",
+              "Type": "Receipt",
+              "Reference": "E-1313",
+              "Description": "Rent Nov 2026 - BATES",
+              "Posted to": "T-005",
+              "Created by": "System",
+              "Ledger type": "Tenant",
+              "Amount": "1105.00"
+            },
+            {
+              "Date": "13/11/2026",
+              "Type": "Receipt",
+              "Reference": "E-1314",
+              "Description": "Rent Nov 2026 - SINGH",
+              "Posted to": "T-015",
+              "Created by": "System",
+              "Ledger type": "Tenant",
+              "Amount": "975.00"
+            },
+            {
+              "Date": "13/11/2026",
+              "Type": "Receipt",
+              "Reference": "E-1315",
+              "Description": "Rent Nov 2026 - COOPER",
+              "Posted to": "T-044",
+              "Created by": "System",
+              "Ledger type": "Tenant",
+              "Amount": "1820.00"
+            },
+            {
+              "Date": "13/11/2026",
+              "Type": "Receipt",
+              "Reference": "E-1316",
+              "Description": "Rent Nov 2026 - ROBINSON",
+              "Posted to": "T-066",
+              "Created by": "System",
+              "Ledger type": "Tenant",
+              "Amount": "1105.00"
+            },
+            {
+              "Date": "13/11/2026",
+              "Type": "Receipt",
+              "Reference": "E-1317",
+              "Description": "Rent Nov 2026 - FORD",
+              "Posted to": "T-070",
+              "Created by": "System",
+              "Ledger type": "Tenant",
+              "Amount": "1040.00"
+            },
+            {
+              "Date": "14/11/2026",
+              "Type": "Receipt",
+              "Reference": "E-1318",
+              "Description": "Rent Nov 2026 - PAYNE",
+              "Posted to": "T-049",
+              "Created by": "System",
+              "Ledger type": "Tenant",
+              "Amount": "1820.00"
+            },
+            {
+              "Date": "14/11/2026",
+              "Type": "Receipt",
+              "Reference": "E-1319",
+              "Description": "Rent Nov 2026 - CAMPBELL",
+              "Posted to": "T-095",
+              "Created by": "System",
+              "Ledger type": "Tenant",
+              "Amount": "1300.00"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "request_messages": 5,
+      "response": {
+        "role": "assistant",
+        "content": "{\"file_kind\": \"ledger\", \"mappings\": [{\"source_field\": \"Date\", \"target\": \"ledger.entry_date\", \"transform\": \"date_dmy\", \"confidence\": 0.97}, {\"source_field\": \"Reference\", \"target\": \"ledger.id\", \"transform\": \"none\", \"confidence\": 0.96}, {\"source_field\": \"Type\", \"target\": \"ledger.entry_type\", \"transform\": \"none\", \"confidence\": 0.9}, {\"source_field\": \"Description\", \"target\": \"ledger.description\", \"transform\": \"none\", \"confidence\": 0.95}, {\"source_field\": \"Posted to\", \"target\": \"ledger.tenancy_id\", \"transform\": \"none\", \"confidence\": 0.65}, {\"source_field\": \"Posted to\", \"target\": \"ledger.landlord_id\", \"transform\": \"none\", \"confidence\": 0.65}, {\"source_field\": \"Amount\", \"target\": \"ledger.amount\", \"transform\": \"pounds_to_pence\", \"confidence\": 0.95}], \"split_by\": null, \"unmapped_fields\": [\"Created by\", \"Ledger type\"]}",
+        "reasoning_content": "All rows are ledger entries. \"Posted to\" is polymorphic: T-xxx (tenancy) or L-xxx (landlord). Map to both link fields; code should resolve by ref matching.\n\nInclude both mappings. Unmapped: \"Created by\", \"Ledger type\".\n\nHmm, should Ledger type map to anything? No field. Unmapped.\n\nConfidence: Date 0.97, Reference 0.95, Amount 0.95, Type 0.9, Description 0.95, Posted to tenancy 0.7, landlord 0.7."
+      },
+      "usage": {
+        "prompt_tokens": 8375,
+        "completion_tokens": 385,
+        "total_tokens": 8760,
+        "prompt_tokens_details": {
+          "cached_tokens": 6528
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 125
+        },
+        "prompt_cache_hit_tokens": 6528,
+        "prompt_cache_miss_tokens": 1847
+      },
+      "seconds": 1.711,
+      "started": "2026-11-29T12:37:48.739Z",
+      "ended": "2026-11-29T12:37:50.450Z"
+    }
+  ],
+  "answer": {
+    "file_kind": "ledger",
+    "mappings": [
+      {
+        "source_field": "Date",
+        "target": "ledger.entry_date",
+        "transform": "date_dmy",
+        "confidence": 0.97
+      },
+      {
+        "source_field": "Reference",
+        "target": "ledger.id",
+        "transform": "none",
+        "confidence": 0.96
+      },
+      {
+        "source_field": "Type",
+        "target": "ledger.entry_type",
+        "transform": "none",
+        "confidence": 0.9
+      },
+      {
+        "source_field": "Description",
+        "target": "ledger.description",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "Posted to",
+        "target": "ledger.tenancy_id",
+        "transform": "none",
+        "confidence": 0.65
+      },
+      {
+        "source_field": "Posted to",
+        "target": "ledger.landlord_id",
+        "transform": "none",
+        "confidence": 0.65
+      },
+      {
+        "source_field": "Amount",
+        "target": "ledger.amount",
+        "transform": "pounds_to_pence",
+        "confidence": 0.95
+      }
+    ],
+    "split_by": null,
+    "unmapped_fields": [
+      "Created by",
+      "Ledger type"
+    ]
+  },
+  "usage": {
+    "steps": 2,
+    "prompt_tokens": 13814,
+    "completion_tokens": 1474,
+    "cost_nanos": 5913000,
+    "tool_calls": [
+      "try_mapping",
+      "sample_rows"
+    ],
+    "ok": true
+  }
+}

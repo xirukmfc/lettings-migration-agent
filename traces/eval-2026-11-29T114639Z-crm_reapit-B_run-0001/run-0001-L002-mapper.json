@@ -1,0 +1,101 @@
+{
+  "call_id": "run-0001-L002",
+  "run_id": "run-0001",
+  "role": "mapper",
+  "provider": "deepseek",
+  "model": "deepseek-v4-pro",
+  "step_limit": 6,
+  "started": "2026-11-29T11:52:32.063Z",
+  "steps": [
+    {
+      "request_messages": 2,
+      "response": {
+        "role": "assistant",
+        "content": "{\"file_kind\": \"properties\", \"mappings\": [{\"source_field\": \"id\", \"target\": \"properties.id\", \"transform\": \"none\", \"confidence\": 1.0}, {\"source_field\": \"address_buildingName\", \"target\": \"properties.unit\", \"transform\": \"none\", \"confidence\": 0.85}, {\"source_field\": \"address_buildingNumber\", \"target\": \"properties.building_no\", \"transform\": \"none\", \"confidence\": 0.95}, {\"source_field\": \"address_line1\", \"target\": \"properties.street\", \"transform\": \"none\", \"confidence\": 1.0}, {\"source_field\": \"address_line3\", \"target\": \"properties.town\", \"transform\": \"none\", \"confidence\": 1.0}, {\"source_field\": \"address_postcode\", \"target\": \"properties.postcode\", \"transform\": \"none\", \"confidence\": 1.0}, {\"source_field\": \"letting_landlordId\", \"target\": \"properties.landlord_id\", \"transform\": \"none\", \"confidence\": 1.0}], \"split_by\": null, \"unmapped_fields\": [\"marketingMode\", \"address_line2\", \"address_line4\", \"address_countryId\", \"type\", \"style\", \"letting_agentRole\", \"epc_created\"]}",
+        "reasoning_content": "We need answer JSON only. We need map columns. File is properties file. We need decide target fields.\n\nHeaders:\nid -> properties.id (ref)\nmarketingMode all \"letting\" - maybe not mapped, unmapped? Target schema has no marketing mode. Leave unmapped.\naddress_buildingName -> properties.unit? Hmm building name like \"Flat 29, Raphael Court\" seems unit/name. Schema properties.unit (text). building_no, street, town, postcode, uprn. Building name probably unit? The schema has unit and building_no, street. address_buildingName likely property unit (flat/apartment name). But could also be building name no target. \"unit\" is text likely unit. Address building name = \"Flat 29, Raphael Court\" contains flat + building. There is buildingNumber separately sometimes. Hmm target properties.unit likely the unit. Map address_buildingName to properties.unit? Also address_buildingNumber -> properties.building_no. address_line1 -> properties.street. address_line2 -> could be district/area not target; maybe join into street? Schema properties.street only one text. We should not join line2 maybe unmapped. address_line3 -> properties.town (Bristol/Leicester). address_line4 all empty unmapped. address_postcode -> properties.postcode. countryId unmapped. type/style not target. letting_landlordId -> properties.landlord_id. letting_agentRole unmapped. epc_created -> properties.epc_valid_until? Wait target field is epc_valid_until (date). This column named epc_created, values dates 2017-06-18 etc. Is that the EPC valid until? It is date created, not necessarily valid until. But schema has epc_valid_until only. Name mismatch. Should we map? The instructions say map only if field fits. epc_created is creation date, not valid until. But maybe CRM export calls epc_created but meaning EPC certificate date? Hmm target properties.epc_valid_until (date). \"epc_created\" values look dates (ISO). Could map to epc_valid_until? Not exact. The profile says epc_created. We need be careful. The target field is epc_valid_until; source is epc_created. likely not same. But there is no other EPC field. Is epc_created actually valid until? Let's think: EPC certificates are valid for 10 years, created date isn't valid until. But maybe source column misnamed? The mapping prompt says each target field filled by at most one mapping, leave unmapped when no field fits. The column is epc_created, target expects epc_valid_until. Does it fit? No, unless we infer? Probably not map epc_created. But maybe the file's \"epc_created\" is the date the EPC was lodged/created which could be used as valid until? No.\n\nHowever maybe they expect map epc_created to properties.epc_valid_until because it's the only date EPC and data quality? Need decide. The schema says properties.epc_valid_until (date). A source field \"epc_created\" is not valid until. I'd leave unmapped. But let's consider target schema likely created by someone with different names. In UK lettings data migration, property EPC valid until often derived from \"epc_created\"? Hmm no.\n\nAlso date transform: epc_created values \"2021-01-15\" ISO date -> date_iso if mapped. But probably unmapped.\n\nAddress building name and number: The instruction says \"Fields over several columns: address in line1/line2/town: one mapping with source_fields join ', ' instead of source_field. Join only columns that together write one field; a column that has a field of its own (a building number, a street) is mapped there, not joined into another.\"\n\nProperties schema fields: unit, building_no, street, town, postcode, uprn. So address_buildingName could be unit? Yes likely. address_buildingNumber -> building_no. address_line1 -> street. address_line2 could be second address line (district) not schema; perhaps join into street? But street field should be exact street; line2 is locality (Redcliffe, Filton etc) not street. There is no locality field. Leave unmapped. address_line3 -> town. address_postcode -> postcode.\n\nCould we join building name + building number + street + line2 etc into properties.street? No, each has own. We map individual fields.\n\nproperties.unit: Is address_buildingName the \"unit\"? Example \"Flat 29, Raphael Court\" includes flat number and building name. The unit field may expect \"Flat 29\" or \"Raphael Court\"? Hmm properties.unit could be apartment/unit number. The source has buildingName containing \"Flat 29, Raphael Court\" and buildingNumber sometimes. For P-003: buildingName \"Flat 3\", buildingNumber \"7\", line1 \"Victoria Square\". Unit likely \"Flat 3\"; building_no \"7\". Good. For P-001 buildingName \"Flat 29, Raphael Court\", buildingNumber empty. Unit \"Flat 29, Raphael Court\"? That's not just unit but building name too. But schema has no building_name field separate. Maybe properties.unit is intended to capture building name/unit. So mapping address_buildingName -> properties.unit is best.\n\nBut wait \"unit (text)\" could be e.g. \"Flat 29\" and building_no is \"Raphael Court\"? No building_no is number. There is no building_name target. So likely address_buildingName -> properties.unit. We'll map.\n\nAlternatively address_buildingName may be \"building name\" and no target. The schema properties.unit might fit \"Flat 29, Raphael Court\" as a unit/name. I'll map.\n\nWhat about address_line2? Some rows have \"Redcliffe\", \"Filton\", etc. Could be town? address_line3 is Bristol/Leicester. address_line2 is suburb/district, no target. Leave unmapped.\n\nepc_created: Since target is epc_valid_until, maybe map? Let's read prompt: \"properties.epc_valid_until (date)\". Column profile has epc_created. Name \"created\" not valid until. They might be different. But data migration often has \"epc_created\" date and target only \"epc_valid_until\" because they want valid_until derived. Should not invent. Leave unmapped. However perhaps they intentionally include epc_created and target only epc_valid_until, but one could map date_iso and assume created = valid until? That would be wrong. I lean unmapped.\n\nNeed maybe try_mapping to verify date transform if map. But if leaving unmapped no need. We have tool calls optional. We can answer directly.\n\nNeed file_kind \"properties\".\n\nMappings:\n- id -> properties.id ref, transform none, confidence 1.\n- address_buildingName -> properties.unit? transform none, confidence maybe 0.8. Hmm.\n- address_buildingNumber -> properties.building_no, none, confidence 0.95.\n- address_line1 -> properties.street, none, confidence 1.\n- address_line3 -> properties.town, none, confidence 1.\n- address_postcode -> properties.postcode, none, confidence 1.\n- letting_landlordId -> properties.landlord_id, none, confidence 1.\n\nUnmapped: marketingMode, address_line2, address_line4, address_countryId, type, style, letting_agentRole, epc_created. Maybe address_buildingName? If uncertain. Let's think.\n\nShould address_line2 be joined with address_line1 into street? No, line1 is street name, line2 is area. Don't join. The street field likely expects \"Somerset Street\" not \"Somerset Street, Redcliffe\". So line2 unmapped.\n\nNeed include all headers exactly.\n\nBut what about address_line4 empty all rows; unmapped.\n\naddress_countryId \"GB\" no target country; unmapped.\n\ntype/style not schema; unmapped.\n\nletting_agentRole all managed; no target; unmapped.\n\nepc_created: likely not target; unmapped. But maybe they'd expect map to epc_valid_until with date_iso. Let's reevaluate based on schema and instruction: \"properties.epc_valid_until (date)\" \"date_iso: year-month-day date, checked; a time after it is dropped\". If a column named epc_created has ISO date, one might map to epc_valid_until? The target field name explicitly \"valid_until\", not \"created\". I think no. The column profile only has epc_created; no epc_valid_until. We should leave unmapped. The instruction says \"Leave a column unmapped when no field fits. Never invent a field.\" No field fits epc_created. So unmapped.\n\nCould there be a target properties.epc_valid_until filled by epc_created? That would be wrong. Leave.\n\nNeed maybe set confidence for address_buildingName lower. The answer JSON only.\n\nLet's ensure `file_kind` main table the file holds = properties. Yes.\n\n`split_by`: null.\n\n`unmapped_fields` list all headers not mapped.\n\nLet's craft final JSON.\n\nNeed not call tools? The instruction says use try_mapping before answer when transform could fail (dates, money). We are not mapping date/money. No need.\n\nBut maybe we should use try_mapping? We have at most 6 steps. We can answer now. However to be safe maybe try_mapping for mappings with no transformations? Not necessary. But if mapping epc_created with date_iso could fail? We're not mapping it. Fine.\n\nNeed output only JSON object. Ensure no markdown.\n\nLet's produce."
+      },
+      "usage": {
+        "prompt_tokens": 6790,
+        "completion_tokens": 2404,
+        "total_tokens": 9194,
+        "prompt_tokens_details": {
+          "cached_tokens": 6784
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 2114
+        },
+        "prompt_cache_hit_tokens": 6784,
+        "prompt_cache_miss_tokens": 6
+      },
+      "seconds": 30.532,
+      "started": "2026-11-29T11:52:32.063Z",
+      "ended": "2026-11-29T11:53:02.595Z"
+    }
+  ],
+  "answer": {
+    "file_kind": "properties",
+    "mappings": [
+      {
+        "source_field": "id",
+        "target": "properties.id",
+        "transform": "none",
+        "confidence": 1.0
+      },
+      {
+        "source_field": "address_buildingName",
+        "target": "properties.unit",
+        "transform": "none",
+        "confidence": 0.85
+      },
+      {
+        "source_field": "address_buildingNumber",
+        "target": "properties.building_no",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "address_line1",
+        "target": "properties.street",
+        "transform": "none",
+        "confidence": 1.0
+      },
+      {
+        "source_field": "address_line3",
+        "target": "properties.town",
+        "transform": "none",
+        "confidence": 1.0
+      },
+      {
+        "source_field": "address_postcode",
+        "target": "properties.postcode",
+        "transform": "none",
+        "confidence": 1.0
+      },
+      {
+        "source_field": "letting_landlordId",
+        "target": "properties.landlord_id",
+        "transform": "none",
+        "confidence": 1.0
+      }
+    ],
+    "split_by": null,
+    "unmapped_fields": [
+      "marketingMode",
+      "address_line2",
+      "address_line4",
+      "address_countryId",
+      "type",
+      "style",
+      "letting_agentRole",
+      "epc_created"
+    ]
+  },
+  "usage": {
+    "steps": 1,
+    "prompt_tokens": 6790,
+    "completion_tokens": 2404,
+    "cost_nanos": 0,
+    "tool_calls": [],
+    "ok": true
+  }
+}

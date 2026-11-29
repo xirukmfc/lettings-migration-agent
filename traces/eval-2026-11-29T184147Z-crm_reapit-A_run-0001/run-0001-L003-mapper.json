@@ -1,0 +1,523 @@
+{
+  "call_id": "run-0001-L003",
+  "run_id": "run-0001",
+  "role": "mapper",
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "step_limit": 6,
+  "started": "2026-11-29T18:41:47.244Z",
+  "steps": [
+    {
+      "request_messages": 2,
+      "response": {
+        "role": "assistant",
+        "content": "",
+        "reasoning_content": "Let me analyze this file. It's a ledger export. 1342 rows, transaction-level.\n\nColumns:\n- id: E-0001 — ledger.id (ref). But wait, double entry ledger: transaction id, line number, nominal account per line, debit and credit columns. Here we have transactionType credit/debit single amount column, plus ledger (tenant/landlord) which is account. Hmm.\n\nThe double_entry spec: \"A ledger in double entry (an accounts export: a transaction id, a line number, a nominal account per line, debit and credit columns) writes every transaction twice: once on the client's account ... and once, the other way, on the bank account.\"\n\nHere, we have `ledger` column with values tenant/landlord — that's not bank vs client. So this is not double entry; each row is a single ledger line. The `ledger` column says whether it's the tenant ledger or landlord ledger. So double_entry is null.\n\nActually, wait — is it double entry? The ledger column has tenant/landlord, not bank. So no. double_entry: null.\n\nNow mappings:\n- id → ledger.id, none\n- created → ledger.entry_date, date_iso (2026-05-01T09:00:00Z → drop time)\n- category → ledger.entry_type? Hmm. \"When the account names say which lines are deposits, join the type and the account name into ledger.entry_type (source_fields + join).\" That's for double entry. Otherwise ledger.entry_type is a text. Category (rent, landlordPayment, managementFee, deposit, depositRefund, depositTransferToScheme) is the entry type. type (payment, invoice, openingBalancingCr, deposit, transfer) also could be entry type. Hmm. Which one?\n\nLet's think: ledger.entry_type (text). Category seems the most descriptive: rent, landlordPayment, managementFee, deposit... I'd map category → ledger.entry_type with values? The doc example: \"a status column {\"finished\": \"ended\"}\". Values mapping needed only when values aren't the field's values. Category values are already reasonable text. So transform none.\n\nBut `type` column — what does it fill? Maybe unmapped, or ledger.entry_type too (only one mapping per field). I'd map category to entry_type, and type unmapped. Hmm, alternatively combine category and type? But join is only for fields written over several columns (name parts, address lines). \"Join only columns that together write one field\". Category and type are separate facts.\n\nActually could `description` be ledger.description — yes. And type could be... nothing. Leave unmapped.\n\n- description → ledger.description, none\n- status → unmapped (all \"posted\", no field)\n- ledger → tenant/landlord... could map to ledger.landlord_id? No. Hmm. The ledger column indicates which ledger the entry belongs to. There's no field for that. Could map... nothing. Unmapped. Though maybe it could be used as a split? No, not a kind of record.\n\n- netAmount / taxAmount / grossAmount: money. ledger.amount (pence). Which one? netAmount or grossAmount? grossAmount equals netAmount in all samples (tax 0). Amount should be grossAmount probably. Actually ledger.amount = the money amount. Use grossAmount → pounds_to_pence. Hmm, but netAmount vs grossAmount — tax is always 0, so identical. Choose grossAmount? Or netAmount? Many migration conventions: amount = net? I think gross is the total money. Let's map grossAmount → ledger.amount with pounds_to_pence. Then netAmount, taxAmount unmapped? Hmm, could taxAmount have a field? No.\n\nWait, but there's the direction issue: transactionType credit/debit, amounts positive. Spec: \"An amount and its direction. Only when every amount is written as a positive size (no amount in the column has a minus sign) and another column says which way it went (credit / debit, in / out, receipt / payment), map the amount with sign_by.\"\n\nSo grossAmount with sign_by: {field: \"transactionType\", negative: [\"debit\"], positive: [\"credit\"]}. Values: credit 732, debit 610. Every value listed.\n\nHmm but careful: is \"debit\" money out? For ledger lines: on client's account a credit is money held for client, a debit money paid out. Yes, negative for debit. The ledger column says tenant or landlord client ledger. So a landlordPayment debit is money paid out to landlord → negative. Yes.\n\nBut do amounts have signs? Profile shows netAmount values like \"2025\", \"97.5\" — no minus visible but I can check with try_mapping. Sample rows all positive. Let's check with try_mapping whether negative_pounds: Probably use sign_by.\n\nLet me use try_mapping to verify.\n\n- landlordId → ledger.landlord_id (ref) — yes, filled 1342. But spec: \"One column may name a record of one of two tables: a ledger line posted to a tenancy or to a landlord, with both kinds of ref in the same column. Map that column to both reference fields.\" Here landlordId and tenancyId are separate. So landlordId → ledger.landlord_id, tenancyId → ledger.tenancy_id (filled 737, empty 605 — rows where empty skip).\n\n- tenancyId → ledger.tenancy_id.\n\nfile_kind: ledger.\n\nNow double_entry: null since account column values are tenant/landlord not bank.\n\nNow what about `ledger` column — 2 values tenant/landlord. Could it be part of entry_type via join with category? The rule \"When the account names say which lines are deposits, join the type and the account name into ledger.entry_type\" — that's within double_entry context. Hmm. Our account names are tenant/landlord. That doesn't say deposits. I'll map category to entry_type alone and leave ledger unmapped.\n\nHmm, but is there any better candidate for entry_type? Category includes rent, landlordPayment, managementFee, deposit, depositRefund, depositTransferToScheme — clearly entry type. Yes.\n\n- created → ledger.entry_date with date_iso.\n\n- status: all \"posted\" → unmapped (no field).\n- type: unmapped? Or could map type to ledger.entry_type and category elsewhere... but only one mapping per field. Keep category.\n\nHmm, wait — could `type` map to something? Nothing. Unmapped.\n\n- taxAmount: unmapped. netAmount: unmapped (unless amount = net). Let me think: which is amount? For deposit rows, grossAmount = netAmount = 2025. Since tax always 0, they're the same. I'll choose grossAmount as amount (total). Actually maybe safer to map netAmount to ledger.amount? Hmm.\n\nThe general principle in this schema family: ledger.amount is signed amount of the entry. grossAmount includes tax. Let me check whether there are rows where gross != net using try_mapping... profile says distinct 155 for both, tax 0 always, so net == gross everywhere. Either works. I'll pick grossAmount.\n\nHmm, but if I map grossAmount with sign_by, and try_mapping to check conversion. Let's run try_mapping on:\n- created date_iso\n- grossAmount pounds_to_pence with sign_by transactionType\n- category entry_type\n- id, landlordId, tenancyId\n\nLet me also sample more rows to check for negative amounts / weird formats. Actually try_mapping on pounds_to_pence of grossAmount will reveal failures if negatives exist (they'd still convert though? pounds_to_pence on \"-250.00\" would give -25000; not failure). Sign_by requires all positive. Let's check via try_mapping with sign_by — if any amount already negative, code presumably... unknown. Let's just run.\n\nAlso category mapping: should I use values mapping to normalize? Field is text; values are camelCase. Maybe normalize to readable? Not required. I'll use none. Hmm, but maybe better to give values mapping? The instructions say \"When a column's values are not the field's values, give values\". Entry type values being \"rent\", \"landlordPayment\" are fine as text. Keep none.\n\nLet me run try_mapping.\n\nAlso consider description: includes tenant names. Just description.\n\nLet's do one try_mapping call with all candidate mappings.",
+        "tool_calls": [
+          {
+            "index": 0,
+            "id": "call_00_yqFoHTkhZXSP17Fe6vkN6001",
+            "type": "function",
+            "function": {
+              "name": "try_mapping",
+              "arguments": "{\"mappings\": [{\"source_field\": \"id\", \"target\": \"ledger.id\", \"transform\": \"none\"}, {\"source_field\": \"created\", \"target\": \"ledger.entry_date\", \"transform\": \"date_iso\"}, {\"source_field\": \"category\", \"target\": \"ledger.entry_type\", \"transform\": \"none\"}, {\"source_field\": \"description\", \"target\": \"ledger.description\", \"transform\": \"none\"}, {\"source_field\": \"grossAmount\", \"target\": \"ledger.amount\", \"transform\": \"pounds_to_pence\", \"sign_by\": {\"field\": \"transactionType\", \"negative\": [\"debit\"], \"positive\": [\"credit\"]}}, {\"source_field\": \"landlordId\", \"target\": \"ledger.landlord_id\", \"transform\": \"none\"}, {\"source_field\": \"tenancyId\", \"target\": \"ledger.tenancy_id\", \"transform\": \"none\"}]}"
+            }
+          },
+          {
+            "index": 1,
+            "id": "call_01_DxVCqzuovxyIXHPcLegZ2395",
+            "type": "function",
+            "function": {
+              "name": "sample_rows",
+              "arguments": "{\"offset\": 1230, \"limit\": 20}"
+            }
+          }
+        ]
+      },
+      "usage": {
+        "prompt_tokens": 7358,
+        "completion_tokens": 2095,
+        "total_tokens": 9453,
+        "prompt_tokens_details": {
+          "cached_tokens": 1024
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 1814
+        },
+        "prompt_cache_hit_tokens": 1024,
+        "prompt_cache_miss_tokens": 6334
+      },
+      "seconds": 12.415,
+      "started": "2026-11-29T18:41:47.244Z",
+      "ended": "2026-11-29T18:41:59.660Z",
+      "tool_results": [
+        {
+          "name": "try_mapping",
+          "result": [
+            {
+              "source_field": "id",
+              "target": "ledger.id",
+              "transform": "none",
+              "converted": 1342,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "created",
+              "target": "ledger.entry_date",
+              "transform": "date_iso",
+              "converted": 1342,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "category",
+              "target": "ledger.entry_type",
+              "transform": "none",
+              "converted": 1342,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "description",
+              "target": "ledger.description",
+              "transform": "none",
+              "converted": 1342,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "grossAmount",
+              "target": "ledger.amount",
+              "transform": "pounds_to_pence",
+              "converted": 1342,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "landlordId",
+              "target": "ledger.landlord_id",
+              "transform": "none",
+              "converted": 1342,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "tenancyId",
+              "target": "ledger.tenancy_id",
+              "transform": "none",
+              "converted": 1342,
+              "failed": 0,
+              "examples_failed": []
+            }
+          ]
+        },
+        {
+          "name": "sample_rows",
+          "result": [
+            {
+              "id": "E-1231",
+              "created": "2026-10-28T09:00:00Z",
+              "category": "landlordPayment",
+              "type": "payment",
+              "transactionType": "debit",
+              "description": "Payment to landlord Oct 2026",
+              "status": "posted",
+              "ledger": "landlord",
+              "netAmount": "5265",
+              "taxAmount": "0",
+              "grossAmount": "5265",
+              "landlordId": "L-020",
+              "tenancyId": ""
+            },
+            {
+              "id": "E-1232",
+              "created": "2026-10-28T09:00:00Z",
+              "category": "landlordPayment",
+              "type": "payment",
+              "transactionType": "debit",
+              "description": "Payment to landlord Oct 2026",
+              "status": "posted",
+              "ledger": "landlord",
+              "netAmount": "6727.5",
+              "taxAmount": "0",
+              "grossAmount": "6727.5",
+              "landlordId": "L-021",
+              "tenancyId": ""
+            },
+            {
+              "id": "E-1233",
+              "created": "2026-10-28T09:00:00Z",
+              "category": "landlordPayment",
+              "type": "payment",
+              "transactionType": "debit",
+              "description": "Payment to landlord Oct 2026",
+              "status": "posted",
+              "ledger": "landlord",
+              "netAmount": "1345.5",
+              "taxAmount": "0",
+              "grossAmount": "1345.5",
+              "landlordId": "L-022",
+              "tenancyId": ""
+            },
+            {
+              "id": "E-1234",
+              "created": "2026-10-28T09:00:00Z",
+              "category": "landlordPayment",
+              "type": "payment",
+              "transactionType": "debit",
+              "description": "Payment to landlord Oct 2026",
+              "status": "posted",
+              "ledger": "landlord",
+              "netAmount": "702",
+              "taxAmount": "0",
+              "grossAmount": "702",
+              "landlordId": "L-023",
+              "tenancyId": ""
+            },
+            {
+              "id": "E-1235",
+              "created": "2026-10-28T09:00:00Z",
+              "category": "landlordPayment",
+              "type": "payment",
+              "transactionType": "debit",
+              "description": "Payment to landlord Oct 2026",
+              "status": "posted",
+              "ledger": "landlord",
+              "netAmount": "819",
+              "taxAmount": "0",
+              "grossAmount": "819",
+              "landlordId": "L-024",
+              "tenancyId": ""
+            },
+            {
+              "id": "E-1236",
+              "created": "2026-10-28T09:00:00Z",
+              "category": "landlordPayment",
+              "type": "payment",
+              "transactionType": "debit",
+              "description": "Payment to landlord Oct 2026",
+              "status": "posted",
+              "ledger": "landlord",
+              "netAmount": "760.5",
+              "taxAmount": "0",
+              "grossAmount": "760.5",
+              "landlordId": "L-025",
+              "tenancyId": ""
+            },
+            {
+              "id": "E-1237",
+              "created": "2026-10-28T09:00:00Z",
+              "category": "landlordPayment",
+              "type": "payment",
+              "transactionType": "debit",
+              "description": "Payment to landlord Oct 2026",
+              "status": "posted",
+              "ledger": "landlord",
+              "netAmount": "1287",
+              "taxAmount": "0",
+              "grossAmount": "1287",
+              "landlordId": "L-026",
+              "tenancyId": ""
+            },
+            {
+              "id": "E-1238",
+              "created": "2026-10-28T09:00:00Z",
+              "category": "landlordPayment",
+              "type": "payment",
+              "transactionType": "debit",
+              "description": "Payment to landlord Oct 2026",
+              "status": "posted",
+              "ledger": "landlord",
+              "netAmount": "1521",
+              "taxAmount": "0",
+              "grossAmount": "1521",
+              "landlordId": "L-027",
+              "tenancyId": ""
+            },
+            {
+              "id": "E-1239",
+              "created": "2026-10-28T09:00:00Z",
+              "category": "landlordPayment",
+              "type": "payment",
+              "transactionType": "debit",
+              "description": "Payment to landlord Oct 2026",
+              "status": "posted",
+              "ledger": "landlord",
+              "netAmount": "1755",
+              "taxAmount": "0",
+              "grossAmount": "1755",
+              "landlordId": "L-028",
+              "tenancyId": ""
+            },
+            {
+              "id": "E-1240",
+              "created": "2026-10-28T09:00:00Z",
+              "category": "landlordPayment",
+              "type": "payment",
+              "transactionType": "debit",
+              "description": "Payment to landlord Oct 2026",
+              "status": "posted",
+              "ledger": "landlord",
+              "netAmount": "1638",
+              "taxAmount": "0",
+              "grossAmount": "1638",
+              "landlordId": "L-029",
+              "tenancyId": ""
+            },
+            {
+              "id": "E-1241",
+              "created": "2026-10-28T09:00:00Z",
+              "category": "landlordPayment",
+              "type": "payment",
+              "transactionType": "debit",
+              "description": "Payment to landlord Oct 2026",
+              "status": "posted",
+              "ledger": "landlord",
+              "netAmount": "2808",
+              "taxAmount": "0",
+              "grossAmount": "2808",
+              "landlordId": "L-030",
+              "tenancyId": ""
+            },
+            {
+              "id": "E-1242",
+              "created": "2026-10-28T09:00:00Z",
+              "category": "landlordPayment",
+              "type": "payment",
+              "transactionType": "debit",
+              "description": "Payment to landlord Oct 2026",
+              "status": "posted",
+              "ledger": "landlord",
+              "netAmount": "1111.5",
+              "taxAmount": "0",
+              "grossAmount": "1111.5",
+              "landlordId": "L-031",
+              "tenancyId": ""
+            },
+            {
+              "id": "E-1243",
+              "created": "2026-10-28T09:00:00Z",
+              "category": "landlordPayment",
+              "type": "payment",
+              "transactionType": "debit",
+              "description": "Payment to landlord Oct 2026",
+              "status": "posted",
+              "ledger": "landlord",
+              "netAmount": "1755",
+              "taxAmount": "0",
+              "grossAmount": "1755",
+              "landlordId": "L-032",
+              "tenancyId": ""
+            },
+            {
+              "id": "E-1244",
+              "created": "2026-10-28T09:00:00Z",
+              "category": "landlordPayment",
+              "type": "payment",
+              "transactionType": "debit",
+              "description": "Payment to landlord Oct 2026",
+              "status": "posted",
+              "ledger": "landlord",
+              "netAmount": "3861",
+              "taxAmount": "0",
+              "grossAmount": "3861",
+              "landlordId": "L-033",
+              "tenancyId": ""
+            },
+            {
+              "id": "E-1245",
+              "created": "2026-10-28T09:00:00Z",
+              "category": "landlordPayment",
+              "type": "payment",
+              "transactionType": "debit",
+              "description": "Payment to landlord Oct 2026",
+              "status": "posted",
+              "ledger": "landlord",
+              "netAmount": "1872",
+              "taxAmount": "0",
+              "grossAmount": "1872",
+              "landlordId": "L-034",
+              "tenancyId": ""
+            },
+            {
+              "id": "E-1246",
+              "created": "2026-10-28T09:00:00Z",
+              "category": "landlordPayment",
+              "type": "payment",
+              "transactionType": "debit",
+              "description": "Payment to landlord Oct 2026",
+              "status": "posted",
+              "ledger": "landlord",
+              "netAmount": "4680",
+              "taxAmount": "0",
+              "grossAmount": "4680",
+              "landlordId": "L-036",
+              "tenancyId": ""
+            },
+            {
+              "id": "E-1247",
+              "created": "2026-10-28T09:00:00Z",
+              "category": "landlordPayment",
+              "type": "payment",
+              "transactionType": "debit",
+              "description": "Payment to landlord Oct 2026",
+              "status": "posted",
+              "ledger": "landlord",
+              "netAmount": "2866.5",
+              "taxAmount": "0",
+              "grossAmount": "2866.5",
+              "landlordId": "L-037",
+              "tenancyId": ""
+            },
+            {
+              "id": "E-1248",
+              "created": "2026-10-28T09:00:00Z",
+              "category": "landlordPayment",
+              "type": "payment",
+              "transactionType": "debit",
+              "description": "Payment to landlord Oct 2026",
+              "status": "posted",
+              "ledger": "landlord",
+              "netAmount": "7137",
+              "taxAmount": "0",
+              "grossAmount": "7137",
+              "landlordId": "L-038",
+              "tenancyId": ""
+            },
+            {
+              "id": "E-1249",
+              "created": "2026-10-28T09:00:00Z",
+              "category": "landlordPayment",
+              "type": "payment",
+              "transactionType": "debit",
+              "description": "Payment to landlord Oct 2026",
+              "status": "posted",
+              "ledger": "landlord",
+              "netAmount": "3217.5",
+              "taxAmount": "0",
+              "grossAmount": "3217.5",
+              "landlordId": "L-039",
+              "tenancyId": ""
+            },
+            {
+              "id": "E-1250",
+              "created": "2026-10-28T09:00:00Z",
+              "category": "landlordPayment",
+              "type": "payment",
+              "transactionType": "debit",
+              "description": "Payment to landlord Oct 2026",
+              "status": "posted",
+              "ledger": "landlord",
+              "netAmount": "1930.5",
+              "taxAmount": "0",
+              "grossAmount": "1930.5",
+              "landlordId": "L-040",
+              "tenancyId": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "request_messages": 5,
+      "response": {
+        "role": "assistant",
+        "content": "{\"file_kind\": \"ledger\", \"mappings\": [{\"source_field\": \"id\", \"target\": \"ledger.id\", \"transform\": \"none\", \"confidence\": 0.97}, {\"source_field\": \"created\", \"target\": \"ledger.entry_date\", \"transform\": \"date_iso\", \"confidence\": 0.97}, {\"source_field\": \"category\", \"target\": \"ledger.entry_type\", \"transform\": \"none\", \"confidence\": 0.85}, {\"source_field\": \"description\", \"target\": \"ledger.description\", \"transform\": \"none\", \"confidence\": 0.95}, {\"source_field\": \"grossAmount\", \"target\": \"ledger.amount\", \"transform\": \"pounds_to_pence\", \"sign_by\": {\"field\": \"transactionType\", \"negative\": [\"debit\"], \"positive\": [\"credit\"]}, \"confidence\": 0.9}, {\"source_field\": \"landlordId\", \"target\": \"ledger.landlord_id\", \"transform\": \"none\", \"confidence\": 0.92}, {\"source_field\": \"tenancyId\", \"target\": \"ledger.tenancy_id\", \"transform\": \"none\", \"confidence\": 0.95}], \"split_by\": null, \"double_entry\": null, \"unmapped_fields\": [\"type\", \"status\", \"ledger\", \"netAmount\", \"taxAmount\"]}",
+        "reasoning_content": "All conversions pass. Amounts are positive; sign_by applies (debit = out = negative).\n\nNote `netAmount` == `grossAmount` always; taxAmount all \"0\". Leave netAmount and taxAmount unmapped. Hmm — but should amount be gross? Both equal, so fine.\n\nNow decide on `type` and `status` and `ledger` columns — unmapped.\n\nWait — should `ledger` (tenant/landlord) be used? Maybe as part of entry_type join with category? The rule mentions joining type and account name when account names say which lines are deposits. Here accounts are tenant/landlord and category already says deposit. I'll keep category alone and leave `ledger` and `type` unmapped.\n\nHmm, but is there a stronger case that `type` (payment/invoice/openingBalancingCr/deposit/transfer) is the entry_type and category is... something else? There's no other text field. Both could be entry_type; only one mapping. I'll keep category as entry_type — it's more informative (rent, deposit, managementFee).\n\nActually, alternatively, join category and ledger? No.\n\nFinal answer.\n\nunmapped_fields: [\"type\", \"status\", \"ledger\", \"netAmount\", \"taxAmount\"].\n\nWait — should I map netAmount instead of grossAmount to ledger.amount? Tax always 0. Use grossAmount (total). Fine.\n\nConfidence values."
+      },
+      "usage": {
+        "prompt_tokens": 12132,
+        "completion_tokens": 609,
+        "total_tokens": 12741,
+        "prompt_tokens_details": {
+          "cached_tokens": 9344
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 305
+        },
+        "prompt_cache_hit_tokens": 9344,
+        "prompt_cache_miss_tokens": 2788
+      },
+      "seconds": 3.463,
+      "started": "2026-11-29T18:41:59.677Z",
+      "ended": "2026-11-29T18:42:03.140Z"
+    }
+  ],
+  "answer": {
+    "file_kind": "ledger",
+    "mappings": [
+      {
+        "source_field": "id",
+        "target": "ledger.id",
+        "transform": "none",
+        "confidence": 0.97
+      },
+      {
+        "source_field": "created",
+        "target": "ledger.entry_date",
+        "transform": "date_iso",
+        "confidence": 0.97
+      },
+      {
+        "source_field": "category",
+        "target": "ledger.entry_type",
+        "transform": "none",
+        "confidence": 0.85
+      },
+      {
+        "source_field": "description",
+        "target": "ledger.description",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "grossAmount",
+        "target": "ledger.amount",
+        "transform": "pounds_to_pence",
+        "sign_by": {
+          "field": "transactionType",
+          "negative": [
+            "debit"
+          ],
+          "positive": [
+            "credit"
+          ]
+        },
+        "confidence": 0.9
+      },
+      {
+        "source_field": "landlordId",
+        "target": "ledger.landlord_id",
+        "transform": "none",
+        "confidence": 0.92
+      },
+      {
+        "source_field": "tenancyId",
+        "target": "ledger.tenancy_id",
+        "transform": "none",
+        "confidence": 0.95
+      }
+    ],
+    "split_by": null,
+    "double_entry": null,
+    "unmapped_fields": [
+      "type",
+      "status",
+      "ledger",
+      "netAmount",
+      "taxAmount"
+    ]
+  },
+  "usage": {
+    "steps": 2,
+    "prompt_tokens": 19490,
+    "completion_tokens": 2704,
+    "cost_nanos": 9091800,
+    "tool_calls": [
+      "try_mapping",
+      "sample_rows"
+    ],
+    "ok": true
+  }
+}

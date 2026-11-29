@@ -1,0 +1,155 @@
+{
+  "call_id": "run-0001-L005",
+  "run_id": "run-0001",
+  "role": "mapper",
+  "provider": "deepseek",
+  "model": "deepseek-v4-pro",
+  "step_limit": 6,
+  "started": "2026-11-29T11:59:30.330Z",
+  "steps": [
+    {
+      "request_messages": 2,
+      "response": {
+        "role": "assistant",
+        "content": "",
+        "reasoning_content": "This is a properties file. Columns:\n- id -> properties.id (ref)\n- owner_id -> properties.landlord_id (ref)\n- building_name -> properties.unit? building_name seems to be like \"Flat 29, Raphael Court\" which includes unit and building. Hmm schema has properties.unit and properties.building_no and properties.street.\n- building_number -> properties.building_no\n- street -> properties.street\n- line_2 -> maybe part of street? or town? line_2 has values like Redcliffe, Filton, Congresbury, Clifton, Billesdon, Syston - these are localities/suburbs, not in schema. Could map to? No exact field. Maybe join into street? But street already has its own field. line_2 is additional address line. Schema doesn't have address line 2 except unit? Actually properties fields: unit, building_no, street, town, postcode, uprn. No line_2. So leave unmapped likely. But could join line_2 into street? The instructions say a column that has a field of its own (building number, street) mapped there, not joined. line_2 doesn't have field of its own. Could join street + line_2? But address is street then locality. The schema only has street (and town). line_2 appears to be locality not town. So leave unmapped.\n- town -> properties.town\n- postcode -> properties.postcode\n- country -> unmapped (no country field)\n- is_lettings -> all true, no field. Could be a flag, but no target field. Unmapped.\n- property_type -> no field. Unmapped.\n- epc_expiry_date -> properties.epc_valid_until with date_iso (values like 2031-01-15).\n\nbuilding_name: values like \"Flat 29, Raphael Court\", \"Flat 51, Waverley House\", \"Flat 3\", \"Apartment 2003, The Robinson Building\", \"5, Avondale Court\", \"56, The General\", \"Brookfield House\", \"1, Archfield Court\", \"Flat 3, Lawford Mews\", \"FLAT 2A, THE CLOISTERS\". This looks like unit + building name. Schema properties.unit is text. Should building_name map to properties.unit? Hmm unit typically is flat number. building_name contains both unit and building name. There's no properties.building_name field. So map building_name to properties.unit? That's the closest field for \"unit\". The instructions: \"A field written over several columns ... address in line1/line2/town\". Building name could map to unit. But building_name includes building name too, not exactly unit. However properties has unit and building_no. There's no building name field, so maybe building_name maps to unit. Let's consider: unit = \"Flat 29, Raphael Court\" - that's more than unit. But no better target. Alternatively leave building_name unmapped? The profile says building_name is a distinct text. Hmm.\n\nWait, properties.unit is \"unit\" e.g. flat number. The building_name column actually holds both the unit and building name. But we can't split. The target schema lacks building name. I think map building_name to properties.unit with none, confidence moderate. Is that acceptable? The instructions say never invent a field; map only if field fits. \"unit\" could reasonably hold the building/unit descriptor. Many CRM exports use a \"building_name\" field for property name/unit. I'd map to properties.unit.\n\nActually, maybe building_name should map to properties.unit and building_number to properties.building_no. Yes.\n\nepc_expiry_date date_iso. Check transform with try_mapping maybe. Values are ISO dates. date_iso. Should be fine.\n\nLet me quickly verify with try_mapping for date_iso. But we have limited steps (6). We've used none. Let's run try_mapping maybe to be safe for date.\n\nActually I can just answer. But instructions say use try_mapping before answering when a transform could fail (dates, money). Dates here could fail if any value not ISO. Profile shows 119 filled, 1 empty. Could be one empty. Let me run try_mapping to confirm.\n\nLet me call try_mapping with mappings for epc date and maybe building fields. But try_mapping requires source_field etc.\n\nLet me do try_mapping on epc_expiry_date with date_iso.",
+        "tool_calls": [
+          {
+            "index": 0,
+            "id": "call_00_1iGfp4Yn1tMfvCzMhjgD3780",
+            "type": "function",
+            "function": {
+              "name": "try_mapping",
+              "arguments": "{\"mappings\": [{\"source_field\": \"epc_expiry_date\", \"target\": \"properties.epc_valid_until\", \"transform\": \"date_iso\", \"confidence\": 0.9}]}"
+            }
+          }
+        ]
+      },
+      "usage": {
+        "prompt_tokens": 6002,
+        "completion_tokens": 1035,
+        "total_tokens": 7037,
+        "prompt_tokens_details": {
+          "cached_tokens": 5888
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 950
+        },
+        "prompt_cache_hit_tokens": 5888,
+        "prompt_cache_miss_tokens": 114
+      },
+      "seconds": 14.353,
+      "started": "2026-11-29T11:59:30.330Z",
+      "ended": "2026-11-29T11:59:44.683Z",
+      "tool_results": [
+        {
+          "name": "try_mapping",
+          "result": [
+            {
+              "source_field": "epc_expiry_date",
+              "target": "properties.epc_valid_until",
+              "transform": "date_iso",
+              "converted": 120,
+              "failed": 0,
+              "examples_failed": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "request_messages": 4,
+      "response": {
+        "role": "assistant",
+        "content": "{\"file_kind\": \"properties\", \"mappings\": [{\"source_field\": \"id\", \"target\": \"properties.id\", \"transform\": \"none\", \"confidence\": 1.0}, {\"source_field\": \"owner_id\", \"target\": \"properties.landlord_id\", \"transform\": \"none\", \"confidence\": 1.0}, {\"source_field\": \"building_name\", \"target\": \"properties.unit\", \"transform\": \"none\", \"confidence\": 0.7}, {\"source_field\": \"building_number\", \"target\": \"properties.building_no\", \"transform\": \"none\", \"confidence\": 0.95}, {\"source_field\": \"street\", \"target\": \"properties.street\", \"transform\": \"none\", \"confidence\": 1.0}, {\"source_field\": \"town\", \"target\": \"properties.town\", \"transform\": \"none\", \"confidence\": 1.0}, {\"source_field\": \"postcode\", \"target\": \"properties.postcode\", \"transform\": \"none\", \"confidence\": 1.0}, {\"source_field\": \"epc_expiry_date\", \"target\": \"properties.epc_valid_until\", \"transform\": \"date_iso\", \"confidence\": 0.95}], \"split_by\": null, \"unmapped_fields\": [\"line_2\", \"country\", \"is_lettings\", \"property_type\"]}",
+        "reasoning_content": "Good. Now produce final answer.\n\nMappings:\n- id -> properties.id (none)\n- owner_id -> properties.landlord_id (none)\n- building_name -> properties.unit (none)\n- building_number -> properties.building_no (none)\n- street -> properties.street (none)\n- town -> properties.town (none)\n- postcode -> properties.postcode (none)\n- epc_expiry_date -> properties.epc_valid_until (date_iso)\n\nUnmapped: line_2, country, is_lettings, property_type.\n\nfile_kind properties.\n\nConfidence values: high for clear ones."
+      },
+      "usage": {
+        "prompt_tokens": 7100,
+        "completion_tokens": 424,
+        "total_tokens": 7524,
+        "prompt_tokens_details": {
+          "cached_tokens": 6912
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 130
+        },
+        "prompt_cache_hit_tokens": 6912,
+        "prompt_cache_miss_tokens": 188
+      },
+      "seconds": 3.957,
+      "started": "2026-11-29T11:59:44.686Z",
+      "ended": "2026-11-29T11:59:48.642Z"
+    }
+  ],
+  "answer": {
+    "file_kind": "properties",
+    "mappings": [
+      {
+        "source_field": "id",
+        "target": "properties.id",
+        "transform": "none",
+        "confidence": 1.0
+      },
+      {
+        "source_field": "owner_id",
+        "target": "properties.landlord_id",
+        "transform": "none",
+        "confidence": 1.0
+      },
+      {
+        "source_field": "building_name",
+        "target": "properties.unit",
+        "transform": "none",
+        "confidence": 0.7
+      },
+      {
+        "source_field": "building_number",
+        "target": "properties.building_no",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "street",
+        "target": "properties.street",
+        "transform": "none",
+        "confidence": 1.0
+      },
+      {
+        "source_field": "town",
+        "target": "properties.town",
+        "transform": "none",
+        "confidence": 1.0
+      },
+      {
+        "source_field": "postcode",
+        "target": "properties.postcode",
+        "transform": "none",
+        "confidence": 1.0
+      },
+      {
+        "source_field": "epc_expiry_date",
+        "target": "properties.epc_valid_until",
+        "transform": "date_iso",
+        "confidence": 0.95
+      }
+    ],
+    "split_by": null,
+    "unmapped_fields": [
+      "line_2",
+      "country",
+      "is_lettings",
+      "property_type"
+    ]
+  },
+  "usage": {
+    "steps": 2,
+    "prompt_tokens": 13102,
+    "completion_tokens": 1459,
+    "cost_nanos": 0,
+    "tool_calls": [
+      "try_mapping"
+    ],
+    "ok": true
+  }
+}

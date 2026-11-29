@@ -1,0 +1,165 @@
+{
+  "call_id": "run-0001-L002",
+  "run_id": "run-0001",
+  "role": "mapper",
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "step_limit": 6,
+  "started": "2026-11-29T18:45:20.768Z",
+  "steps": [
+    {
+      "request_messages": 2,
+      "response": {
+        "role": "assistant",
+        "content": "",
+        "reasoning_content": "This is a deposits file. Each row holds a tenancy reference and deposit details.\n\nMapping:\n- Tenancy Reference -> deposits.tenancy_id (ref, none)\n- Property -> unmapped? It's a property address. The file_kind is deposits. Property column... Hmm. Should we map it? The deposits table has no property field. The guidance: \"A row may hold a second kind of record beside the first: a deposit beside its tenancy. Map those columns to the second table (deposits.amount, ...) and the row's own ref to the field that links them (deposits.tenancy_id).\"\n\nProperty address has no target field for deposits. Could map to properties.* but properties has a file of its own presumably (\"Do not create records of a table that has a file of its own (a landlord name in a properties file)\"). So Property -> unmapped. Tenant Names -> unmapped too? Tenant names — there's no tenancy_tenants link here without tenant refs. So unmapped.\n\n- Amount -> deposits.amount, pounds_to_pence\n- Scheme -> deposits.scheme, none\n- Reference Number -> deposits.registration_no, none\n- Registration Date -> hmm. Is there a deposit registration date field? Not in schema. deposits fields: id, tenancy_id, amount, scheme, registration_no, held_by. No registration date. So unmapped. Hmm, but maybe it's date_dmy... no target field. Leave unmapped.\n- Certificate -> unmapped (bool but no field)\n- Prescribed Information -> unmapped.\n- deposits.id? No own id in file; the record's own reference... Tenancy Reference is the tenancy ref, not deposit id.\n\n\"held_by\" — Scheme values include \"Held by Agent\"? Actually that's in Scheme column. Hmm, one row has \"Held by Agent\" as scheme. held_by field... maybe not.\n\nActually could \"Held by Agent\" be a scheme value? It's the only value in that scheme. Hmm, held_by field is text — maybe held_by would be \"Agent\" or \"Landlord\". There's no separate column. So Scheme -> deposits.scheme.\n\nLet me check the registration date — maybe there's a `deposits.registration_no` and that's it. The Registration Date is unmapped.\n\nActually wait: could Registration Date be a deposit protected date? Not in schema. Unmapped.\n\nDouble entry: null.\n\nLet's do a quick try_mapping to verify date/money conversions. Amount uses pounds_to_pence. Let's test the mappings including Registration Date as date_dmy just to check? Not needed.\n\nLet me run one try_mapping call for Amount.\n\nActually I have 6 steps; use one.",
+        "tool_calls": [
+          {
+            "index": 0,
+            "id": "call_00_0cVY2ArctnKDsZT6Snxf8421",
+            "type": "function",
+            "function": {
+              "name": "try_mapping",
+              "arguments": "{\"mappings\": [{\"source_field\": \"Amount\", \"target\": \"deposits.amount\", \"transform\": \"pounds_to_pence\"}, {\"source_field\": \"Tenancy Reference\", \"target\": \"deposits.tenancy_id\", \"transform\": \"none\"}, {\"source_field\": \"Scheme\", \"target\": \"deposits.scheme\", \"transform\": \"none\"}, {\"source_field\": \"Reference Number\", \"target\": \"deposits.registration_no\", \"transform\": \"none\"}, {\"source_field\": \"Registration Date\", \"target\": \"deposits.registration_no\", \"transform\": \"date_dmy\"}]}"
+            }
+          }
+        ]
+      },
+      "usage": {
+        "prompt_tokens": 6825,
+        "completion_tokens": 753,
+        "total_tokens": 7578,
+        "prompt_tokens_details": {
+          "cached_tokens": 6656
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 582
+        },
+        "prompt_cache_hit_tokens": 6656,
+        "prompt_cache_miss_tokens": 169
+      },
+      "seconds": 4.863,
+      "started": "2026-11-29T18:45:20.768Z",
+      "ended": "2026-11-29T18:45:25.630Z",
+      "tool_results": [
+        {
+          "name": "try_mapping",
+          "result": [
+            {
+              "source_field": "Amount",
+              "target": "deposits.amount",
+              "transform": "pounds_to_pence",
+              "converted": 100,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Tenancy Reference",
+              "target": "deposits.tenancy_id",
+              "transform": "none",
+              "converted": 100,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Scheme",
+              "target": "deposits.scheme",
+              "transform": "none",
+              "converted": 100,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Reference Number",
+              "target": "deposits.registration_no",
+              "transform": "none",
+              "converted": 100,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Registration Date",
+              "target": "deposits.registration_no",
+              "transform": "date_dmy",
+              "converted": 100,
+              "failed": 0,
+              "examples_failed": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "request_messages": 4,
+      "response": {
+        "role": "assistant",
+        "content": "{\"file_kind\": \"deposits\", \"mappings\": [{\"source_field\": \"Tenancy Reference\", \"target\": \"deposits.tenancy_id\", \"transform\": \"none\", \"confidence\": 0.95}, {\"source_field\": \"Amount\", \"target\": \"deposits.amount\", \"transform\": \"pounds_to_pence\", \"confidence\": 0.97}, {\"source_field\": \"Scheme\", \"target\": \"deposits.scheme\", \"transform\": \"none\", \"confidence\": 0.95}, {\"source_field\": \"Reference Number\", \"target\": \"deposits.registration_no\", \"transform\": \"none\", \"confidence\": 0.9}], \"split_by\": null, \"double_entry\": null, \"unmapped_fields\": [\"Property\", \"Tenant Names\", \"Registration Date\", \"Certificate\", \"Prescribed Information\"]}",
+        "reasoning_content": "Registration Date has no target field in deposits. Leave unmapped. Property, Tenant Names, Certificate, Prescribed Information unmapped.\n\nWait — Certificate and Prescribed Information are yes/no; no target fields exist. Deposit fields listed: id, tenancy_id, amount, scheme, registration_no, held_by. \"Held by Agent\" scheme value — could map Scheme to held_by? No, one mapping per field; scheme fits scheme.\n\nFinal answer."
+      },
+      "usage": {
+        "prompt_tokens": 7820,
+        "completion_tokens": 283,
+        "total_tokens": 8103,
+        "prompt_tokens_details": {
+          "cached_tokens": 7552
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 92
+        },
+        "prompt_cache_hit_tokens": 7552,
+        "prompt_cache_miss_tokens": 268
+      },
+      "seconds": 1.878,
+      "started": "2026-11-29T18:45:25.632Z",
+      "ended": "2026-11-29T18:45:27.510Z"
+    }
+  ],
+  "answer": {
+    "file_kind": "deposits",
+    "mappings": [
+      {
+        "source_field": "Tenancy Reference",
+        "target": "deposits.tenancy_id",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "Amount",
+        "target": "deposits.amount",
+        "transform": "pounds_to_pence",
+        "confidence": 0.97
+      },
+      {
+        "source_field": "Scheme",
+        "target": "deposits.scheme",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "Reference Number",
+        "target": "deposits.registration_no",
+        "transform": "none",
+        "confidence": 0.9
+      }
+    ],
+    "split_by": null,
+    "double_entry": null,
+    "unmapped_fields": [
+      "Property",
+      "Tenant Names",
+      "Registration Date",
+      "Certificate",
+      "Prescribed Information"
+    ]
+  },
+  "usage": {
+    "steps": 2,
+    "prompt_tokens": 14645,
+    "completion_tokens": 1036,
+    "cost_nanos": 5636700,
+    "tool_calls": [
+      "try_mapping"
+    ],
+    "ok": true
+  }
+}

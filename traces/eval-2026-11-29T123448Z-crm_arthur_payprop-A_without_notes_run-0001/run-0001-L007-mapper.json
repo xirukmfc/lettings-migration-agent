@@ -1,0 +1,424 @@
+{
+  "call_id": "run-0001-L007",
+  "run_id": "run-0001",
+  "role": "mapper",
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "step_limit": 6,
+  "started": "2026-11-29T12:40:54.983Z",
+  "steps": [
+    {
+      "request_messages": 2,
+      "response": {
+        "role": "assistant",
+        "content": "",
+        "reasoning_content": "This is a ledger file. Map:\n\n- id -> ledger.id, none\n- date -> ledger.entry_date, date_iso\n- transaction_type -> ledger.entry_type? Hmm. entry_type is text. transaction_type has values payment/posted payment/invoice/credit note. That's an entry type. income_category is category. Which is entry_type? entry_type text — probably transaction_type. Then income_category would be unmapped? Or entry_type could be income_category. Hmm.\n\nLedger fields: id, entry_date, tenancy_id, landlord_id, entry_type, amount, description.\n\nWe have beneficiary_id -> ledger.landlord_id (L- refs are landlords). reference -> ledger.tenancy_id (T- refs are tenancies).\n\nCredit/debit amounts -> ledger.amount with sign_by using transaction_type? The direction column: credit_amount positive, debit_amount... Hmm, instructions: \"Money in and money out in two columns (paid in / paid out, credit / debit, receipts / payments): map both to the same amount field, the money-in column with pounds_to_pence and the money-out column with negative_pounds_to_pence. Code adds them into one signed amount.\"\n\nThat's the case here: two columns. So credit_amount -> ledger.amount with pounds_to_pence; debit_amount -> ledger.amount with negative_pounds_to_pence.\n\nentry_type: which column? transaction_type seems more like entry type. income_category is category, could be description... but description exists. So income_category unmapped? Hmm, but entry_type could plausibly be income_category too. Let me think: entry_type text — values like \"payment\", \"invoice\", \"credit note\". transaction_type fits best. income_category would be unmapped. But arguably income_category is more meaningful. I'll map transaction_type -> entry_type and leave income_category unmapped. Hmm, but leaving a category column unmapped loses info. The rule: \"Leave a column unmapped when no field fits.\" entry_type is taken by one mapping only.\n\nAlternatively, entry_type = income_category and transaction_type unmapped. Which is more \"entry type\"? I think transaction_type. Go with that.\n\nstatus -> unmapped (all \"processed\", no status field in ledger). Actually could be entry_type? No.\n\nbeneficiary_id -> ledger.landlord_id — but for rent payments the beneficiary is a landlord too apparently (L-refs). Yes.\n\nreference -> ledger.tenancy_id (T-refs, 737 rows). For ledger, tenancy_id can be empty.\n\nLet me quickly verify with try_mapping.\n\nfile_kind: ledger.\n\nLet me run try_mapping to check dates and money.",
+        "tool_calls": [
+          {
+            "index": 0,
+            "id": "call_00_Lhy6M9fkT15NKGruVukZ4871",
+            "type": "function",
+            "function": {
+              "name": "try_mapping",
+              "arguments": "{\"mappings\": [{\"source_field\": \"date\", \"target\": \"ledger.entry_date\", \"transform\": \"date_iso\"}, {\"source_field\": \"credit_amount\", \"target\": \"ledger.amount\", \"transform\": \"pounds_to_pence\"}, {\"source_field\": \"debit_amount\", \"target\": \"ledger.amount\", \"transform\": \"negative_pounds_to_pence\"}]}"
+            }
+          },
+          {
+            "index": 1,
+            "id": "call_01_HJ8ODCYbSpmnphBp0Mjl1107",
+            "type": "function",
+            "function": {
+              "name": "sample_rows",
+              "arguments": "{\"offset\": 1300, \"limit\": 20}"
+            }
+          }
+        ]
+      },
+      "usage": {
+        "prompt_tokens": 5905,
+        "completion_tokens": 727,
+        "total_tokens": 6632,
+        "prompt_tokens_details": {
+          "cached_tokens": 5760
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 560
+        },
+        "prompt_cache_hit_tokens": 5760,
+        "prompt_cache_miss_tokens": 145
+      },
+      "seconds": 3.699,
+      "started": "2026-11-29T12:40:54.983Z",
+      "ended": "2026-11-29T12:40:58.682Z",
+      "tool_results": [
+        {
+          "name": "try_mapping",
+          "result": [
+            {
+              "source_field": "date",
+              "target": "ledger.entry_date",
+              "transform": "date_iso",
+              "converted": 1342,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "credit_amount",
+              "target": "ledger.amount",
+              "transform": "pounds_to_pence",
+              "converted": 1342,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "debit_amount",
+              "target": "ledger.amount",
+              "transform": "negative_pounds_to_pence",
+              "converted": 1342,
+              "failed": 0,
+              "examples_failed": []
+            }
+          ]
+        },
+        {
+          "name": "sample_rows",
+          "result": [
+            {
+              "id": "E-1301",
+              "date": "2026-11-09",
+              "transaction_type": "payment",
+              "income_category": "Rent",
+              "description": "Rent Nov 2026 - ALEXANDER",
+              "credit_amount": "1300.00",
+              "debit_amount": "0.00",
+              "beneficiary_id": "L-038",
+              "reference": "T-059",
+              "status": "processed"
+            },
+            {
+              "id": "E-1302",
+              "date": "2026-11-09",
+              "transaction_type": "payment",
+              "income_category": "Rent",
+              "description": "Rent Nov 2026 - PRYCE",
+              "credit_amount": "975.00",
+              "debit_amount": "0.00",
+              "beneficiary_id": "L-012",
+              "reference": "T-065",
+              "status": "processed"
+            },
+            {
+              "id": "E-1303",
+              "date": "2026-11-09",
+              "transaction_type": "payment",
+              "income_category": "Rent",
+              "description": "Rent Nov 2026 - MENSAH",
+              "credit_amount": "2080.00",
+              "debit_amount": "0.00",
+              "beneficiary_id": "L-044",
+              "reference": "T-093",
+              "status": "processed"
+            },
+            {
+              "id": "E-1304",
+              "date": "2026-11-09",
+              "transaction_type": "payment",
+              "income_category": "Rent",
+              "description": "Rent Nov 2026 - HARVEY",
+              "credit_amount": "1820.00",
+              "debit_amount": "0.00",
+              "beneficiary_id": "L-015",
+              "reference": "T-101",
+              "status": "processed"
+            },
+            {
+              "id": "E-1305",
+              "date": "2026-11-10",
+              "transaction_type": "payment",
+              "income_category": "Rent",
+              "description": "Rent Nov 2026 - DOYLE",
+              "credit_amount": "1105.00",
+              "debit_amount": "0.00",
+              "beneficiary_id": "L-038",
+              "reference": "T-011",
+              "status": "processed"
+            },
+            {
+              "id": "E-1306",
+              "date": "2026-11-10",
+              "transaction_type": "payment",
+              "income_category": "Rent",
+              "description": "Rent Nov 2026 - STEWART",
+              "credit_amount": "1495.00",
+              "debit_amount": "0.00",
+              "beneficiary_id": "L-036",
+              "reference": "T-039",
+              "status": "processed"
+            },
+            {
+              "id": "E-1307",
+              "date": "2026-11-10",
+              "transaction_type": "payment",
+              "income_category": "Rent",
+              "description": "Rent Nov 2026 - FROST",
+              "credit_amount": "1625.00",
+              "debit_amount": "0.00",
+              "beneficiary_id": "L-030",
+              "reference": "T-050",
+              "status": "processed"
+            },
+            {
+              "id": "E-1308",
+              "date": "2026-11-11",
+              "transaction_type": "payment",
+              "income_category": "Rent",
+              "description": "Rent Nov 2026 - TAYLOR",
+              "credit_amount": "1820.00",
+              "debit_amount": "0.00",
+              "beneficiary_id": "L-050",
+              "reference": "T-006",
+              "status": "processed"
+            },
+            {
+              "id": "E-1309",
+              "date": "2026-11-11",
+              "transaction_type": "payment",
+              "income_category": "Rent",
+              "description": "Rent Nov 2026 - NOWAK",
+              "credit_amount": "1755.00",
+              "debit_amount": "0.00",
+              "beneficiary_id": "L-060",
+              "reference": "T-057",
+              "status": "processed"
+            },
+            {
+              "id": "E-1310",
+              "date": "2026-11-11",
+              "transaction_type": "payment",
+              "income_category": "Rent",
+              "description": "Rent Nov 2026 - ROBINSON",
+              "credit_amount": "1170.00",
+              "debit_amount": "0.00",
+              "beneficiary_id": "L-021",
+              "reference": "T-071",
+              "status": "processed"
+            },
+            {
+              "id": "E-1311",
+              "date": "2026-11-12",
+              "transaction_type": "payment",
+              "income_category": "Rent",
+              "description": "Rent Nov 2026 - ADEYEMI",
+              "credit_amount": "1625.00",
+              "debit_amount": "0.00",
+              "beneficiary_id": "L-019",
+              "reference": "T-028",
+              "status": "processed"
+            },
+            {
+              "id": "E-1312",
+              "date": "2026-11-12",
+              "transaction_type": "payment",
+              "income_category": "Rent",
+              "description": "Rent Nov 2026 - REID",
+              "credit_amount": "1300.00",
+              "debit_amount": "0.00",
+              "beneficiary_id": "L-020",
+              "reference": "T-079",
+              "status": "processed"
+            },
+            {
+              "id": "E-1313",
+              "date": "2026-11-13",
+              "transaction_type": "payment",
+              "income_category": "Rent",
+              "description": "Rent Nov 2026 - BATES",
+              "credit_amount": "1105.00",
+              "debit_amount": "0.00",
+              "beneficiary_id": "L-039",
+              "reference": "T-005",
+              "status": "processed"
+            },
+            {
+              "id": "E-1314",
+              "date": "2026-11-13",
+              "transaction_type": "payment",
+              "income_category": "Rent",
+              "description": "Rent Nov 2026 - SINGH",
+              "credit_amount": "975.00",
+              "debit_amount": "0.00",
+              "beneficiary_id": "L-005",
+              "reference": "T-015",
+              "status": "processed"
+            },
+            {
+              "id": "E-1315",
+              "date": "2026-11-13",
+              "transaction_type": "payment",
+              "income_category": "Rent",
+              "description": "Rent Nov 2026 - COOPER",
+              "credit_amount": "1820.00",
+              "debit_amount": "0.00",
+              "beneficiary_id": "L-018",
+              "reference": "T-044",
+              "status": "processed"
+            },
+            {
+              "id": "E-1316",
+              "date": "2026-11-13",
+              "transaction_type": "payment",
+              "income_category": "Rent",
+              "description": "Rent Nov 2026 - ROBINSON",
+              "credit_amount": "1105.00",
+              "debit_amount": "0.00",
+              "beneficiary_id": "L-010",
+              "reference": "T-066",
+              "status": "processed"
+            },
+            {
+              "id": "E-1317",
+              "date": "2026-11-13",
+              "transaction_type": "payment",
+              "income_category": "Rent",
+              "description": "Rent Nov 2026 - FORD",
+              "credit_amount": "1040.00",
+              "debit_amount": "0.00",
+              "beneficiary_id": "L-038",
+              "reference": "T-070",
+              "status": "processed"
+            },
+            {
+              "id": "E-1318",
+              "date": "2026-11-14",
+              "transaction_type": "payment",
+              "income_category": "Rent",
+              "description": "Rent Nov 2026 - PAYNE",
+              "credit_amount": "1820.00",
+              "debit_amount": "0.00",
+              "beneficiary_id": "L-052",
+              "reference": "T-049",
+              "status": "processed"
+            },
+            {
+              "id": "E-1319",
+              "date": "2026-11-14",
+              "transaction_type": "payment",
+              "income_category": "Rent",
+              "description": "Rent Nov 2026 - CAMPBELL",
+              "credit_amount": "1300.00",
+              "debit_amount": "0.00",
+              "beneficiary_id": "L-002",
+              "reference": "T-095",
+              "status": "processed"
+            },
+            {
+              "id": "E-1320",
+              "date": "2026-11-14",
+              "transaction_type": "payment",
+              "income_category": "Rent",
+              "description": "Rent Nov 2026 - PALMER",
+              "credit_amount": "1040.00",
+              "debit_amount": "0.00",
+              "beneficiary_id": "L-042",
+              "reference": "T-110",
+              "status": "processed"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "request_messages": 5,
+      "response": {
+        "role": "assistant",
+        "content": "{\"file_kind\": \"ledger\", \"mappings\": [{\"source_field\": \"id\", \"target\": \"ledger.id\", \"transform\": \"none\", \"confidence\": 0.97}, {\"source_field\": \"date\", \"target\": \"ledger.entry_date\", \"transform\": \"date_iso\", \"confidence\": 0.97}, {\"source_field\": \"reference\", \"target\": \"ledger.tenancy_id\", \"transform\": \"none\", \"confidence\": 0.9}, {\"source_field\": \"beneficiary_id\", \"target\": \"ledger.landlord_id\", \"transform\": \"none\", \"confidence\": 0.9}, {\"source_field\": \"transaction_type\", \"target\": \"ledger.entry_type\", \"transform\": \"none\", \"confidence\": 0.7}, {\"source_field\": \"description\", \"target\": \"ledger.description\", \"transform\": \"none\", \"confidence\": 0.93}, {\"source_field\": \"credit_amount\", \"target\": \"ledger.amount\", \"transform\": \"pounds_to_pence\", \"confidence\": 0.93}, {\"source_field\": \"debit_amount\", \"target\": \"ledger.amount\", \"transform\": \"negative_pounds_to_pence\", \"confidence\": 0.93}], \"split_by\": null, \"unmapped_fields\": [\"income_category\", \"status\"]}",
+        "reasoning_content": "Everything converts. transaction_type -> ledger.entry_type. income_category could also be entry_type but only one. I'll map transaction_type and leave income_category, status unmapped.\n\nActually, hmm: entry_type text — income_category (Rent/Owner/Commission/Deposit) is a category of income, transaction_type is payment/invoice/credit note. \"entry_type\" more likely transaction_type. Keep.\n\nAlso reference -> ledger.tenancy_id: some rows empty (605 empty) — fine.\n\nbeneficiary_id -> ledger.landlord_id.\n\nFinal answer."
+      },
+      "usage": {
+        "prompt_tokens": 8689,
+        "completion_tokens": 417,
+        "total_tokens": 9106,
+        "prompt_tokens_details": {
+          "cached_tokens": 6528
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 119
+        },
+        "prompt_cache_hit_tokens": 6528,
+        "prompt_cache_miss_tokens": 2161
+      },
+      "seconds": 1.892,
+      "started": "2026-11-29T12:40:58.701Z",
+      "ended": "2026-11-29T12:41:00.593Z"
+    }
+  ],
+  "answer": {
+    "file_kind": "ledger",
+    "mappings": [
+      {
+        "source_field": "id",
+        "target": "ledger.id",
+        "transform": "none",
+        "confidence": 0.97
+      },
+      {
+        "source_field": "date",
+        "target": "ledger.entry_date",
+        "transform": "date_iso",
+        "confidence": 0.97
+      },
+      {
+        "source_field": "reference",
+        "target": "ledger.tenancy_id",
+        "transform": "none",
+        "confidence": 0.9
+      },
+      {
+        "source_field": "beneficiary_id",
+        "target": "ledger.landlord_id",
+        "transform": "none",
+        "confidence": 0.9
+      },
+      {
+        "source_field": "transaction_type",
+        "target": "ledger.entry_type",
+        "transform": "none",
+        "confidence": 0.7
+      },
+      {
+        "source_field": "description",
+        "target": "ledger.description",
+        "transform": "none",
+        "confidence": 0.93
+      },
+      {
+        "source_field": "credit_amount",
+        "target": "ledger.amount",
+        "transform": "pounds_to_pence",
+        "confidence": 0.93
+      },
+      {
+        "source_field": "debit_amount",
+        "target": "ledger.amount",
+        "transform": "negative_pounds_to_pence",
+        "confidence": 0.93
+      }
+    ],
+    "split_by": null,
+    "unmapped_fields": [
+      "income_category",
+      "status"
+    ]
+  },
+  "usage": {
+    "steps": 2,
+    "prompt_tokens": 14594,
+    "completion_tokens": 1144,
+    "cost_nanos": 5751000,
+    "tool_calls": [
+      "try_mapping",
+      "sample_rows"
+    ],
+    "ok": true
+  }
+}

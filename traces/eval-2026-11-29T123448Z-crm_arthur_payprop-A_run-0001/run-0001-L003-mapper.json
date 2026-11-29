@@ -1,0 +1,99 @@
+{
+  "call_id": "run-0001-L003",
+  "run_id": "run-0001",
+  "role": "mapper",
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "step_limit": 6,
+  "started": "2026-11-29T12:34:54.382Z",
+  "steps": [
+    {
+      "request_messages": 2,
+      "response": {
+        "role": "assistant",
+        "content": "{\"file_kind\": \"properties\", \"mappings\": [{\"source_field\": \"id\", \"target\": \"properties.id\", \"transform\": \"none\", \"confidence\": 0.95}, {\"source_field\": \"unit_ref\", \"target\": \"properties.unit\", \"transform\": \"none\", \"confidence\": 0.95}, {\"source_field\": \"address_line_1\", \"target\": \"properties.building_no\", \"transform\": \"none\", \"confidence\": 0.9}, {\"source_field\": \"address_line_2\", \"target\": \"properties.street\", \"transform\": \"none\", \"confidence\": 0.9}, {\"source_field\": \"city\", \"target\": \"properties.town\", \"transform\": \"none\", \"confidence\": 0.9}, {\"source_field\": \"postcode\", \"target\": \"properties.postcode\", \"transform\": \"none\", \"confidence\": 0.95}, {\"source_field\": \"owner_id\", \"target\": \"properties.landlord_id\", \"transform\": \"none\", \"confidence\": 0.95}], \"split_by\": null, \"unmapped_fields\": [\"property_id\", \"unit_type\", \"area\", \"county\", \"owner_full_name\", \"unit_status\"]}",
+        "reasoning_content": "Let me think about this file. It's a properties file. Headers: id, property_id, unit_ref, unit_type, address_line_1, address_line_2, area, city, county, postcode, owner_id, owner_full_name, unit_status.\n\nfile_kind: properties.\n\nMappings:\n- id -> properties.id (ref) none. But wait, property_id is 93 distinct over 120 rows — a building reference grouping units. Hmm. properties.id should be the record's own ref. What's the record? Each row is a unit (flat). id is P-001 etc, 120 distinct. property_id is B-F75ED2, 93 distinct — building identifier. There's no target field for building ref... The record's own ref is `id`. So id -> properties.id.\n\n- unit_ref -> properties.unit (text) none.\n- unit_type -> unmapped (no field).\n- address_line_1 -> building name and/or number -> properties.building_no. But some rows have address_line_1 \"7\" (a number) with address_line_2 \"Victoria Square\" (street). Others \"Raphael Court\" with line2 \"Somerset Street\". So building_no = line1, street = line2.\n\n- area -> ? town? city is the town. Hmm. Schema properties: unit, building_no, street, town, postcode. area could be a locality/area — no field. city -> properties.town. area -> unmapped? But area is a suburb (Redcliffe, Filton, Congresbury, Syston, Billesdon, Clifton). Hmm, there's no field for area. Could join area into street? No — mapping only columns that together write one field; street is line2 alone. area is a distinct field with no target → unmapped.\n\nActually maybe address_line_2 + area -> street? That would be \"Somerset Street, Redcliffe\" — not really the street. I think leave area unmapped.\n\n- county: empty -> unmapped.\n- postcode -> properties.postcode.\n- owner_id -> properties.landlord_id (ref) none.\n- owner_full_name -> unmapped (landlords have their own file presumably).\n- unit_status: only \"Let\" — no target field for property status. unmapped.\n\nWait — but the instructions say \"Never leave a building name column unmapped.\" address_line_1 -> properties.building_no. Good. And \"When the file has no column for the flat and it is written inside the building name\" — here there IS a unit_ref column, so unit maps from unit_ref, and building_no from address_line_1.\n\nHmm, but unit_ref values like \"56\", \"5\", \"1\" are flat numbers — fine, properties.unit.\n\nWhat about property_id? Could it map to something? There's no building table. Leave unmapped.\n\nLet me verify there are no dates/money. No. I can skip try_mapping or do one quick check. Should I use a step? Let me do a try_mapping to be safe maybe not needed. I'll just answer.\n\nActually consider: should id -> properties.id, given 120 rows and 120 distinct ids. Yes.\n\nLet me also consider whether area could go to town and city to... no, city is town.\n\nAnswer."
+      },
+      "usage": {
+        "prompt_tokens": 6363,
+        "completion_tokens": 969,
+        "total_tokens": 7332,
+        "prompt_tokens_details": {
+          "cached_tokens": 3456
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 703
+        },
+        "prompt_cache_hit_tokens": 3456,
+        "prompt_cache_miss_tokens": 2907
+      },
+      "seconds": 5.499,
+      "started": "2026-11-29T12:34:54.382Z",
+      "ended": "2026-11-29T12:34:59.881Z"
+    }
+  ],
+  "answer": {
+    "file_kind": "properties",
+    "mappings": [
+      {
+        "source_field": "id",
+        "target": "properties.id",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "unit_ref",
+        "target": "properties.unit",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "address_line_1",
+        "target": "properties.building_no",
+        "transform": "none",
+        "confidence": 0.9
+      },
+      {
+        "source_field": "address_line_2",
+        "target": "properties.street",
+        "transform": "none",
+        "confidence": 0.9
+      },
+      {
+        "source_field": "city",
+        "target": "properties.town",
+        "transform": "none",
+        "confidence": 0.9
+      },
+      {
+        "source_field": "postcode",
+        "target": "properties.postcode",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "owner_id",
+        "target": "properties.landlord_id",
+        "transform": "none",
+        "confidence": 0.95
+      }
+    ],
+    "split_by": null,
+    "unmapped_fields": [
+      "property_id",
+      "unit_type",
+      "area",
+      "county",
+      "owner_full_name",
+      "unit_status"
+    ]
+  },
+  "usage": {
+    "steps": 1,
+    "prompt_tokens": 6363,
+    "completion_tokens": 969,
+    "cost_nanos": 3071700,
+    "tool_calls": [],
+    "ok": true
+  }
+}

@@ -1,0 +1,444 @@
+{
+  "call_id": "run-0001-L002",
+  "run_id": "run-0001",
+  "role": "mapper",
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "step_limit": 6,
+  "started": "2026-11-29T19:06:59.290Z",
+  "steps": [
+    {
+      "request_messages": 2,
+      "response": {
+        "role": "assistant",
+        "content": "",
+        "reasoning_content": "Let me analyze this file. It's a cashbook: Trans No, Trans Date, Bank, Category, Agreement No, Owner Code, Narrative, Receipts, Payments. All rows Bank = \"Client A/C\" only — so this is not a double-entry bank/client split; only client account lines. So double_entry is null.\n\nfile_kind: ledger.\n\nMappings:\n- Trans No -> ledger.id (ref)\n- Trans Date -> ledger.entry_date (date_dmy)\n- Agreement No -> ledger.tenancy_id (ref) — points at tenancy\n- Owner Code -> ledger.landlord_id (ref)\n- Narrative -> ledger.description\n- Receipts -> ledger.amount with pounds_to_pence, sign_by? The instructions say: \"Money in and money out in two columns (paid in / paid out, credit / debit, receipts / payments): map both to the same amount field, the money-in column with pounds_to_pence and the money-out column with negative_pounds_to_pence.\" So map Receipts -> ledger.amount pounds_to_pence, Payments -> ledger.amount negative_pounds_to_pence. That's allowed even though \"each target field filled by at most one mapping\" — special case.\n- Category -> ledger.entry_type? Hmm. Category has values RENT, OWNER PMT, COMM, BOND REC etc. That could be entry_type. But note \"When the account names say which lines are deposits, join the type and the account name into ledger.entry_type\" — that's for double entry. Here Category is the type. So Category -> ledger.entry_type with values? The values are already the words; entry_type is text, so transform none. Could keep as-is: \"RENT\", \"OWNER PMT\"... entry_type text. I'd map Category -> ledger.entry_type transform none.\n- Bank: \"Client A/C\" — a single value column. Does it map? It's the account; ledger has no account field. client_balances.account exists but this isn't client_balances. So Bank -> unmapped.\n- Trans No also could be the \"transaction id\" for double_entry, but double_entry is null since all lines are client.\n\nSo double_entry null.\n\nWait — but is Category a plausible entry_type? Yes. Alternatively unmapped. I think entry_type fits well.\n\nAlso there's a \"TOTAL line at end\" — the empty 1 row.\n\nLet me verify with try_mapping for dates and money.\n\nActually, let me consider: could the Category map to ledger.entry_type with the values as-is? yes.\n\nReported percentages: date formats \"10-Sep-2026\" — that's day-month-year with month name. date_dmy should handle? \"3 Apr 2026\" is date_dmy per instructions. \"10-Sep-2026\" presumably too. Let me test.\n\nLet me run try_mapping.",
+        "tool_calls": [
+          {
+            "index": 0,
+            "id": "call_00_mY6wojur20woYwZeXuV17839",
+            "type": "function",
+            "function": {
+              "name": "try_mapping",
+              "arguments": "{\"mappings\": [{\"source_field\": \"Trans No\", \"target\": \"ledger.id\", \"transform\": \"none\"}, {\"source_field\": \"Trans Date\", \"target\": \"ledger.entry_date\", \"transform\": \"date_dmy\"}, {\"source_field\": \"Agreement No\", \"target\": \"ledger.tenancy_id\", \"transform\": \"none\"}, {\"source_field\": \"Owner Code\", \"target\": \"ledger.landlord_id\", \"transform\": \"none\"}, {\"source_field\": \"Narrative\", \"target\": \"ledger.description\", \"transform\": \"none\"}, {\"source_field\": \"Category\", \"target\": \"ledger.entry_type\", \"transform\": \"none\"}, {\"source_field\": \"Receipts\", \"target\": \"ledger.amount\", \"transform\": \"pounds_to_pence\"}, {\"source_field\": \"Payments\", \"target\": \"ledger.amount\", \"transform\": \"negative_pounds_to_pence\"}]}"
+            }
+          },
+          {
+            "index": 1,
+            "id": "call_01_Jp4K2nmo1qPZpFejSqyx4578",
+            "type": "function",
+            "function": {
+              "name": "sample_rows",
+              "arguments": "{\"offset\": 200, \"limit\": 20}"
+            }
+          }
+        ]
+      },
+      "usage": {
+        "prompt_tokens": 6508,
+        "completion_tokens": 894,
+        "total_tokens": 7402,
+        "prompt_tokens_details": {
+          "cached_tokens": 6272
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 609
+        },
+        "prompt_cache_hit_tokens": 6272,
+        "prompt_cache_miss_tokens": 236
+      },
+      "seconds": 5.378,
+      "started": "2026-11-29T19:06:59.290Z",
+      "ended": "2026-11-29T19:07:04.668Z",
+      "tool_results": [
+        {
+          "name": "try_mapping",
+          "result": [
+            {
+              "source_field": "Trans No",
+              "target": "ledger.id",
+              "transform": "none",
+              "converted": 447,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Trans Date",
+              "target": "ledger.entry_date",
+              "transform": "date_dmy",
+              "converted": 447,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Agreement No",
+              "target": "ledger.tenancy_id",
+              "transform": "none",
+              "converted": 447,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Owner Code",
+              "target": "ledger.landlord_id",
+              "transform": "none",
+              "converted": 447,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Narrative",
+              "target": "ledger.description",
+              "transform": "none",
+              "converted": 447,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Category",
+              "target": "ledger.entry_type",
+              "transform": "none",
+              "converted": 447,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Receipts",
+              "target": "ledger.amount",
+              "transform": "pounds_to_pence",
+              "converted": 447,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Payments",
+              "target": "ledger.amount",
+              "transform": "negative_pounds_to_pence",
+              "converted": 447,
+              "failed": 0,
+              "examples_failed": []
+            }
+          ]
+        },
+        {
+          "name": "sample_rows",
+          "result": [
+            {
+              "Trans No": "E-1097",
+              "Trans Date": "09-Oct-2026",
+              "Bank": "Client A/C",
+              "Category": "RENT",
+              "Agreement No": "T-006",
+              "Owner Code": "L-050",
+              "Narrative": "Rent Oct 2026 - TAYLOR",
+              "Receipts": "1820",
+              "Payments": ""
+            },
+            {
+              "Trans No": "E-1098",
+              "Trans Date": "09-Oct-2026",
+              "Bank": "Client A/C",
+              "Category": "RENT",
+              "Agreement No": "T-011",
+              "Owner Code": "L-038",
+              "Narrative": "Rent Oct 2026 - DOYLE",
+              "Receipts": "1105",
+              "Payments": ""
+            },
+            {
+              "Trans No": "E-1099",
+              "Trans Date": "09-Oct-2026",
+              "Bank": "Client A/C",
+              "Category": "RENT",
+              "Agreement No": "T-028",
+              "Owner Code": "L-019",
+              "Narrative": "Rent Oct 2026 - ADEYEMI",
+              "Receipts": "1625",
+              "Payments": ""
+            },
+            {
+              "Trans No": "E-1100",
+              "Trans Date": "09-Oct-2026",
+              "Bank": "Client A/C",
+              "Category": "RENT",
+              "Agreement No": "T-032",
+              "Owner Code": "L-034",
+              "Narrative": "Rent Oct 2026 - HUSSAIN",
+              "Receipts": "2080",
+              "Payments": ""
+            },
+            {
+              "Trans No": "E-1101",
+              "Trans Date": "09-Oct-2026",
+              "Bank": "Client A/C",
+              "Category": "RENT",
+              "Agreement No": "T-048",
+              "Owner Code": "L-016",
+              "Narrative": "Rent Oct 2026 - BATES",
+              "Receipts": "1885",
+              "Payments": ""
+            },
+            {
+              "Trans No": "E-1102",
+              "Trans Date": "09-Oct-2026",
+              "Bank": "Client A/C",
+              "Category": "RENT",
+              "Agreement No": "T-068",
+              "Owner Code": "L-042",
+              "Narrative": "Rent Oct 2026 - GREEN",
+              "Receipts": "1040",
+              "Payments": ""
+            },
+            {
+              "Trans No": "E-1103",
+              "Trans Date": "10-Oct-2026",
+              "Bank": "Client A/C",
+              "Category": "RENT",
+              "Agreement No": "T-039",
+              "Owner Code": "L-036",
+              "Narrative": "Rent Oct 2026 - STEWART",
+              "Receipts": "1495",
+              "Payments": ""
+            },
+            {
+              "Trans No": "E-1104",
+              "Trans Date": "10-Oct-2026",
+              "Bank": "Client A/C",
+              "Category": "RENT",
+              "Agreement No": "T-050",
+              "Owner Code": "L-030",
+              "Narrative": "Rent Oct 2026 - FROST",
+              "Receipts": "1625",
+              "Payments": ""
+            },
+            {
+              "Trans No": "E-1105",
+              "Trans Date": "11-Oct-2026",
+              "Bank": "Client A/C",
+              "Category": "RENT",
+              "Agreement No": "T-071",
+              "Owner Code": "L-021",
+              "Narrative": "Rent Oct 2026 - ROBINSON",
+              "Receipts": "1170",
+              "Payments": ""
+            },
+            {
+              "Trans No": "E-1106",
+              "Trans Date": "11-Oct-2026",
+              "Bank": "Client A/C",
+              "Category": "RENT",
+              "Agreement No": "T-079",
+              "Owner Code": "L-020",
+              "Narrative": "Rent Oct 2026 - REID",
+              "Receipts": "1300",
+              "Payments": ""
+            },
+            {
+              "Trans No": "E-1107",
+              "Trans Date": "11-Oct-2026",
+              "Bank": "Client A/C",
+              "Category": "RENT",
+              "Agreement No": "T-110",
+              "Owner Code": "L-042",
+              "Narrative": "Rent Oct 2026 - PALMER",
+              "Receipts": "1040",
+              "Payments": ""
+            },
+            {
+              "Trans No": "E-1108",
+              "Trans Date": "12-Oct-2026",
+              "Bank": "Client A/C",
+              "Category": "RENT",
+              "Agreement No": "T-015",
+              "Owner Code": "L-005",
+              "Narrative": "Rent Oct 2026 - SINGH",
+              "Receipts": "975",
+              "Payments": ""
+            },
+            {
+              "Trans No": "E-1109",
+              "Trans Date": "12-Oct-2026",
+              "Bank": "Client A/C",
+              "Category": "RENT",
+              "Agreement No": "T-049",
+              "Owner Code": "L-052",
+              "Narrative": "Rent Oct 2026 - PAYNE",
+              "Receipts": "1820",
+              "Payments": ""
+            },
+            {
+              "Trans No": "E-1110",
+              "Trans Date": "12-Oct-2026",
+              "Bank": "Client A/C",
+              "Category": "RENT",
+              "Agreement No": "T-057",
+              "Owner Code": "L-060",
+              "Narrative": "Rent Oct 2026 - NOWAK",
+              "Receipts": "1755",
+              "Payments": ""
+            },
+            {
+              "Trans No": "E-1111",
+              "Trans Date": "12-Oct-2026",
+              "Bank": "Client A/C",
+              "Category": "RENT",
+              "Agreement No": "T-070",
+              "Owner Code": "L-038",
+              "Narrative": "Rent Oct 2026 - FORD",
+              "Receipts": "1040",
+              "Payments": ""
+            },
+            {
+              "Trans No": "E-1112",
+              "Trans Date": "13-Oct-2026",
+              "Bank": "Client A/C",
+              "Category": "RENT",
+              "Agreement No": "T-095",
+              "Owner Code": "L-002",
+              "Narrative": "Rent Oct 2026 - CAMPBELL",
+              "Receipts": "1300",
+              "Payments": ""
+            },
+            {
+              "Trans No": "E-1113",
+              "Trans Date": "14-Oct-2026",
+              "Bank": "Client A/C",
+              "Category": "RENT",
+              "Agreement No": "T-020",
+              "Owner Code": "L-005",
+              "Narrative": "Rent Oct 2026 - CAMPBELL",
+              "Receipts": "1430",
+              "Payments": ""
+            },
+            {
+              "Trans No": "E-1114",
+              "Trans Date": "14-Oct-2026",
+              "Bank": "Client A/C",
+              "Category": "RENT",
+              "Agreement No": "T-066",
+              "Owner Code": "L-010",
+              "Narrative": "Rent Oct 2026 - ROBINSON",
+              "Receipts": "1105",
+              "Payments": ""
+            },
+            {
+              "Trans No": "E-1115",
+              "Trans Date": "15-Oct-2026",
+              "Bank": "Client A/C",
+              "Category": "RENT",
+              "Agreement No": "T-005",
+              "Owner Code": "L-039",
+              "Narrative": "Rent Oct 2026 - BATES",
+              "Receipts": "1105",
+              "Payments": ""
+            },
+            {
+              "Trans No": "E-1116",
+              "Trans Date": "15-Oct-2026",
+              "Bank": "Client A/C",
+              "Category": "RENT",
+              "Agreement No": "T-044",
+              "Owner Code": "L-018",
+              "Narrative": "Rent Oct 2026 - COOPER",
+              "Receipts": "1820",
+              "Payments": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "request_messages": 5,
+      "response": {
+        "role": "assistant",
+        "content": "{\"file_kind\": \"ledger\",\n \"mappings\": [\n   {\"source_field\": \"Trans No\", \"target\": \"ledger.id\", \"transform\": \"none\", \"confidence\": 0.95},\n   {\"source_field\": \"Trans Date\", \"target\": \"ledger.entry_date\", \"transform\": \"date_dmy\", \"confidence\": 0.95},\n   {\"source_field\": \"Agreement No\", \"target\": \"ledger.tenancy_id\", \"transform\": \"none\", \"confidence\": 0.9},\n   {\"source_field\": \"Owner Code\", \"target\": \"ledger.landlord_id\", \"transform\": \"none\", \"confidence\": 0.9},\n   {\"source_field\": \"Category\", \"target\": \"ledger.entry_type\", \"transform\": \"none\", \"confidence\": 0.75},\n   {\"source_field\": \"Narrative\", \"target\": \"ledger.description\", \"transform\": \"none\", \"confidence\": 0.9},\n   {\"source_field\": \"Receipts\", \"target\": \"ledger.amount\", \"transform\": \"pounds_to_pence\", \"confidence\": 0.95},\n   {\"source_field\": \"Payments\", \"target\": \"ledger.amount\", \"transform\": \"negative_pounds_to_pence\", \"confidence\": 0.95}\n ],\n \"split_by\": null,\n \"double_entry\": null,\n \"unmapped_fields\": [\"Bank\"]}",
+        "reasoning_content": "All mappings convert. Bank column: single value \"Client A/C\" — a bank account designation, not the account name field on client_balances. It's a ledger export but all lines client side, so double_entry null. Bank unmapped.\n\nWait — could Bank be a double_entry account column? double_entry requires transaction id + account + bank values list. Here transaction id is Trans No (each row unique, no duplicates — distinct 447), so no double-entry. Bank is constant, unmapped.\n\nCategory — is ledger.entry_type right? Values like \"RENT\", \"OWNER PMT\" are text. Yes.\n\nFinal answer."
+      },
+      "usage": {
+        "prompt_tokens": 9513,
+        "completion_tokens": 442,
+        "total_tokens": 9955,
+        "prompt_tokens_details": {
+          "cached_tokens": 7296
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 132
+        },
+        "prompt_cache_hit_tokens": 7296,
+        "prompt_cache_miss_tokens": 2217
+      },
+      "seconds": 2.384,
+      "started": "2026-11-29T19:07:04.677Z",
+      "ended": "2026-11-29T19:07:07.062Z"
+    }
+  ],
+  "answer": {
+    "file_kind": "ledger",
+    "mappings": [
+      {
+        "source_field": "Trans No",
+        "target": "ledger.id",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "Trans Date",
+        "target": "ledger.entry_date",
+        "transform": "date_dmy",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "Agreement No",
+        "target": "ledger.tenancy_id",
+        "transform": "none",
+        "confidence": 0.9
+      },
+      {
+        "source_field": "Owner Code",
+        "target": "ledger.landlord_id",
+        "transform": "none",
+        "confidence": 0.9
+      },
+      {
+        "source_field": "Category",
+        "target": "ledger.entry_type",
+        "transform": "none",
+        "confidence": 0.75
+      },
+      {
+        "source_field": "Narrative",
+        "target": "ledger.description",
+        "transform": "none",
+        "confidence": 0.9
+      },
+      {
+        "source_field": "Receipts",
+        "target": "ledger.amount",
+        "transform": "pounds_to_pence",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "Payments",
+        "target": "ledger.amount",
+        "transform": "negative_pounds_to_pence",
+        "confidence": 0.95
+      }
+    ],
+    "split_by": null,
+    "double_entry": null,
+    "unmapped_fields": [
+      "Bank"
+    ]
+  },
+  "usage": {
+    "steps": 2,
+    "prompt_tokens": 16021,
+    "completion_tokens": 1336,
+    "cost_nanos": 6409500,
+    "tool_calls": [
+      "try_mapping",
+      "sample_rows"
+    ],
+    "ok": true
+  }
+}

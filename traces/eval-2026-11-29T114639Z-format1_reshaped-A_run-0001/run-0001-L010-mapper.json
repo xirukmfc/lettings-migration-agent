@@ -1,0 +1,294 @@
+{
+  "call_id": "run-0001-L010",
+  "run_id": "run-0001",
+  "role": "mapper",
+  "provider": "deepseek",
+  "model": "deepseek-v4-pro",
+  "step_limit": 6,
+  "started": "2026-11-29T11:48:09.426Z",
+  "steps": [
+    {
+      "request_messages": 2,
+      "response": {
+        "role": "assistant",
+        "content": "",
+        "reasoning_content": "We need answer JSON. Need map columns. Let's understand file. It's tenancies + deposits likely. Headers: Property Ref, Rent Frequency, Deposit Held, Rental Amount, Deposit Amount, End Date, Scheme Reference, Start Date, Tenancy Ref, Deposit Ref, Scheme, Status, Held By.\n\nRows: tenancy with property ref, rent freq monthly, rental amount, deposit amount, start/end, tenancy ref, status. Deposit info: deposit ref, scheme, scheme reference, held by, deposit held maybe deposit amount duplicate.\n\nTarget schema: tenancies.* and deposits.*. file_kind likely tenancies? But contains deposit record as second kind. Main table tenancies? Could be tenancies with deposits. We need map all fields.\n\nColumns:\n- Property Ref -> tenancies.property_id (ref). Use none.\n- Rent Frequency -> tenancies.rent_frequency (frequency). value \"Monthly\" -> monthly. Transform none. Confidence 1.\n- Deposit Held -> deposits.amount? It's same as Deposit Amount (2025.00) likely deposit amount held. But schema deposits.amount (pence) is deposit amount. There is tenancies.deposit_amount also deposit agreed. Need decide. \"Deposit Amount\" and \"Deposit Held\" both same values mostly? Deposit Held filled 100 empty 10, Deposit Amount filled 108 empty 2. Deposit Held maybe the amount held by agent/scheme; Deposit Amount deposit amount in tenancy. We have target tenancies.deposit_amount (pence) \"deposit agreed in the tenancy.\" And deposits.amount (pence) actual deposit. Which columns map where? Could be both? A file can fill more than one table. We can map Deposit Amount to tenancies.deposit_amount? and Deposit Held to deposits.amount? But note \"The same source column may appear in several mappings\" but \"Each target field filled by at most one mapping\". Both are money. We need map each column to field exactly. Column \"Deposit Held\" maybe deposits.held_by? No Held By separate. \"Deposit Held\" likely amount held. Schema deposits.amount. \"Deposit Amount\" likely tenancy deposit amount agreed. So map:\n  - Deposit Amount -> tenancies.deposit_amount (pence), transform pounds_to_pence.\n  - Deposit Held -> deposits.amount (pence), transform pounds_to_pence.\nBut Deposit Held empty 10, Deposit Amount empty 2. Some rows may not have deposit? Status ended? Still deposits.\n\n- Rental Amount -> tenancies.rent_amount (pence), transform pounds_to_pence.\n- End Date -> tenancies.end_date (date), transform date_dmy (27/02/2027). Confidence 1.\n- Scheme Reference -> deposits.registration_no (text), none.\n- Start Date -> tenancies.start_date (date), date_dmy.\n- Tenancy Ref -> tenancies.id (ref) AND deposits.tenancy_id? We need map link. A file's own record id? This file holds tenancy records. Tenancy Ref is the record's own reference in this file? For tenancies.id, yes map. For deposits, row has Deposit Ref as deposit id and Tenancy Ref as deposit.tenancy_id. So Tenancy Ref maps to tenancies.id and deposits.tenancy_id. \"A ref that points at a record kept in another file goes to ..._id\" but here Tenancy Ref is tenancy id in same file and link. Yes multiple mappings.\n- Deposit Ref -> deposits.id (ref). Also maybe? No.\n- Scheme -> deposits.scheme (text). none. (Could scheme values \"TDS\", \"mydeposits\", \"DPS\" keep).\n- Status -> tenancies.status. Values Current and Ended. Map values {\"Current\": \"current\", \"Ended\": \"ended\"}. target tenancies.status. Transform none with values.\n- Held By -> deposits.held_by (text). none. Values Agent/Scheme.\n\nQuestion: \"Deposit Held\" vs \"Deposit Amount\" duplicate. Need maybe both map same? Cannot. Let's verify with try_mapping? Dates and money. We should use try_mapping before answer? We have at most 6 steps. We already have data and profile. We can call try_mapping with candidate mappings. Need ensure transforms don't fail. We'll run.\n\nCandidate mappings:\n1 source_field Property Ref target tenancies.property_id transform none confidence 1\n2 Rent Frequency target tenancies.rent_frequency transform none confidence 1 (value Monthly? Is target frequency maybe lowercase? Transform none keeps \"Monthly\". Schema frequency = monthly, weekly, annual. \"Monthly\" maybe okay? Notes say frequency use none. So keep Monthly.)\n3 Deposit Held target deposits.amount transform pounds_to_pence confidence 0.9 (but \"Deposit Held\" may be amount held, and deposits.amount is amount. Could be ok.)\n4 Rental Amount target tenancies.rent_amount transform pounds_to_pence confidence 1\n5 Deposit Amount target tenancies.deposit_amount transform pounds_to_pence confidence 0.9\n6 End Date target tenancies.end_date transform date_dmy\n7 Scheme Reference target deposits.registration_no transform none\n8 Start Date target tenancies.start_date transform date_dmy\n9 Tenancy Ref target tenancies.id transform none\n10 Tenancy Ref target deposits.tenancy_id transform none\n11 Deposit Ref target deposits.id transform none\n12 Scheme target deposits.scheme transform none\n13 Status target tenancies.status transform none values {\"Current\":\"current\",\"Ended\":\"ended\"}\n14 Held By target deposits.held_by transform none\n\nAlso file_kind? Since main table? The file holds tenancy rows with deposits. file_kind probably tenancies? Or deposits? The schema says a row may hold second kind. file_kind main table the file holds. It's a tenancies file with deposit details, but there are columns deposit. file_kind should be \"tenancies\"? The row's own ref Tenancy Ref is tenancy id. However it also has deposit ref as own id for deposit. Which is main? The file likely \"tenancy export\" with deposits. I'd set file_kind \"tenancies\". But is there a file_kind \"deposits\"? It includes tenancy data. Main table tenancies because each row is a tenancy and includes deposit. Could also be deposits? But Deposit Ref has 100 filled/10 empty, Tenancy Ref filled all. Deposit data secondary. So file_kind tenancies.\n\nNeed consider \"Deposit Held\" vs \"Deposit Amount\": profile shows Deposit Held distinct 27; Deposit Amount distinct 26. In sample, same values. Deposit Held empty 10, Deposit Amount empty 2. They are probably both the same deposit amount but one maybe amount held at end? Let's inspect more rows? Need maybe sample around rows where one empty? We can sample more but already enough? Could call sample_rows to see rows with empties, but profile enough. But need determine target for each. Let's think schema: deposits.amount = deposit amount. tenancies.deposit_amount = deposit agreed in the tenancy. The file has two deposit amount columns:\n- \"Deposit Amount\" likely agreed deposit in tenancy.\n- \"Deposit Held\" likely amount currently held by scheme/agent. But both target money. The target schema has both deposits.amount and tenancies.deposit_amount. Could map both separately. Which column to which? The file's Deposit Amount likely tenancy deposit (agreed), Deposit Held likely actual deposit amount held. But could be opposite? \"Deposit Held\" is amount held, likely deposits.amount. \"Deposit Amount\" likely tenancy deposit agreed. So yes.\n\nBut potential issue: \"Deposit Held\" empty for rows where no deposit? Deposit Ref empty 10, Scheme empty 10, Held By empty 10. So those rows no deposit record; map Deposit Held to deposits.amount, empty. Good. \"Deposit Amount\" empty 2 maybe tenancy without deposit? Still tenancies.deposit_amount could be empty. Good.\n\nWhat about tenancies.deposit_amount can be mapped from Deposit Amount. Good.\n\nNeed include all headers either mapping or unmapped. All mapped likely.\n\nPotential issue: Rent Frequency value \"Monthly\" should target tenancies.rent_frequency. Schema frequency monthly. Should we use values to lowercase? Notes \"Text, references, yes/no, person/company, status and frequency use none.\" So none keeps \"Monthly\". Accept.\n\nPotential issue: Status values \"Current\"/\"Ended\" need mapping values. Use values.\n\nPotential issue: date transform: \"27/02/2027\" -> date_dmy. Good.\n\nPotential issue: money columns: \"1755.00\", with pounds. use pounds_to_pence. Good. \"Deposit Held\" also 2025.00.\n\nPotential issue: \"Rental Amount\" is monthly rent amount; we map to tenancies.rent_amount with pounds_to_pence. Do we also derive tenancies.rent_monthly? Notes: \"tenancies.rent_monthly is derived by code from rent_amount and rent_frequency; map it only if the file has a monthly figure that is not the rent amount itself.\" Here rent_frequency monthly, rental amount is the rent amount itself. So no rent_monthly. Good.\n\nPotential issue: \"A weekly rent column: map it to tenancies.rent_amount with pounds_to_pence and to tenancies.rent_monthly with weekly_to_monthly.\" Not relevant.\n\nPotential issue: property_ref points to properties.id? Since property file likely separate; but schema notes: \"A ref that points at a record kept in another file goes to the ..._id field that points there, never to that table's .id.\" Here Property Ref is reference to property in another file, map to tenancies.property_id, not properties.id. Correct.\n\nPotential issue: tenancies.id = Tenancy Ref. Good.\n\nPotential issue: deposits.tenancy_id = Tenancy Ref. Good.\n\nPotential issue: deposit id: deposits.id = Deposit Ref. Good.\n\nPotential issue: We don't map Deposit Ref to anything else. Good.\n\nPotential issue: Should \"Tenancy Ref\" be mapped to tenancies.id? The file kind tenancies, yes. But if deposits are second record, Deposit Ref is deposits.id. Both.\n\nNow use try_mapping to validate. We can call try_mapping with above. Let's do.",
+        "tool_calls": [
+          {
+            "index": 0,
+            "id": "call_00_o84zFlh1fGqsejr3BovW5393",
+            "type": "function",
+            "function": {
+              "name": "try_mapping",
+              "arguments": "{\"mappings\": [{\"source_field\": \"Property Ref\", \"target\": \"tenancies.property_id\", \"transform\": \"none\", \"confidence\": 1}, {\"source_field\": \"Rent Frequency\", \"target\": \"tenancies.rent_frequency\", \"transform\": \"none\", \"confidence\": 1}, {\"source_field\": \"Deposit Held\", \"target\": \"deposits.amount\", \"transform\": \"pounds_to_pence\", \"confidence\": 0.9}, {\"source_field\": \"Rental Amount\", \"target\": \"tenancies.rent_amount\", \"transform\": \"pounds_to_pence\", \"confidence\": 1}, {\"source_field\": \"Deposit Amount\", \"target\": \"tenancies.deposit_amount\", \"transform\": \"pounds_to_pence\", \"confidence\": 0.9}, {\"source_field\": \"End Date\", \"target\": \"tenancies.end_date\", \"transform\": \"date_dmy\", \"confidence\": 1}, {\"source_field\": \"Scheme Reference\", \"target\": \"deposits.registration_no\", \"transform\": \"none\", \"confidence\": 1}, {\"source_field\": \"Start Date\", \"target\": \"tenancies.start_date\", \"transform\": \"date_dmy\", \"confidence\": 1}, {\"source_field\": \"Tenancy Ref\", \"target\": \"tenancies.id\", \"transform\": \"none\", \"confidence\": 1}, {\"source_field\": \"Tenancy Ref\", \"target\": \"deposits.tenancy_id\", \"transform\": \"none\", \"confidence\": 1}, {\"source_field\": \"Deposit Ref\", \"target\": \"deposits.id\", \"transform\": \"none\", \"confidence\": 1}, {\"source_field\": \"Scheme\", \"target\": \"deposits.scheme\", \"transform\": \"none\", \"confidence\": 1}, {\"source_field\": \"Status\", \"target\": \"tenancies.status\", \"transform\": \"none\", \"values\": {\"Current\": \"current\", \"Ended\": \"ended\"}, \"confidence\": 1}, {\"source_field\": \"Held By\", \"target\": \"deposits.held_by\", \"transform\": \"none\", \"confidence\": 1}]}"
+            }
+          }
+        ]
+      },
+      "usage": {
+        "prompt_tokens": 6433,
+        "completion_tokens": 2699,
+        "total_tokens": 9132,
+        "prompt_tokens_details": {
+          "cached_tokens": 3328
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 2192
+        },
+        "prompt_cache_hit_tokens": 3328,
+        "prompt_cache_miss_tokens": 3105
+      },
+      "seconds": 31.237,
+      "started": "2026-11-29T11:48:09.426Z",
+      "ended": "2026-11-29T11:48:40.662Z",
+      "tool_results": [
+        {
+          "name": "try_mapping",
+          "result": [
+            {
+              "source_field": "Property Ref",
+              "target": "tenancies.property_id",
+              "transform": "none",
+              "converted": 110,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Rent Frequency",
+              "target": "tenancies.rent_frequency",
+              "transform": "none",
+              "converted": 110,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Deposit Held",
+              "target": "deposits.amount",
+              "transform": "pounds_to_pence",
+              "converted": 110,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Rental Amount",
+              "target": "tenancies.rent_amount",
+              "transform": "pounds_to_pence",
+              "converted": 110,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Deposit Amount",
+              "target": "tenancies.deposit_amount",
+              "transform": "pounds_to_pence",
+              "converted": 110,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "End Date",
+              "target": "tenancies.end_date",
+              "transform": "date_dmy",
+              "converted": 110,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Scheme Reference",
+              "target": "deposits.registration_no",
+              "transform": "none",
+              "converted": 110,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Start Date",
+              "target": "tenancies.start_date",
+              "transform": "date_dmy",
+              "converted": 110,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Tenancy Ref",
+              "target": "tenancies.id",
+              "transform": "none",
+              "converted": 110,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Tenancy Ref",
+              "target": "deposits.tenancy_id",
+              "transform": "none",
+              "converted": 110,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Deposit Ref",
+              "target": "deposits.id",
+              "transform": "none",
+              "converted": 110,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Scheme",
+              "target": "deposits.scheme",
+              "transform": "none",
+              "converted": 110,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Status",
+              "target": "tenancies.status",
+              "transform": "none",
+              "converted": 110,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Held By",
+              "target": "deposits.held_by",
+              "transform": "none",
+              "converted": 110,
+              "failed": 0,
+              "examples_failed": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "request_messages": 4,
+      "response": {
+        "role": "assistant",
+        "content": "{\"file_kind\": \"tenancies\", \"mappings\": [{\"source_field\": \"Property Ref\", \"target\": \"tenancies.property_id\", \"transform\": \"none\", \"confidence\": 1}, {\"source_field\": \"Rent Frequency\", \"target\": \"tenancies.rent_frequency\", \"transform\": \"none\", \"confidence\": 1}, {\"source_field\": \"Deposit Held\", \"target\": \"deposits.amount\", \"transform\": \"pounds_to_pence\", \"confidence\": 0.9}, {\"source_field\": \"Rental Amount\", \"target\": \"tenancies.rent_amount\", \"transform\": \"pounds_to_pence\", \"confidence\": 1}, {\"source_field\": \"Deposit Amount\", \"target\": \"tenancies.deposit_amount\", \"transform\": \"pounds_to_pence\", \"confidence\": 0.9}, {\"source_field\": \"End Date\", \"target\": \"tenancies.end_date\", \"transform\": \"date_dmy\", \"confidence\": 1}, {\"source_field\": \"Scheme Reference\", \"target\": \"deposits.registration_no\", \"transform\": \"none\", \"confidence\": 1}, {\"source_field\": \"Start Date\", \"target\": \"tenancies.start_date\", \"transform\": \"date_dmy\", \"confidence\": 1}, {\"source_field\": \"Tenancy Ref\", \"target\": \"tenancies.id\", \"transform\": \"none\", \"confidence\": 1}, {\"source_field\": \"Tenancy Ref\", \"target\": \"deposits.tenancy_id\", \"transform\": \"none\", \"confidence\": 1}, {\"source_field\": \"Deposit Ref\", \"target\": \"deposits.id\", \"transform\": \"none\", \"confidence\": 1}, {\"source_field\": \"Scheme\", \"target\": \"deposits.scheme\", \"transform\": \"none\", \"confidence\": 1}, {\"source_field\": \"Status\", \"target\": \"tenancies.status\", \"transform\": \"none\", \"values\": {\"Current\": \"current\", \"Ended\": \"ended\"}, \"confidence\": 1}, {\"source_field\": \"Held By\", \"target\": \"deposits.held_by\", \"transform\": \"none\", \"confidence\": 1}], \"split_by\": null, \"unmapped_fields\": []}",
+        "reasoning_content": "Tool says all convert. Need final JSON only. But let's scrutinize \"Deposit Held\" converted 110 despite empty 10: perhaps empty treated okay. Good.\n\nNeed decide file_kind \"tenancies\" or \"deposits\". The file has rows each tenancy and includes deposit. file_kind main table? We'll use \"tenancies\". But maybe because Deposit Ref present and deposit columns, file_kind \"deposits\"? Let's consider instruction: \"A row may hold a second kind of record beside the first: a deposit beside its tenancy. Map those columns to the second table (deposits.amount, ...) and the row's own ref to the field that links them (deposits.tenancy_id). Rows where those columns are empty make no record.\" That exactly describes this file: first kind = tenancy, second = deposit. So file_kind should be tenancies (the first kind). The row's own ref (Tenancy Ref) maps to tenancies.id and deposits.tenancy_id; deposit ref maps to deposits.id. Good.\n\nBut note \"file_kind is the main table the file holds\" and first record = tenancies. Yes.\n\nNeed include split_by null and unmapped_fields empty. All headers mapped. Output one JSON object with file_kind, mappings, split_by: null, unmapped_fields: [].\n\nNeed ensure mappings use exactly header names. Confidence values maybe 1 for most, 0.9 for deposit held/deposit amount? Could keep 1? Need not overthink. The answer schema includes confidence 0..1. We can set 1 for certain, 0.9 for ambiguous. But okay. Maybe Deposit Held vs Deposit Amount confidence 0.9. \n\nLet's think if \"Deposit Held\" maybe should map to tenancies.deposit_amount and \"Deposit Amount\" to deposits.amount? We need be accurate. Which is more likely? Let's parse header names: In UK lettings, tenancy has \"Rental Amount\", \"Deposit Amount\" (deposit required). Deposit record has \"Deposit Held\" (amount currently held/protected), \"Scheme\", \"Scheme Reference\", \"Held By\". The columns group: Property Ref, Rent Frequency, Deposit Held, Rental Amount, Deposit Amount, End Date, Scheme Reference, Start Date, Tenancy Ref, Deposit Ref, Scheme, Status, Held By. Hmm \"Deposit Held\" is placed near rent, maybe it is the deposit amount held by agent? \"Deposit Amount\" near rental amount maybe tenancy deposit. Both. The deposit table needs an amount; that's likely Deposit Held (amount held). The tenancy deposit amount likely Deposit Amount. Good.\n\nCould \"Deposit Held\" be boolean? No values are money. So amount.\n\nPotential issue: deposits.amount should perhaps map from Deposit Amount, and tenancies.deposit_amount from Deposit Held? The phrase \"Deposit Held\" might be actual amount held (deposits.amount), \"Deposit Amount\" agreed tenancy deposit (tenancies.deposit_amount). Yes.\n\nBut note \"deposits.amount (pence)\" and \"tenancies.deposit_amount (pence) deposit agreed in the tenancy.\" The file has \"Deposit Amount\" exactly matching tenancies.deposit_amount. So map Deposit Amount -> tenancies.deposit_amount. \"Deposit Held\" -> deposits.amount. Good.\n\nPotential issue: Should \"Deposit Ref\" be mapped to deposits.id and maybe \"Tenancy Ref\" to deposits.tenancy_id; yes.\n\nPotential issue: Should \"Scheme\" map to deposits.scheme and \"Held By\" to deposits.held_by. yes.\n\nPotential issue: \"Scheme Reference\" maybe registration_no. yes.\n\nPotential issue: \"End Date\"/\"Start Date\" date_dmy. yes.\n\nPotential issue: \"Rent Frequency\" target tenancies.rent_frequency; value Monthly; none. fine.\n\nPotential issue: \"Rental Amount\" target tenancies.rent_amount with pounds_to_pence. But if monthly and rent_amount is pence monthly. yes.\n\nPotential issue: do we need map \"Rental Amount\" also to tenancies.rent_monthly? No because monthly figure equals rent amount itself. Actually rent_monthly is derived by code; if rent_frequency monthly, rent_monthly = rent_amount. Instructions: \"map it only if the file has a monthly figure that is not the rent amount itself.\" Rental Amount is the rent amount itself (monthly), so not map. Good.\n\nPotential issue: status \"Ended\" values. We map to \"ended\" and \"current\". Good.\n\nNow final JSON. Ensure no markdown, only JSON. Let's craft with all mappings. Need maybe include confidence values as numbers. Include split_by null and unmapped_fields empty.\n\nLet's produce."
+      },
+      "usage": {
+        "prompt_tokens": 9781,
+        "completion_tokens": 1506,
+        "total_tokens": 11287,
+        "prompt_tokens_details": {
+          "cached_tokens": 9088
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 1015
+        },
+        "prompt_cache_hit_tokens": 9088,
+        "prompt_cache_miss_tokens": 693
+      },
+      "seconds": 17.053,
+      "started": "2026-11-29T11:48:40.667Z",
+      "ended": "2026-11-29T11:48:57.720Z"
+    }
+  ],
+  "answer": {
+    "file_kind": "tenancies",
+    "mappings": [
+      {
+        "source_field": "Property Ref",
+        "target": "tenancies.property_id",
+        "transform": "none",
+        "confidence": 1
+      },
+      {
+        "source_field": "Rent Frequency",
+        "target": "tenancies.rent_frequency",
+        "transform": "none",
+        "confidence": 1
+      },
+      {
+        "source_field": "Deposit Held",
+        "target": "deposits.amount",
+        "transform": "pounds_to_pence",
+        "confidence": 0.9
+      },
+      {
+        "source_field": "Rental Amount",
+        "target": "tenancies.rent_amount",
+        "transform": "pounds_to_pence",
+        "confidence": 1
+      },
+      {
+        "source_field": "Deposit Amount",
+        "target": "tenancies.deposit_amount",
+        "transform": "pounds_to_pence",
+        "confidence": 0.9
+      },
+      {
+        "source_field": "End Date",
+        "target": "tenancies.end_date",
+        "transform": "date_dmy",
+        "confidence": 1
+      },
+      {
+        "source_field": "Scheme Reference",
+        "target": "deposits.registration_no",
+        "transform": "none",
+        "confidence": 1
+      },
+      {
+        "source_field": "Start Date",
+        "target": "tenancies.start_date",
+        "transform": "date_dmy",
+        "confidence": 1
+      },
+      {
+        "source_field": "Tenancy Ref",
+        "target": "tenancies.id",
+        "transform": "none",
+        "confidence": 1
+      },
+      {
+        "source_field": "Tenancy Ref",
+        "target": "deposits.tenancy_id",
+        "transform": "none",
+        "confidence": 1
+      },
+      {
+        "source_field": "Deposit Ref",
+        "target": "deposits.id",
+        "transform": "none",
+        "confidence": 1
+      },
+      {
+        "source_field": "Scheme",
+        "target": "deposits.scheme",
+        "transform": "none",
+        "confidence": 1
+      },
+      {
+        "source_field": "Status",
+        "target": "tenancies.status",
+        "transform": "none",
+        "values": {
+          "Current": "current",
+          "Ended": "ended"
+        },
+        "confidence": 1
+      },
+      {
+        "source_field": "Held By",
+        "target": "deposits.held_by",
+        "transform": "none",
+        "confidence": 1
+      }
+    ],
+    "split_by": null,
+    "unmapped_fields": []
+  },
+  "usage": {
+    "steps": 2,
+    "prompt_tokens": 16214,
+    "completion_tokens": 4205,
+    "cost_nanos": 0,
+    "tool_calls": [
+      "try_mapping"
+    ],
+    "ok": true
+  }
+}

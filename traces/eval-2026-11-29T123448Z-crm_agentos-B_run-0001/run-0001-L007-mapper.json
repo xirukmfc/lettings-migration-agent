@@ -1,0 +1,101 @@
+{
+  "call_id": "run-0001-L007",
+  "run_id": "run-0001",
+  "role": "mapper",
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "step_limit": 6,
+  "started": "2026-11-29T12:37:11.130Z",
+  "steps": [
+    {
+      "request_messages": 2,
+      "response": {
+        "role": "assistant",
+        "content": "{\"file_kind\": \"landlords\", \"mappings\": [{\"source_field\": \"OID\", \"target\": \"landlords.id\", \"transform\": \"none\", \"confidence\": 0.97}, {\"source_fields\": [\"Forename\", \"Middlename\", \"Surname\"], \"join\": \" \", \"target\": \"landlords.full_name\", \"transform\": \"none\", \"confidence\": 0.92}, {\"source_field\": \"LandlordIsBusiness\", \"target\": \"landlords.kind\", \"transform\": \"company_flag\", \"confidence\": 0.95}, {\"source_field\": \"Email\", \"target\": \"landlords.email\", \"transform\": \"none\", \"confidence\": 0.95}, {\"source_field\": \"Mobile\", \"target\": \"landlords.phone\", \"transform\": \"none\", \"confidence\": 0.6}, {\"source_field\": \"Postcode\", \"target\": \"landlords.postcode\", \"transform\": \"none\", \"confidence\": 0.95}], \"split_by\": null, \"unmapped_fields\": [\"PersonType\", \"Title\", \"Phone\", \"Address1\", \"Address2\", \"Address3\", \"Address4\", \"Country\", \"GDPRConsent\"]}",
+        "reasoning_content": "The file is landlords. Map:\n\n- OID -> landlords.id, none\n- PersonType -> unmapped (all Landlord)\n- Title -> unmapped (empty)\n- Forename + Middlename + Surname -> full_name? Middlename empty in all rows. Join forename, middlename, surname with \" \". That's fine — empty cells skipped. But should I include Middlename? It's empty everywhere; including it is harmless. Maybe simpler: source_fields Forename, Surname join \" \". Hmm, middlename is a name part; joining \" \" is correct. But if middlename always empty, doesn't matter. I'll include it for correctness? Risk: none. But unmapped_fields must include headers not mapped. Either way. I'll include Forename, Middlename, Surname.\n\n- LandlordIsBusiness -> landlords.kind, company_flag\n- Email -> landlords.email\n- Mobile -> landlords.phone? and Phone -> landlords.phone? Only one mapping per target field. Mobile and Phone both phones. Hmm. The rule: each target field filled by at most one mapping; if two columns could fill same field, map only... but here both are phones, only one field. We need to pick one. Which? Mobile filled 39, Phone 20. Institutions (companies) have Phone. But we can only map one. Pick Mobile? Hmm, phone landline for companies. Maybe map Mobile with... Actually could use source_fields join? No, that'd join two phone numbers into one string — bad.\n\nRule says \"If two columns could fill the same field (a postcode column and a full address that also contains the postcode), map only the one that holds exactly that field and leave the other unmapped.\" So pick Mobile (more filled) -> landlords.phone, leave Phone unmapped. Hmm, but that loses company phones. Alternatively map Phone as primary? I'll go with Mobile since it's the more filled and person-focused. Confidence ~0.6.\n\n- Address1..Address4, Postcode: landlords has only postcode field, no address fields. So map Postcode -> landlords.postcode. Address fields unmapped (landlords has no street/town). Address4 is town-ish but no field. So unmapped: Address1-4.\n\n- Country -> unmapped\n- GDPRConsent -> unmapped\n\nAlso company_number? No company number column. bank_key? none.\n\nShould I run try_mapping? Not needed for dates/money; but cheap. I have 6 steps. Maybe skip. Let's just do one try_mapping to verify. Actually compliance — fine, I'll do a quick one.\n\nLet me just answer without tool call. Confidence values.\n\ncheck headroom: person names — Surname for companies is \"Wexcombe Rentals Ltd\" so full_name works.\n\nFull name join: Forename, Middlename, Surname with \" \".\n\nWait: for company rows, Forename often empty, surname = company name. Fine.\n\nPersonType all \"Landlord\" — could map to landlords.kind with values {\"Landlord\": \"person\"}? No, LandlordIsBusiness already covers kind. Leave unmapped.\n\nfile_kind: landlords."
+      },
+      "usage": {
+        "prompt_tokens": 6896,
+        "completion_tokens": 947,
+        "total_tokens": 7843,
+        "prompt_tokens_details": {
+          "cached_tokens": 6656
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 676
+        },
+        "prompt_cache_hit_tokens": 6656,
+        "prompt_cache_miss_tokens": 240
+      },
+      "seconds": 5.012,
+      "started": "2026-11-29T12:37:11.130Z",
+      "ended": "2026-11-29T12:37:16.142Z"
+    }
+  ],
+  "answer": {
+    "file_kind": "landlords",
+    "mappings": [
+      {
+        "source_field": "OID",
+        "target": "landlords.id",
+        "transform": "none",
+        "confidence": 0.97
+      },
+      {
+        "source_fields": [
+          "Forename",
+          "Middlename",
+          "Surname"
+        ],
+        "join": " ",
+        "target": "landlords.full_name",
+        "transform": "none",
+        "confidence": 0.92
+      },
+      {
+        "source_field": "LandlordIsBusiness",
+        "target": "landlords.kind",
+        "transform": "company_flag",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "Email",
+        "target": "landlords.email",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "Mobile",
+        "target": "landlords.phone",
+        "transform": "none",
+        "confidence": 0.6
+      },
+      {
+        "source_field": "Postcode",
+        "target": "landlords.postcode",
+        "transform": "none",
+        "confidence": 0.95
+      }
+    ],
+    "split_by": null,
+    "unmapped_fields": [
+      "PersonType",
+      "Title",
+      "Phone",
+      "Address1",
+      "Address2",
+      "Address3",
+      "Address4",
+      "Country",
+      "GDPRConsent"
+    ]
+  },
+  "usage": {
+    "steps": 1,
+    "prompt_tokens": 6896,
+    "completion_tokens": 947,
+    "cost_nanos": 3205200,
+    "tool_calls": [],
+    "ok": true
+  }
+}

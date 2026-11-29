@@ -1,0 +1,101 @@
+{
+  "call_id": "run-0001-L002",
+  "run_id": "run-0001",
+  "role": "mapper",
+  "provider": "deepseek",
+  "model": "deepseek-v4-pro",
+  "step_limit": 6,
+  "started": "2026-11-29T11:59:45.365Z",
+  "steps": [
+    {
+      "request_messages": 2,
+      "response": {
+        "role": "assistant",
+        "content": "{\"file_kind\": \"properties\", \"mappings\": [{\"source_field\": \"id\", \"target\": \"properties.id\", \"transform\": \"none\", \"confidence\": 1.0}, {\"source_field\": \"letting_landlordId\", \"target\": \"properties.landlord_id\", \"transform\": \"none\", \"confidence\": 1.0}, {\"source_field\": \"address_buildingName\", \"target\": \"properties.unit\", \"transform\": \"none\", \"confidence\": 0.7}, {\"source_field\": \"address_buildingNumber\", \"target\": \"properties.building_no\", \"transform\": \"none\", \"confidence\": 0.95}, {\"source_field\": \"address_line1\", \"target\": \"properties.street\", \"transform\": \"none\", \"confidence\": 0.95}, {\"source_field\": \"address_line3\", \"target\": \"properties.town\", \"transform\": \"none\", \"confidence\": 0.95}, {\"source_field\": \"address_postcode\", \"target\": \"properties.postcode\", \"transform\": \"none\", \"confidence\": 0.99}], \"split_by\": null, \"unmapped_fields\": [\"marketingMode\", \"address_line2\", \"address_line4\", \"address_countryId\", \"type\", \"style\", \"letting_agentRole\", \"epc_created\"]}",
+        "reasoning_content": "This file is properties. Headers: id, marketingMode, address_buildingName, address_buildingNumber, address_line1, address_line2, address_line3, address_line4, address_postcode, address_countryId, type, style, letting_landlordId, letting_agentRole, epc_created.\n\nMap to properties:\n- id -> properties.id (ref)\n- letting_landlordId -> properties.landlord_id (ref)\n- address_postcode -> properties.postcode\n- address_buildingNumber -> properties.building_no\n- address_line1 -> properties.street? But there's also buildingName and line2/line3. We have fields: unit, building_no, street, town, postcode, uprn, epc_valid_until.\n\nProperties fields: unit, building_no, street, town, postcode, uprn, epc_valid_until. There is no buildingName field. Hmm. address_buildingName could be unit? It contains \"Flat 29, Raphael Court\" etc. That's a unit/building name. The schema has `properties.unit`. Could map address_buildingName -> unit. But buildingName also includes building name sometimes. The schema has unit and building_no. Address line1 is street. Address_line2 is district/area, line3 town. There is no field for address_line2. Line2 could be locality, not town. Town is line3 (Bristol/Leicester). So address_line3 -> properties.town. address_line1 -> properties.street. address_buildingNumber -> properties.building_no. address_buildingName -> properties.unit maybe. But unit is often apartment number. \"Flat 29, Raphael Court\" contains building name, might be unit. Should we join buildingName and buildingNumber? No, building_no is separate. We can map buildingName to unit.\n\nBut note the instructions: A column that has a field of its own (building number, street) mapped there, not joined. buildingName is not building number. Map to unit with none.\n\naddress_line2: locality, no target field. Could leave unmapped. Or join line1, line2, line3 into street? No, town has own field. Street should be line1 only. The address lines beyond town maybe unmapped.\n\naddress_line4 all empty -> unmapped.\n\naddress_countryId: no target field. unmapped.\n\ntype/style: no target fields (no property type in schema). unmapped.\n\nmarketingMode: unmapped.\n\nletting_agentRole: unmapped.\n\nepc_created: date ISO? epc_created values look like \"2021-01-15\". Target properties.epc_valid_until (date). Hmm epc_created is when EPC was created, not valid until. But there is only epc_valid_until. Is epc_created a reasonable map? EPC valid until is derived from creation date? Actually EPC valid for 10 years. But the column is epc_created, not epc_valid_until. The target field is epc_valid_until. Mapping created date to valid_until would be wrong unless transform? The instructions say map columns to fields they fill. There's no epc_created target. But there is epc_valid_until. Could map epc_created to epc_valid_until? That would be semantically wrong. But maybe the export's epc_created actually represents valid until? Values 2017-2025, not future (valid until would be 2027-2035). epc_created is creation date. So we should not map it to epc_valid_until because it's not valid until. Leave unmapped? But perhaps code derives? The prompt says each target field filled by at most one mapping, leave unmapped when no field fits. So epc_created should be unmapped? However, the schema only has epc_valid_until. There is no epc_created. So unmapped.\n\nBut wait, the target field epc_valid_until could be derived from epc_created? The prompt doesn't mention a transform for adding 10 years. So no. Leave unmapped.\n\nAddress: The schema fields include unit, building_no, street, town, postcode. buildingName is a building/unit name. I think map to unit.\n\nBut there's also building number. Some rows have both buildingName and buildingNumber (e.g. Flat 3, buildingNumber 7). Unit = Flat 3? building_no = 7. Good.\n\nShould address_line1 be street only. line2 is locality not mapped. line3 town. line4 empty. Good.\n\nLet me verify with try_mapping for transforms: id ref none; landlord id none; postcode none; building_no none; buildingName -> unit none; line1 -> street none; line3 -> town none. epc_created no mapping.\n\nNeed file_kind \"properties\". confidence.\n\nLet's use try_mapping maybe not necessary but we have steps. Could just answer. But we should ensure transforms none won't fail. fine.\n\nHowever, address_buildingName as unit: Some buildingName values \"Flat 29, Raphael Court\" - that's more than unit. But schema has unit. Is there any alternative? No. Maybe map buildingName to unit and buildingNumber to building_no.\n\nWhat about address_line1 street: values like \"ROSSETT DRIVE\" etc. good.\n\nLine2 values: Redcliffe, Filton, Congresbury, Syston, Billesdon, Clifton - these are localities/suburbs. No field. unmapped.\n\nLine3: Bristol/Leicester -> town. good.\n\nLet me finalize.\n\nNeed include every header either in mappings or unmapped_fields.\n\nMappings:\n- id -> properties.id, none, conf 1\n- address_buildingName -> properties.unit, none, conf 0.7? Hmm buildingName could be unit. confidence moderate 0.7.\n- address_buildingNumber -> properties.building_no, none, 0.95\n- address_line1 -> properties.street, none, 0.95\n- address_line3 -> properties.town, none, 0.95\n- address_postcode -> properties.postcode, none, 0.99\n- letting_landlordId -> properties.landlord_id, none, 0.99\n\nUnmapped: marketingMode, address_line2, address_line4, address_countryId, type, style, letting_agentRole, epc_created.\n\nWait address_line4 empty all rows. Still header must appear in unmapped_fields.\n\nCould epc_created map to epc_valid_until? I think no. Let's leave unmapped.\n\nActually, think again: The schema has properties.epc_valid_until. The file has epc_created. There is no properties.epc_created target. So unmapped.\n\nShould we map epc_created with a transform? No transform adds 10 years. Unmapped.\n\nAnswer JSON.\n\nLet me ensure no split_by. file_kind properties.\n\nDouble check: \"A file may fill more than one table.\" Here properties only plus landlord ref. That's fine.\n\nWe don't need try_mapping since all transforms none. But perhaps to be safe with buildingName->unit none no failure. Good.\n\nFinal JSON."
+      },
+      "usage": {
+        "prompt_tokens": 6790,
+        "completion_tokens": 1832,
+        "total_tokens": 8622,
+        "prompt_tokens_details": {
+          "cached_tokens": 6784
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 1542
+        },
+        "prompt_cache_hit_tokens": 6784,
+        "prompt_cache_miss_tokens": 6
+      },
+      "seconds": 22.334,
+      "started": "2026-11-29T11:59:45.365Z",
+      "ended": "2026-11-29T12:00:07.699Z"
+    }
+  ],
+  "answer": {
+    "file_kind": "properties",
+    "mappings": [
+      {
+        "source_field": "id",
+        "target": "properties.id",
+        "transform": "none",
+        "confidence": 1.0
+      },
+      {
+        "source_field": "letting_landlordId",
+        "target": "properties.landlord_id",
+        "transform": "none",
+        "confidence": 1.0
+      },
+      {
+        "source_field": "address_buildingName",
+        "target": "properties.unit",
+        "transform": "none",
+        "confidence": 0.7
+      },
+      {
+        "source_field": "address_buildingNumber",
+        "target": "properties.building_no",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "address_line1",
+        "target": "properties.street",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "address_line3",
+        "target": "properties.town",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "address_postcode",
+        "target": "properties.postcode",
+        "transform": "none",
+        "confidence": 0.99
+      }
+    ],
+    "split_by": null,
+    "unmapped_fields": [
+      "marketingMode",
+      "address_line2",
+      "address_line4",
+      "address_countryId",
+      "type",
+      "style",
+      "letting_agentRole",
+      "epc_created"
+    ]
+  },
+  "usage": {
+    "steps": 1,
+    "prompt_tokens": 6790,
+    "completion_tokens": 1832,
+    "cost_nanos": 0,
+    "tool_calls": [],
+    "ok": true
+  }
+}

@@ -1,0 +1,99 @@
+{
+  "call_id": "run-0001-L003",
+  "run_id": "run-0001",
+  "role": "mapper",
+  "provider": "deepseek",
+  "model": "deepseek-v4-pro",
+  "step_limit": 6,
+  "started": "2026-11-29T11:54:38.051Z",
+  "steps": [
+    {
+      "request_messages": 2,
+      "response": {
+        "role": "assistant",
+        "content": "{\n  \"file_kind\": \"properties\",\n  \"mappings\": [\n    {\n      \"source_field\": \"id\",\n      \"target\": \"properties.id\",\n      \"transform\": \"none\",\n      \"confidence\": 1.0\n    },\n    {\n      \"source_field\": \"owner_id\",\n      \"target\": \"properties.landlord_id\",\n      \"transform\": \"none\",\n      \"confidence\": 1.0\n    },\n    {\n      \"source_field\": \"unit_ref\",\n      \"target\": \"properties.unit\",\n      \"transform\": \"none\",\n      \"confidence\": 0.95\n    },\n    {\n      \"source_field\": \"address_line_1\",\n      \"target\": \"properties.building_no\",\n      \"transform\": \"none\",\n      \"confidence\": 0.8\n    },\n    {\n      \"source_field\": \"address_line_2\",\n      \"target\": \"properties.street\",\n      \"transform\": \"none\",\n      \"confidence\": 0.9\n    },\n    {\n      \"source_field\": \"city\",\n      \"target\": \"properties.town\",\n      \"transform\": \"none\",\n      \"confidence\": 0.95\n    },\n    {\n      \"source_field\": \"postcode\",\n      \"target\": \"properties.postcode\",\n      \"transform\": \"none\",\n      \"confidence\": 1.0\n    }\n  ],\n  \"split_by\": null,\n  \"unmapped_fields\": [\n    \"property_id\",\n    \"unit_type\",\n    \"area\",\n    \"county\",\n    \"owner_full_name\",\n    \"unit_status\"\n  ]\n}",
+        "reasoning_content": "We need answer JSON only. Need map columns. Let's understand file. It's properties/units. Headers: id, property_id, unit_ref, unit_type, address_line_1, address_line_2, area, city, county, postcode, owner_id, owner_full_name, unit_status.\n\nWe need map to target schema. Main table properties. Each row is a property/unit with id P-xxx, property_id B-xxxx (likely building/block reference?), unit_ref, unit_type, address lines, area, city, county empty, postcode, owner_id, owner_full_name, unit_status.\n\nSchema properties fields: id (ref), landlord_id (ref), unit (text), building_no (text), street (text), town (text), postcode (text), uprn, epc_valid_until. There's no property_id field separate except id. Maybe id is property id? The file has both id and property_id. property_id repeats (distinct 93 vs 120). Looks like each row is a unit within a building/property. But schema properties.id is the property record's own reference. Which column is properties.id? The row's own reference likely \"id\" (P-001 unique 120). property_id could be a building reference not in target schema? There is no target field for building_id except maybe uprn? No. Could property_id map to... maybe properties.id? But row id is unique for each unit. In lettings, properties likely units? The schema has unit and building_no/street. So each row is a property (unit). id P-xxx is properties.id. property_id B-xxxx might be a parent building ref, but schema doesn't have building reference. Could map to properties.uprn? No, uprn is unique property reference number, but B-F75ED2 isn't UPRN. Leave unmapped.\n\nunit_ref -> properties.unit (text). unit_type is Flat/House: no target field? It's property type, not in schema. Could map? No property_type field. leave unmapped or maybe unit? Unit already unit_ref. Leave unit_type unmapped.\n\nAddress columns: address_line_1 and address_line_2 vary. Need building_no and street. Some address_line_1 contains building number (7, 24, 2, 29, 31, 2, 56, 1, 53), others have building name (Raphael Court, Waverley House, The Robinson Building, Church House, Allen House, Avondale Court, The General, Brookfield House, Archfield Court, Lawford Mews 28, The Maltings 12, The Cloisters 22). address_line_2 is street name. Need map building_no and street. We can't easily parse building_no vs building name from line_1 automatically without transform. Schema building_no (text) could be the numeric building number. But line_1 sometimes combined \"The Maltings, 12\", \"Lawford Mews, 28\", \"THE CLOISTERS, 22\". No transform for parsing. We should map exactly fields. Maybe address_line_1 to properties.building_no? But it's not only number, often building name. Could be building_no field includes house name? Text. Hmm.\n\nAddress fields over several columns: The instruction says address in line 1 / line 2 / town can join to properties.street? Actually target fields separate: unit, building_no, street, town, postcode. We have unit_ref for unit, postcode for postcode, city for town maybe, area? county? address lines for building_no and street.\n\nPotential mappings:\n- properties.id = id\n- properties.landlord_id = owner_id\n- properties.unit = unit_ref\n- properties.building_no = address_line_1? Maybe if line1 contains number and building name? Better: address_line_1 -> properties.building_no? Many values like \"Raphael Court\" are building names, not numbers. But building_no field text can hold name? Schema has building_no, not building_name. Hmm. The address_line_2 is street, line_1 could be building name/number. There is no building_name field, so building_no likely should capture line_1 (the building identifier) and street line_2. But line_1 sometimes \"7\", \"24\", \"2\" numbers; sometimes names. This is acceptable as building_no text. Could map line_1 to building_no and line_2 to street. Alternatively join line1 and line2? No, separate fields.\n\nWait properties.building_no and properties.street are separate. address_line_1 is the first line (building number or name), address_line_2 is street. So map address_line_1 -> properties.building_no, address_line_2 -> properties.street. Confidence moderate.\n\nBut address_line_1 sometimes \"The Maltings, 12\" includes building name + number. Still text, okay.\n\n- properties.town = city (Bristol/Leicester). area might be locality/neighbourhood, but schema has town only. Could area map to town? No, city is town. area could be part of address but no field; leave unmapped? Actually town is city. area is a district/village, no target. Leave unmapped.\n- county empty -> leave unmapped.\n- properties.postcode = postcode.\n- owner_full_name: landlord name. But properties file can hold landlord name; instructions: \"Do not create records of a table that has a file of its own (a landlord name in a properties file): map the ref to the link field (properties.landlord_id) and leave the rest.\" So owner_full_name should be unmapped. We map owner_id to properties.landlord_id only. Good.\n- unit_status \"Let\" all rows, no target in properties? tenancy status? No, properties table has no status. Could map to tenancies.status? But no tenancy id. This file is properties; unit_status is maybe property status but not in schema. Leave unmapped.\n- property_id maybe leave unmapped. Could map to... No target.\n\nNeed determine file_kind: properties. The row also has landlord ref, but main table properties. file_kind properties.\n\nNeed include all headers either mappings or unmapped_fields. So unmapped: property_id, unit_type, area, county, owner_full_name, unit_status. Also maybe address_line_1 and address_line_2 mapped.\n\nShould we use source_fields join? The instruction says join columns that together write one field. We have separate building_no and street, so no join. But maybe properties.street should combine address_line_1 + address_line_2? No because building_no separate. They are separate fields, don't join.\n\nWhat about unit_ref empty for houses. properties.unit should be empty for houses. Map unit_ref -> properties.unit none. Empty stays empty. Good.\n\nNeed maybe try_mapping? Transforms all none, no failure. We can answer without tool call. But maybe we should verify mapping with try_mapping? Not necessary since all text/ref none. We have 6 steps but can answer directly.\n\nNeed JSON only. Confidence values. We'll set:\n- id -> properties.id, none, 1.0? id is unique, yes.\n- owner_id -> properties.landlord_id, none, 1.0\n- unit_ref -> properties.unit, none, 0.95\n- address_line_1 -> properties.building_no, none, 0.8 (because sometimes building name)\n- address_line_2 -> properties.street, none, 0.9\n- city -> properties.town, none, 0.95\n- postcode -> properties.postcode, none, 1.0\n\nNeed think about property_id. Could property_id be properties.id? Row id P-001 is a unit, property_id B-... is a building. The target schema properties table probably one record per property, where property might be the unit? The file is lettings \"properties\" with unit_ref, unit_type. The schema has properties.unit and building_no, street, etc. So each row is a property/unit. id P-001 is properties.id. property_id is parent building, no target. Confirm: target fields properties.id ref, properties.landlord_id, properties.unit, building_no, street, town, postcode, uprn, epc. No building ref. So property_id unmapped.\n\nCould property_id map to properties.uprn? UPRN is numeric/standard unique property reference number, not B-... no. No.\n\nCould owner_full_name map to landlords.full_name? Instructions explicitly say don't create records of table with own file; map ref only. So no.\n\nunit_status all \"Let\", maybe could map to tenancies.status? But file has no tenancy id and is not tenancies. The property status isn't tenancy status. Leave unmapped.\n\nunit_type maybe map to properties.unit? No, unit_ref is unit. Leave unmapped.\n\narea maybe part of town? Some rows area has village e.g. Congresbury while city Bristol. Target properties.town should be city? town likely Bristol. area is locality, no field. Leave unmapped.\n\ncounty empty, unmapped.\n\nNow answer with file_kind properties, mappings, split_by null, unmapped_fields.\n\nNeed ensure exact header strings. We'll include \"id\", \"property_id\", etc.\n\nLet's craft final JSON.\n\nShould we include confidence in each mapping? required yes? Schema says mappings each with source_field/target/transform/confidence. Yes.\n\nFinal."
+      },
+      "usage": {
+        "prompt_tokens": 6112,
+        "completion_tokens": 2363,
+        "total_tokens": 8475,
+        "prompt_tokens_details": {
+          "cached_tokens": 6016
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 2026
+        },
+        "prompt_cache_hit_tokens": 6016,
+        "prompt_cache_miss_tokens": 96
+      },
+      "seconds": 77.52,
+      "started": "2026-11-29T11:54:38.051Z",
+      "ended": "2026-11-29T11:55:55.571Z"
+    }
+  ],
+  "answer": {
+    "file_kind": "properties",
+    "mappings": [
+      {
+        "source_field": "id",
+        "target": "properties.id",
+        "transform": "none",
+        "confidence": 1.0
+      },
+      {
+        "source_field": "owner_id",
+        "target": "properties.landlord_id",
+        "transform": "none",
+        "confidence": 1.0
+      },
+      {
+        "source_field": "unit_ref",
+        "target": "properties.unit",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "address_line_1",
+        "target": "properties.building_no",
+        "transform": "none",
+        "confidence": 0.8
+      },
+      {
+        "source_field": "address_line_2",
+        "target": "properties.street",
+        "transform": "none",
+        "confidence": 0.9
+      },
+      {
+        "source_field": "city",
+        "target": "properties.town",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "postcode",
+        "target": "properties.postcode",
+        "transform": "none",
+        "confidence": 1.0
+      }
+    ],
+    "split_by": null,
+    "unmapped_fields": [
+      "property_id",
+      "unit_type",
+      "area",
+      "county",
+      "owner_full_name",
+      "unit_status"
+    ]
+  },
+  "usage": {
+    "steps": 1,
+    "prompt_tokens": 6112,
+    "completion_tokens": 2363,
+    "cost_nanos": 0,
+    "tool_calls": [],
+    "ok": true
+  }
+}

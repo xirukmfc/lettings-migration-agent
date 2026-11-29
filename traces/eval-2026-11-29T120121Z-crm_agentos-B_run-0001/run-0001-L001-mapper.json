@@ -1,0 +1,181 @@
+{
+  "call_id": "run-0001-L001",
+  "run_id": "run-0001",
+  "role": "mapper",
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "step_limit": 6,
+  "started": "2026-11-29T12:03:11.418Z",
+  "steps": [
+    {
+      "request_messages": 2,
+      "response": {
+        "role": "assistant",
+        "content": "",
+        "reasoning_content": "This is a ledger file. TransactionOID -> ledger.id, TransactionAuthorisedDate -> ledger.entry_date (date_iso, with time dropped), TransactionAmount -> ledger.amount (pounds_to_pence; but amounts already have minus signs — so pounds_to_pence, no sign_by), TenancyOID -> ledger.tenancy_id, LandlordOID -> ledger.landlord_id, Description -> ledger.description.\n\nTransactionPerson and TransactionProperty: TransactionPerson has 56 distinct matching LandlordOID 56 distinct — this is the landlord name in the ledger file. But landlords have a file of their own? Rule: \"Do not create records of a table that has a file of its own (a landlord name in a properties file): map the ref to the link field and leave the rest.\" Here landlord is a table that presumably has its own file. So TransactionPerson unmapped? But wait, TransactionPerson could be landlord name... The landlord id goes to ledger.landlord_id, and the name should be left unmapped. Similarly TransactionProperty is the full address, properties have their own file, so unmapped.\n\nHmm, but the landlord name in the ledger — since transaction rows are per landlord, mapping name to landlords.full_name would be duplicating. The rule says do not create records of a table that has a file of its own. So leave unmapped.\n\nLet me verify date and money transforms with try_mapping.\n\nDate \"2026-05-01T00:00:00\" — date_iso with time dropped. Money \"2025\" and \"-97.5\" — pounds_to_pence. Check that negative values exist (yes), so no sign_by.\n\nLet me run try_mapping.",
+        "tool_calls": [
+          {
+            "index": 0,
+            "id": "call_00_TbfwVwwFOBhjohiyQ2Mf1159",
+            "type": "function",
+            "function": {
+              "name": "try_mapping",
+              "arguments": "{\"mappings\": [{\"source_field\": \"TransactionOID\", \"target\": \"ledger.id\", \"transform\": \"none\"}, {\"source_field\": \"TransactionAuthorisedDate\", \"target\": \"ledger.entry_date\", \"transform\": \"date_iso\"}, {\"source_field\": \"TransactionAmount\", \"target\": \"ledger.amount\", \"transform\": \"pounds_to_pence\"}, {\"source_field\": \"TenancyOID\", \"target\": \"ledger.tenancy_id\", \"transform\": \"none\"}, {\"source_field\": \"LandlordOID\", \"target\": \"ledger.landlord_id\", \"transform\": \"none\"}, {\"source_field\": \"Description\", \"target\": \"ledger.description\", \"transform\": \"none\"}]}"
+            }
+          }
+        ]
+      },
+      "usage": {
+        "prompt_tokens": 5713,
+        "completion_tokens": 551,
+        "total_tokens": 6264,
+        "prompt_tokens_details": {
+          "cached_tokens": 4736
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 357
+        },
+        "prompt_cache_hit_tokens": 4736,
+        "prompt_cache_miss_tokens": 977
+      },
+      "seconds": 3.459,
+      "started": "2026-11-29T12:03:11.418Z",
+      "ended": "2026-11-29T12:03:14.877Z",
+      "tool_results": [
+        {
+          "name": "try_mapping",
+          "result": [
+            {
+              "source_field": "TransactionOID",
+              "target": "ledger.id",
+              "transform": "none",
+              "converted": 1343,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "TransactionAuthorisedDate",
+              "target": "ledger.entry_date",
+              "transform": "date_iso",
+              "converted": 1343,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "TransactionAmount",
+              "target": "ledger.amount",
+              "transform": "pounds_to_pence",
+              "converted": 1343,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "TenancyOID",
+              "target": "ledger.tenancy_id",
+              "transform": "none",
+              "converted": 1343,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "LandlordOID",
+              "target": "ledger.landlord_id",
+              "transform": "none",
+              "converted": 1343,
+              "failed": 0,
+              "examples_failed": []
+            },
+            {
+              "source_field": "Description",
+              "target": "ledger.description",
+              "transform": "none",
+              "converted": 1343,
+              "failed": 0,
+              "examples_failed": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "request_messages": 4,
+      "response": {
+        "role": "assistant",
+        "content": "{\"file_kind\": \"ledger\", \"mappings\": [{\"source_field\": \"TransactionOID\", \"target\": \"ledger.id\", \"transform\": \"none\", \"confidence\": 0.97}, {\"source_field\": \"TransactionAuthorisedDate\", \"target\": \"ledger.entry_date\", \"transform\": \"date_iso\", \"confidence\": 0.97}, {\"source_field\": \"TransactionAmount\", \"target\": \"ledger.amount\", \"transform\": \"pounds_to_pence\", \"confidence\": 0.95}, {\"source_field\": \"TenancyOID\", \"target\": \"ledger.tenancy_id\", \"transform\": \"none\", \"confidence\": 0.95}, {\"source_field\": \"LandlordOID\", \"target\": \"ledger.landlord_id\", \"transform\": \"none\", \"confidence\": 0.95}, {\"source_field\": \"Description\", \"target\": \"ledger.description\", \"transform\": \"none\", \"confidence\": 0.95}], \"split_by\": null, \"unmapped_fields\": [\"TransactionPerson\", \"TransactionProperty\"]}",
+        "reasoning_content": "All convert. Now decide about TransactionPerson and TransactionProperty.\n\nTransactionPerson: 56 distinct names matching 56 landlords — this is the landlord name. Landlords table has its own file presumably. Rule says leave rest unmapped, map only the ref. So unmapped.\n\nTransactionProperty: full address, properties have their own file → unmapped.\n\nledger.entry_type? No column with type values; Description is free text. Leave unmapped.\n\nSo unmapped_fields: TransactionPerson, TransactionProperty.\n\nHmm, but could TransactionPerson be the tenant name? Distinct 56 = landlord distinct count, and 1342 filled matching LandlordOID filled 1342. So landlord. Unmapped.\n\nfile_kind: ledger.\n\nConfidence: high for the main ones."
+      },
+      "usage": {
+        "prompt_tokens": 6555,
+        "completion_tokens": 398,
+        "total_tokens": 6953,
+        "prompt_tokens_details": {
+          "cached_tokens": 6144
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 160
+        },
+        "prompt_cache_hit_tokens": 6144,
+        "prompt_cache_miss_tokens": 411
+      },
+      "seconds": 2.527,
+      "started": "2026-11-29T12:03:14.899Z",
+      "ended": "2026-11-29T12:03:17.425Z"
+    }
+  ],
+  "answer": {
+    "file_kind": "ledger",
+    "mappings": [
+      {
+        "source_field": "TransactionOID",
+        "target": "ledger.id",
+        "transform": "none",
+        "confidence": 0.97
+      },
+      {
+        "source_field": "TransactionAuthorisedDate",
+        "target": "ledger.entry_date",
+        "transform": "date_iso",
+        "confidence": 0.97
+      },
+      {
+        "source_field": "TransactionAmount",
+        "target": "ledger.amount",
+        "transform": "pounds_to_pence",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "TenancyOID",
+        "target": "ledger.tenancy_id",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "LandlordOID",
+        "target": "ledger.landlord_id",
+        "transform": "none",
+        "confidence": 0.95
+      },
+      {
+        "source_field": "Description",
+        "target": "ledger.description",
+        "transform": "none",
+        "confidence": 0.95
+      }
+    ],
+    "split_by": null,
+    "unmapped_fields": [
+      "TransactionPerson",
+      "TransactionProperty"
+    ]
+  },
+  "usage": {
+    "steps": 2,
+    "prompt_tokens": 12268,
+    "completion_tokens": 949,
+    "cost_nanos": 4819200,
+    "tool_calls": [
+      "try_mapping"
+    ],
+    "ok": true
+  }
+}
