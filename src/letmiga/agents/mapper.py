@@ -16,6 +16,7 @@ FILE_KINDS = ["landlords", "properties", "tenants", "contacts", "tenancies", "te
               "ledger", "balances", "client_balances", "unknown"]
 TRANSFORM_HELP = {
     "none": "keep the text as it is",
+    "epc_issued_to_expiry": "the date an EPC was made / issued / lodged, to the date it expires (+10 years)",
     "company_flag": "a yes/no (true/false) column saying the party is a company: yes -> company, no -> person",
     "date_dmy": "day/month/year date to ISO; a time after it is dropped",
     "date_iso": "year-month-day date, checked; a time after it (2026-05-01T09:00:00Z) is dropped",

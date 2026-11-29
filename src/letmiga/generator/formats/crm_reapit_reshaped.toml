@@ -1,0 +1,44 @@
+# crm_reapit re-cut (generator/reshape.py).
+# - each tenant's contact joined to its tenancy link: one file with the person and the link
+# - properties split by columns: the address in one file, the landlord link and EPC in another
+# - landlords split by columns: the person in one file, the address in another
+# - transactions split by rows
+# - columns shuffled
+
+name = "crm_reapit_reshaped"
+extends = "crm_reapit"
+
+[[reshape]]
+op = "join"
+left = "tenancy_relationships.csv"
+right = "contacts.csv"
+left_key = "associatedId"
+right_key = "id"
+name = "tenancy_people.csv"
+
+[[reshape]]
+op = "split_columns"
+file = "properties.csv"
+key = ["id"]
+parts = [
+  { name = "property_addresses.csv", columns = ["address_buildingName", "address_buildingNumber", "address_line1", "address_line2", "address_line3", "address_line4", "address_postcode", "address_countryId"] },
+  { name = "property_lettings.csv", columns = "rest" },
+]
+
+[[reshape]]
+op = "split_columns"
+file = "landlords.csv"
+key = ["id"]
+parts = [
+  { name = "landlord_people.csv", columns = ["active", "officeId", "related_type", "related_name", "related_title", "related_forename", "related_surname", "related_email", "related_mobilePhone", "related_homePhone", "related_workPhone"] },
+  { name = "landlord_addresses.csv", columns = "rest" },
+]
+
+[[reshape]]
+op = "split_rows"
+file = "transactions.csv"
+parts = ["transactions_1.csv", "transactions_2.csv"]
+
+[[reshape]]
+op = "shuffle_columns"
+files = "all"

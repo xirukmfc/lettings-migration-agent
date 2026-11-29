@@ -82,6 +82,19 @@ def negative_pounds_to_pence(s: str) -> int:
     return -pounds_to_pence(s)
 
 
+def epc_issued_to_expiry(s: str) -> str:
+    """The day an EPC was made (issued, lodged, created) to the day it runs out: an EPC is valid
+    for ten years. Reads a year-first or a day-first date."""
+    try:
+        d = date.fromisoformat(date_iso(s))
+    except ValueError:
+        d = date.fromisoformat(date_dmy(s))
+    try:
+        return d.replace(year=d.year + 10).isoformat()
+    except ValueError:  # 29 February
+        return d.replace(year=d.year + 10, day=28).isoformat()
+
+
 def company_flag(s: str) -> str:
     """A yes/no column that says whether the party is a company ("is business: true")."""
     key = s.strip().lower()
@@ -95,6 +108,7 @@ def company_flag(s: str) -> str:
 TRANSFORMS = {
     "none": lambda s: s,
     "company_flag": company_flag,
+    "epc_issued_to_expiry": epc_issued_to_expiry,
     "negative_pounds_to_pence": negative_pounds_to_pence,
     "date_dmy": date_dmy,
     "date_iso": date_iso,

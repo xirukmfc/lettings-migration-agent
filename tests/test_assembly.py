@@ -251,3 +251,70 @@ def test_code_reads_a_signed_column_as_written_when_sign_by_is_left_in(tmp_path)
           sign_by={"field": "Type", "negative": [], "positive": ["Rent", "Deposit To Scheme"]})]}})
     assert [tuple(r) for r in rows(con, "ledger", "id", "amount")] == [("E1", 130000), ("E2", -20000)]
     assert any("sign_by not used" in p.error for p in res.problems)
+
+
+# --- cases found by the re-cut formats, eval 2026-11-29 ---------------------------------
+
+TERMS = "tid,start\nT-1,2026-01-01\nT-2,2026-02-01\n"
+TERMS_ANS = {"file_kind": "tenancies", "mappings": [m("tid", "tenancies.id"), m("start", "tenancies.start_date", "date_iso")]}
+
+
+def test_a_file_of_another_kind_adds_fields_to_records_it_names_by_id(tmp_path):
+    """Rent kept beside the deposit, in a file about deposits: it joins its tenancy by the id."""
+    money = "dep,tid,rent,freq,held\nD-1,T-1,900.00,Monthly,1000.00\nD-2,T-2,800.00,Monthly,950.00\n"
+    ans = {"file_kind": "deposits", "mappings": [
+        m("dep", "deposits.id"), m("tid", "deposits.tenancy_id"), m("held", "deposits.amount", "pounds_to_pence"),
+        m("tid", "tenancies.id"), m("rent", "tenancies.rent_amount", "pounds_to_pence"),
+        m("freq", "tenancies.rent_frequency")]}
+    for order in ({"a.csv": TERMS, "b.csv": money}, {"a.csv": money, "b.csv": TERMS}):  # either file first
+        (tmp_path / str(len(order["a.csv"]))).mkdir()
+        names = {"a.csv": TERMS_ANS if order["a.csv"] is TERMS else ans,
+                 "b.csv": TERMS_ANS if order["b.csv"] is TERMS else ans}
+        con, res = run_files(tmp_path / str(len(order["a.csv"])), order, names)
+        assert [tuple(r) for r in rows(con, "tenancies", "id", "start_date", "rent_monthly")] == [
+            ("T-1", "2026-01-01", 90000), ("T-2", "2026-02-01", 80000)]
+        assert len(rows(con, "deposits", "id")) == 2
+        assert not [p for p in res.problems if "rejected" in p.error]
+
+
+def test_adding_fields_never_makes_a_second_record(tmp_path):
+    """The other file disagrees on a value: reported, and no 'T-1#2' appears."""
+    money = "dep,tid,start,held\nD-1,T-1,2025-12-25,1000.00\nD-9,T-9,2026-01-01,1.00\n"
+    ans = {"file_kind": "deposits", "mappings": [
+        m("dep", "deposits.id"), m("tid", "deposits.tenancy_id"), m("held", "deposits.amount", "pounds_to_pence"),
+        m("tid", "tenancies.id"), m("start", "tenancies.start_date", "date_iso")]}
+    con, res = run_files(tmp_path, {"a.csv": TERMS + "T-9,2026-01-01\n" + "T-8,2026-01-01\nT-7,2026-01-01\n",
+                                    "b.csv": money + "D-8,T-8,2026-01-01,1.00\nD-7,T-7,2026-01-01,1.00\n"},
+                         {"a.csv": TERMS_ANS, "b.csv": ans})
+    assert [r[0] for r in rows(con, "tenancies", "id")] == ["T-1", "T-2", "T-7", "T-8", "T-9"]
+    assert rows(con, "tenancies", "start_date")[0][0] == "2026-01-01"  # the tenancies file's own value stays
+    assert any("these values not used" in p.error for p in res.problems)
+
+
+def test_an_amount_in_a_rejected_column_is_reported_on_every_row(tmp_path):
+    con, res = run_files(tmp_path, {"t.csv": "tid,rent\nT-1,900.00\nT-2,\n"}, {"t.csv": {
+        "file_kind": "tenancies", "mappings": [m("tid", "tenancies.id"),
+                                               m("rent", "tenancies.rent_amount", "date_iso")]}})
+    lost = [p for p in res.problems if "not read" in p.error]
+    assert [(p.row_no, p.value) for p in lost] == [(1, "900.00")]
+
+
+@pytest.mark.parametrize("cell,unit,building", [
+    ("Flat 29, Raphael Court", "Flat 29", "Raphael Court"),
+    ("Flat 3, 7", "Flat 3", "7"),
+    ("Flat 15, Felix Court, 23A", "Flat 15", "Felix Court, 23A"),
+    ("Apartment 2003, The Robinson Building", "Apartment 2003", "The Robinson Building"),
+    ("Flat 2A", "Flat 2A", None),
+    ("Raphael Court", None, "Raphael Court"),
+    ("53", None, "53"),
+])
+def test_a_flat_inside_the_building_cell_goes_to_unit(cell, unit, building):
+    rec = {"building_no": cell, "unit": None}
+    normalize.derive("properties", rec)
+    assert (rec["unit"], rec["building_no"]) == (unit, building)
+
+
+def test_a_unit_column_is_never_overwritten():
+    rec = {"building_no": "Flat 9, Court", "unit": "Flat 2"}
+    normalize.derive("properties", rec)
+    assert rec == {"building_no": "Flat 9, Court", "unit": "Flat 2"}

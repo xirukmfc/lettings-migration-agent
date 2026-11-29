@@ -24,6 +24,14 @@ Notes on the schema:
   The same source column may appear in several mappings (e.g. the tenant ref goes
   to `tenants.id` and to `tenancy_tenants.tenant_id`).
 - `tenancies.deposit_amount` is the deposit agreed in the tenancy.
+- `properties.unit` is the flat / apartment / room, `properties.building_no` the building's
+  name and / or number. When the file has no column for the flat and it is written inside the
+  building name ("Flat 29, Raphael Court"), map the building name column (joined with the
+  building number column if there is one: `source_fields`, `join: ", "`) to
+  `properties.building_no`; code moves a leading flat to `unit`. Never leave a building name
+  column unmapped.
+- `properties.epc_valid_until` is the day the EPC expires. A column with the day the EPC was
+  made (created, issued, lodged) is not that: use the transform `epc_issued_to_expiry`.
 - `balances.statement_date` is the date of the bank balance.
 - `tenancies.rent_monthly` is derived by code from rent_amount and rent_frequency;
   map it only if the file has a monthly figure that is not the rent amount itself.
@@ -89,6 +97,12 @@ those columns to the second table (`deposits.amount`, ...) and the row's own ref
 that links them (`deposits.tenancy_id`). Rows where those columns are empty make no record.
 Do not create records of a table that has a file of its own (a landlord name in a properties
 file): map the ref to the link field (`properties.landlord_id`) and leave the rest.
+
+A file may hold more fields of records kept in another file under another name: the rest of
+each tenancy (rent, deposit agreed) beside its deposit, a landlord's address keyed by the
+landlord ref. Then map those columns to that table and the ref to its `.id` as well
+(`tenancies.id`, `landlords.id`): code joins rows with the same id into one record. The kind
+of a file is the kind of record its id column names, not what its other columns look like.
 
 ## Tools
 

@@ -191,7 +191,13 @@ Records over several files (added 2026-11-29): rows of one table with the same i
 files are one record, assembled field by field. If both files fill a field with different values,
 the rows are kept apart and reported (two branches may number alike). A record of a second table
 beside the first in a row (a deposit beside its tenancy) is made only when the row fills it.
-Required fields are judged over all the files of a table.
+Required fields are judged over the files that give the record's id.
+A file may add fields to records another file holds when it names them by their id; it never
+makes records of that table itself, and a conflicting value is reported, not used. A file whose
+ids are another table's ids is sent back (it holds more fields of those records). An amount in a
+column whose mapping was rejected is reported on every row that held it. A flat written inside
+the building cell ("Flat 29, Raphael Court") is moved to `unit` when the file has no unit column
+(this is `split_address`). `epc_issued_to_expiry`: the day an EPC was made, plus ten years.
 
 Code checks: target exists in schema, required fields are covered, trial load passes.
 Across files (added 2026-11-29): a reference column must point at records another file holds

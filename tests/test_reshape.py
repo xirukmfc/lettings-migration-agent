@@ -75,20 +75,30 @@ def cells(tabs: list[Table]) -> Counter:
     return Counter((h, r[i]) for x in tabs for r in x.rows for i, h in enumerate(x.headers) if r[i] != "")
 
 
+RESHAPED = ["format1_reshaped", "format2_reshaped", "crm_street_reshaped", "crm_reapit_reshaped"]
+
+
+@pytest.mark.parametrize("name", RESHAPED)
 @pytest.mark.parametrize("package", ["A", "B"])
-def test_reshaped_format1_loses_nothing(ds, package):
-    fmt = load_format("format1_reshaped")
-    base = tables(ds, load_format("format1"), package)
+def test_reshaped_format_loses_nothing(ds, package, name):
+    """Every filled cell of the base format is in the re-cut one, once (a key column once per part)."""
+    import tomllib
+    from letmiga.generator.export import FORMATS_DIR
+    with open(FORMATS_DIR / f"{name}.toml", "rb") as f:
+        base_name = tomllib.load(f)["extends"]
+    fmt = load_format(name)
+    base = tables(ds, load_format(base_name), package)
     got = tables(ds, fmt, package)
     expected = cells(base)
+    work = list(base)  # the tables as each operation finds them
     for op in fmt["reshape"]:
         if op["op"] == "split_columns":  # the key is repeated in every extra part
-            src = next(x for x in base if x.name == op["file"])
+            src = next(x for x in work if x.name == op["file"])
             for _ in op["parts"][1:]:
                 for k in op["key"]:
                     expected.update((k, r[src.headers.index(k)]) for r in src.rows)
         if op["op"] == "join":  # the right key is dropped, right columns may be renamed
-            right = next(x for x in base if x.name == op["right"])
+            right = next(x for x in work if x.name == op["right"])
             for r in right.rows:
                 for i, h in enumerate(right.headers):
                     if r[i] == "":
@@ -96,6 +106,7 @@ def test_reshaped_format1_loses_nothing(ds, package):
                     expected[(h, r[i])] -= 1
                     if h != op["right_key"]:
                         expected[(op.get("rename", {}).get(h, h), r[i])] += 1
+        work = reshape.apply(work, [op], fmt["name"])
     assert cells(got) == +expected
 
 

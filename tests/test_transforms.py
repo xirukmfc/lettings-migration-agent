@@ -61,3 +61,9 @@ def test_company_flag_rejects_other_words():
 @_pytest.mark.parametrize("word,kind", [("contact", "person"), ("Business", "company"), ("organisation", "company")])
 def test_more_words_for_person_and_company(word, kind):
     assert transforms.to_type(word, "kind") == kind
+
+
+@_pytest.mark.parametrize("text,iso", [("2021-01-15", "2031-01-15"), ("15/01/2021", "2031-01-15"),
+                                       ("2020-02-29", "2030-02-28"), ("2021-01-15T00:00:00Z", "2031-01-15")])
+def test_epc_issue_date_becomes_its_expiry(text, iso):
+    assert transforms.epc_issued_to_expiry(text) == iso

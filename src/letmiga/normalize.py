@@ -361,9 +361,19 @@ def convert(raw: str | None, transform: str, ftype: str):
     return to_type(TRANSFORMS[transform](s), ftype)
 
 
+_UNIT_FIRST = re.compile(r"^\s*((?:flat|apartment|apt|unit|room|studio|suite|maisonette)\.?\s+[\w/-]+)\s*(?:,\s*(.+))?$",
+                         re.I)
+
+
 def derive(table: str, rec: dict) -> None:
     """Fields computed from other fields of the same record."""
     # SPEC §4 rent_monthly; SPEC §11 #6 weekly rent x 52 / 12
+    # SPEC §6 split_address: a flat written inside the building cell ("Flat 29, Raphael Court",
+    # "Flat 3, 7") when the file has no unit column: the leading unit goes to `unit`
+    if table == "properties" and not rec.get("unit") and rec.get("building_no"):
+        m = _UNIT_FIRST.match(rec["building_no"])
+        if m:
+            rec["unit"], rec["building_no"] = m.group(1).strip(), (m.group(2) or "").strip() or None
     if table == "tenancies" and rec.get("rent_monthly") is None:
         if rec.get("rent_amount") is not None and rec.get("rent_frequency") is not None:
             rec["rent_monthly"] = per_month(rec["rent_amount"], rec["rent_frequency"])
@@ -408,12 +418,16 @@ def tables_for(role_table: str, role_tables: set[str], mapped: set[str]) -> set[
 
 def normalise_file(con: sqlite3.Connection, run_id: str, file_id: str, headers: list[str],
                    mappings: list[Mapping], split: dict | None = None,
-                   home: set[str] | None = None) -> tuple[dict[str, int], list[Problem]]:
+                   home: set[str] | None = None, enrich: set[str] | None = None,
+                   skip: set[str] | None = None) -> tuple[dict[str, int], list[Problem]]:
     """Carry out a file's mappings, row by row. `home`: the tables the file is about; a record of
-    another table (a deposit beside its tenancy) is made only when the row fills it."""
+    another table (a deposit beside its tenancy) is made only when the row fills it. `enrich`:
+    tables this call may only add fields to, by id, never make records of (their own file makes
+    them); `skip`: tables left for another call."""
     by_table: dict[str, list[Mapping]] = defaultdict(list)
     for m in mappings:
-        by_table[m.target_table].append(m)
+        if m.target_table not in (skip or set()):
+            by_table[m.target_table].append(m)
     spec = {id(m): m.as_dict() for m in mappings}
     routes = {str(k).strip().lower(): v for k, v in (split or {}).get("values", {}).items()}
     role_tables = set(routes.values())
@@ -481,6 +495,14 @@ def normalise_file(con: sqlite3.Connection, run_id: str, file_id: str, headers: 
                     file_id, row_no, None, wanted,
                     f"{table} {wanted!r} is also in {other['source_file']} with other values "
                     f"({'; '.join(conflicts)}): kept apart, not assembled"))
+            if enrich and table in enrich:  # only adds to records another file made: never a new one
+                if other is None:
+                    row_problems.append(Problem(file_id, row_no, None, wanted,
+                                                f"no {table} record {wanted!r} to add these fields to"))
+                problems += [Problem(p.file_id, p.row_no, p.source_field, p.value,
+                                     p.error.replace("kept apart, not assembled", "these values not used"))
+                             for p in row_problems]
+                continue
             problems += row_problems
             rec["id"] = unique_id(con, run_id, table, wanted or f"{file_id}:{row_no}", file_id, row_no, problems)
             insert(con, run_id, table, rec, file_id, row_no)
@@ -650,6 +672,25 @@ def cross_file_problems(answers: list[tuple], rows_of: Callable[[str], list[dict
                                      f"column {col!r} holds amounts in {beside} rows where the mapped amount is empty "
                                      "or zero, and is not mapped: if it is money out, map it to ledger.amount with "
                                      "negative_pounds_to_pence beside the money-in column (no sign_by)"})
+        # the ids of this file's records are another table's ids: the file holds more fields of
+        # those records (an address file keyed by the landlord ref), not records of its own kind
+        for t in sorted(home):
+            idm = next((x for x in r["mappings"] if x.get("target") == f"{t}.id"), None)
+            keys = _column(rows, idm) if idm else []
+            if not keys:
+                continue
+            for other_t, other_ids in ids.items():
+                if other_t == t or not other_ids or name in owner.get(other_t, []):
+                    continue
+                own_elsewhere = {v for ofid, _, o in live if ofid != fid and t in home_tables(o)
+                                 for x in o["mappings"] if x.get("target") == f"{t}.id" for v in _column(rows_of(ofid), x)}
+                hit = sum(1 for v in keys if v in other_ids)
+                if hit / len(keys) >= REF_MIN_MATCH and sum(1 for v in keys if v in own_elsewhere) / len(keys) < 0.2:
+                    out[fid].append({"source_field": label(idm), "target": idm["target"], "reason":
+                                     f"{hit} of {len(keys)} of these ids are ids of {other_t} held in "
+                                     f"{', '.join(owner[other_t])}, not of {t}: this file holds more fields of those "
+                                     f"{other_t} records; use file_kind {other_t!r} and map its columns to {other_t}.*"})
+                    break
         # a column joined into one field and also filling another field of the same table
         for m in r["mappings"]:
             if len(sources(m)) < 2:
@@ -672,9 +713,22 @@ def cross_file_problems(answers: list[tuple], rows_of: Callable[[str], list[dict
             # a table with a file of its own is filled only from that file
             others = [n for n in owner.get(table, []) if n != name]
             if table not in home and table not in LINK_TABLES and others:
+                # a file may add fields to records another file holds, when it names them by their
+                # id: the rows are then assembled (normalise_file). It may not make records of its own.
+                idm = next((x for x in r["mappings"] if x.get("target") == f"{table}.id"), None)
+                keys = _column(rows, idm) if idm else []
+                adds = any(x.get("target", "").startswith(table + ".") and x.get("target") != f"{table}.id"
+                           for x in r["mappings"])
+                if adds and keys and ids.get(table) \
+                        and sum(1 for v in keys if v in ids[table]) / len(keys) >= REF_MIN_MATCH:
+                    continue
                 refs = [f"{t}.{f}" for (t, f), to in schema.REFERENCES.items() if to == table and t in home]
-                hint = (f"; if this column names a {table} record, map it to {' or '.join(refs)}" if refs
-                        else "; leave it unmapped")
+                if field == "id":
+                    hint = (f"; if this column only points at a {table} record, map it to {' or '.join(refs)}"
+                            if refs else "; leave it unmapped")
+                else:
+                    hint = (f"; if this file holds more fields of those {table} records, map the column with "
+                            f"their ref to {table}.id as well: rows with the same id are joined into one record")
                 out[fid].append({"source_field": label(m), "target": m["target"],
                                  "reason": f"{table} records come from {', '.join(others)}: this file must not "
                                            f"create {table} records of its own{hint}"})
@@ -793,6 +847,8 @@ def write(con: sqlite3.Connection, run_id: str, answers: list[tuple]) -> ParseRe
             con.execute("UPDATE field_map SET status = 'rejected' WHERE run_id = ? AND file_id = ?", (run_id, file_id))
             continue
         ready.append((file_id, headers, response, mappings, split))
+    problems += lost_amounts(con, run_id, ready, answers)
+    later: list[tuple] = []
     covered: dict[str, dict[str, set[str]]] = {}
     for file_id, _, _, mappings, _ in ready:
         mine: dict[str, set[str]] = defaultdict(set)
@@ -809,12 +865,49 @@ def write(con: sqlite3.Connection, run_id: str, answers: list[tuple]) -> ParseRe
                     if "id" in fs and "id" in covered[file_id].get(t, set()):
                         elsewhere[t] |= fs
         problems += missing_required(file_id, mappings, elsewhere)
-        c, p = normalise_file(con, run_id, file_id, headers, mappings, split, home_tables(response))
+        home = home_tables(response)
+        # fields this file adds to records another file holds (cross_file_problems let them through
+        # because the file names those records by id): carried out after every file made its own
+        adds = {m.target_table for m in mappings if m.target_table not in home | LINK_TABLES
+                and any(o != file_id and m.target_table in home_tables(r) for o, _, r, _, _ in ready)
+                and any(x.target_table == m.target_table and x.target_field == "id" for x in mappings)}
+        later.append((file_id, headers, mappings, split, home, adds))
+        c, p = normalise_file(con, run_id, file_id, headers, mappings, split, home, skip=adds)
         problems += p
         for t, n in c.items():
             counts[t] += n
+    for file_id, headers, mappings, split, home, adds in later:
+        if adds:
+            ms = [m for m in mappings if m.target_table in adds]
+            _, p = normalise_file(con, run_id, file_id, headers, ms, None, home, enrich=adds)
+            problems += p
     save_problems(con, run_id, problems)
     return ParseResult(dict(counts), problems)
+
+
+def lost_amounts(con, run_id: str, ready: list[tuple], answers: list[tuple]) -> list[Problem]:
+    """An amount the Mapper found in a file but whose mapping code rejected, with no other column
+    filling that field anywhere: the money would vanish without a word. Every row that held it is
+    reported, so its record goes to a person (SPEC §7 Money: always careful)."""
+    filled = {(m.target_table, m.target_field) for _, _, _, mappings, _ in ready for m in mappings}
+    accepted = {fid: {(m.source_field, m.target_table, m.target_field) for m in mappings}
+                for fid, _, _, mappings, _ in ready}
+    out = []
+    for file_id, _, _, response in answers:
+        if not response or file_id not in accepted:
+            continue
+        for m in response.get("mappings", []):
+            if not isinstance(m, dict) or schema.field_type(m.get("target", "")) != "pence":
+                continue
+            table, _, field = m["target"].partition(".")
+            if (label(m), table, field) in accepted[file_id] or (table, field) in filled:
+                continue
+            for row_no, data in con.execute(
+                    "SELECT row_no, data FROM raw_rows WHERE run_id = ? AND file_id = ? ORDER BY row_no", (run_id, file_id)):
+                if clean(raw_text(json.loads(data), m)) is not None:
+                    out.append(Problem(file_id, row_no, label(m), raw_text(json.loads(data), m),
+                                       f"amount for {table}.{field} not read: the column was not used"))
+    return out
 
 
 def save_problems(con: sqlite3.Connection, run_id: str, problems: list[Problem]) -> None:

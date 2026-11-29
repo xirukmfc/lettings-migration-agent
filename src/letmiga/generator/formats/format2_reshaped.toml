@@ -1,0 +1,43 @@
+# Format 2 re-cut (generator/reshape.py): a different cut from format1_reshaped.
+# - contacts (landlords and tenants in one file, told apart by a role column) split by rows
+# - tenancies split by columns: dates and status in one file, rent and deposit in another
+# - deposits joined into the tenancies money file
+# - transactions (money in / money out columns, a TOTAL line) split by rows
+# - columns shuffled, file names say nothing
+
+name = "format2_reshaped"
+extends = "format2"
+
+[options]
+neutral_names = true
+
+[[reshape]]
+op = "split_rows"
+file = "contacts.csv"
+parts = ["contacts_1.csv", "contacts_2.csv"]
+
+[[reshape]]
+op = "split_columns"
+file = "tenancies.csv"
+key = ["tenancy_id"]
+parts = [
+  { name = "tenancy_terms.csv", columns = ["property_id", "state", "begins", "ends"] },
+  { name = "tenancy_money.csv", columns = "rest" },
+]
+
+[[reshape]]
+op = "join"
+left = "tenancy_money.csv"
+right = "deposits.csv"
+left_key = "tenancy_id"
+right_key = "tenancy_id"
+name = "tenancy_money_deposits.csv"
+
+[[reshape]]
+op = "split_rows"
+file = "transactions.csv"
+parts = ["transactions_1.csv", "transactions_2.csv"]
+
+[[reshape]]
+op = "shuffle_columns"
+files = "all"

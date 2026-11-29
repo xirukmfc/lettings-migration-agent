@@ -192,3 +192,27 @@ def test_a_column_joined_into_one_field_and_used_for_another_is_caught():
                                                    m("No", "properties.building_no")]})
     got = cross_file_problems(answers(pr), rows_of([pr]))["p.csv"]
     assert not got[0].get("advice") and "'No' is joined into properties.unit" in got[0]["reason"]
+
+
+def test_ids_that_are_another_tables_ids_are_caught():
+    """A landlord address file (landlord ref + address lines) taken for a properties file."""
+    addr = ("addr.csv", [{"id": "L-1", "line1": "1 High St"}, {"id": "L-2", "line1": "2 Low St"}],
+            {"file_kind": "properties", "mappings": [m("id", "properties.id"), m("line1", "properties.street")]})
+    props = ("props.csv", [{"id": "P-1", "owner": "L-1"}], {"file_kind": "properties", "mappings": [
+        m("id", "properties.id"), m("owner", "properties.landlord_id")]})
+    files = [LL_FILE, addr, props]
+    got = cross_file_problems(answers(*files), rows_of(files))
+    assert "props.csv" not in got
+    assert "ids of landlords" in got["addr.csv"][0]["reason"] and "'landlords'" in got["addr.csv"][0]["reason"]
+
+
+def test_fields_added_by_id_to_another_files_records_pass():
+    dep = ("dep.csv", [{"d": "D-1", "t": "T-1", "rent": "900", "held": "1000"}], {"file_kind": "deposits", "mappings": [
+        m("d", "deposits.id"), m("t", "deposits.tenancy_id"), m("held", "deposits.amount"),
+        m("t", "tenancies.id"), m("rent", "tenancies.rent_amount")]})
+    ten = ("ten.csv", [{"id": "T-1", "s": "x"}], {"file_kind": "tenancies", "mappings": [
+        m("id", "tenancies.id"), m("s", "tenancies.status")]})
+    assert cross_file_problems(answers(dep, ten), rows_of([dep, ten])) == {}
+    dep[2]["mappings"] = [x for x in dep[2]["mappings"] if x["target"] != "tenancies.id"]
+    reason = cross_file_problems(answers(dep, ten), rows_of([dep, ten]))["dep.csv"][0]["reason"]
+    assert "tenancies.id as well" in reason
