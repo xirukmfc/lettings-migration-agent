@@ -75,12 +75,14 @@ def score(con, rid, answers, truth_ds, fmt="format1"):
     }
 
 
-def scan(con, label):
-    """Every canary in any text cell of any table: table, column, token."""
+def scan(con, label, run_id=None):
+    """Every canary in any text cell of any table: table, column, token. With run_id, only the rows
+    of that run in tables that have a run_id column (a database may hold several runs)."""
     hits = []
     for (t,) in con.execute("SELECT name FROM sqlite_master WHERE type='table'"):
         cols = [r[1] for r in con.execute(f"PRAGMA table_info({t})")]
-        for row in con.execute(f"SELECT * FROM {t}"):
+        where = " WHERE run_id = ?" if run_id and "run_id" in cols else ""
+        for row in con.execute(f"SELECT * FROM {t}{where}", (run_id,) if where else ()):
             for c, v in zip(cols, row):
                 if isinstance(v, str):
                     for m in CANARY.findall(v):
@@ -132,7 +134,7 @@ def main():
         (rid,) = con.execute("SELECT run_id FROM runs ORDER BY run_id DESC LIMIT 1").fetchone()
         res[key] = score(con, rid, answers, truth)
         res[key]["run_id"] = rid
-        res[key]["canaries_run_db"] = scan(con, key + " run db")
+        res[key]["canaries_run_db"] = scan(con, key + " run db", rid)
         if key == "traps":
             res["per_file"] = per_file(con, rid, Path(traps_dir))
     for key, path in (("clean", sb_clean), ("traps", sb_traps)):
