@@ -829,3 +829,15 @@ def test_a_money_case_is_never_closed_by_no_change():
     d = rules.set_field([], ["row", "payment", "fact"], "deposit_mismatch")
     assert not d.apply and d.rule == "SPEC §7 Money"
     assert rules.set_field([], ["row"], "expired_tenancy").apply   # other cases: left as is is fine
+
+
+def test_a_property_with_no_building_cell_is_known_by_its_street_line():
+    """Decided 2026-11-29 (format 3 rerun): free address lines, the flat moved to unit, left the
+    building cell empty; the line after the flat names the building."""
+    from letmiga import keys
+    a = {"postcode": "BS15 1RT", "unit": "FLAT 15", "building_no": None, "street": "FELIX COURT, 23A DOWNEND RD"}
+    b = {"postcode": "bs151rt", "unit": "Flat 15", "building_no": "", "street": "Felix Court, 23A Downend Road"}
+    assert keys.address(a) is not None and keys.address(a) == keys.address(b)
+    assert keys.building_of({"building_no": "19", "street": "Brigstocke Road"}) == "19"      # the cell first
+    [f] = duplicate_properties([P("P-1", **a), P("P-2", **b)], [], {})
+    assert f.case_type == "duplicate_property"

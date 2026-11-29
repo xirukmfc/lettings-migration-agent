@@ -41,6 +41,11 @@ Notes on the schema:
   building number column if there is one: `source_fields`, `join: ", "`) to
   `properties.building_no`; code moves a leading flat to `unit`. Never leave a building name
   column unmapped.
+- Address lines (address line 1, line 2, line 3) that hold the flat, the building and the
+  street in no fixed order ("Flat 29" | "Raphael Court, Somerset Street", "24 Stonewell Grove" |
+  "Congresbury"), with no column of their own for the flat, the number or the street: join the
+  lines into `properties.building_no` (`source_fields` in order, `join: ", "`); code takes the
+  flat out of it. Town and postcode keep their own fields.
 - `properties.epc_valid_until` is the day the EPC expires. A column with the day the EPC was
   made (created, issued, lodged) is not that: use the transform `epc_issued_to_expiry`.
 - `balances.statement_date` is the date of the bank balance.

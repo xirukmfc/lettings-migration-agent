@@ -106,9 +106,17 @@ def street(v: str | None) -> str:
     return " ".join(words(v))
 
 
+def building_of(r: dict) -> str:
+    """The building of a property record: its building cell, or, when that is empty, its street
+    line (decided 2026-11-29). Exports in free address lines ('Flat 29' | 'Raphael Court, Somerset
+    Street') leave the building cell empty once the flat is moved to unit; the line after the flat
+    then names the building. One file's records are all read the same way, so they compare."""
+    return building(r.get("building_no")) or building(r.get("street"))
+
+
 def address(r: dict) -> tuple[str, str, str] | None:
     """(postcode, building, unit), or None without a postcode and a building."""
-    pc, b = postcode(r.get("postcode")), building(r.get("building_no"))
+    pc, b = postcode(r.get("postcode")), building_of(r)
     if not pc or not b:
         return None
     return pc, b, unit(r.get("unit"))

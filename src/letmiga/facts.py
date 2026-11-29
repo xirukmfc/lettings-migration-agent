@@ -47,7 +47,7 @@ def property_matches(subject: str, properties: list[dict]) -> list[str]:
     text_unit = keys.unit(m.group(1)) if m else ""
     found = []
     for p in properties:
-        unit, building = keys.unit(p.get("unit")), set(keys.building(p.get("building_no")).split())
+        unit, building = keys.unit(p.get("unit")), set(keys.building_of(p).split())
         if not building or not building <= words:
             continue
         if m and unit != text_unit:
