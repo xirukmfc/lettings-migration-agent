@@ -205,6 +205,11 @@ class LLMMapper:
         self._n_rows = 0
         self._feedback: list | None = None
 
+    def fork(self) -> "LLMMapper":
+        """A Mapper of its own for one file: files are mapped a few at a time (config [parallel]
+        mapper), and the rows, profile and feedback set below must not reach another file."""
+        return LLMMapper(self.client)
+
     def set_rows(self, rows: Callable[[int, int], list[dict]]) -> None:
         self._rows = rows
 

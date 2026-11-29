@@ -429,3 +429,96 @@ def test_a_transform_that_cannot_read_the_cells_is_sent_back():
     assert got and "trial load failed: 2 of 2" in got[0]
     a["mappings"][0]["transform"] = "pounds_to_pence"
     assert mapper_role.trial_problems(a, rows) == []
+
+
+# --- several tasks of one role at once (config [parallel]) ----------------------------
+
+def test_in_order_keeps_the_order_whatever_finishes_first():
+    import threading
+    import time
+    live, most, lock = [0], [0], threading.Lock()
+
+    def work(x):
+        with lock:
+            live[0] += 1
+            most[0] = max(most[0], live[0])
+        time.sleep(0.05 * (4 - x))   # the last item finishes first
+        with lock:
+            live[0] -= 1
+        return x * 10
+
+    assert llm.in_order(work, [0, 1, 2, 3], workers=4) == [0, 10, 20, 30]
+    assert most[0] > 1
+    assert llm.in_order(work, [0, 1, 2], workers=1) == [0, 10, 20]
+
+
+def test_in_order_raises_the_first_error():
+    def work(x):
+        if x == 2:
+            raise llm.Killed("stop")
+        return x
+
+    with pytest.raises(llm.Killed):
+        llm.in_order(work, list(range(8)), workers=3)
+
+
+def test_a_try_with_no_answer_in_time_is_given_up_and_retried():
+    """config answer_within_s: a hung try is not waited out (OpenAI hung 45 s in 1 Reader call of 10)."""
+    import time
+    calls = []
+
+    def model(url, headers, body):
+        calls.append(1)
+        if len(calls) == 1:
+            time.sleep(5)            # hangs
+        return reply('{"x": 1}')
+
+    c = client(model)
+    for p in c.config["providers"].values():
+        p["answer_within_s"] = 0.3
+    t0 = time.monotonic()
+    assert c.ask_json("mapper", "s", "u", ok) == {"x": 1}
+    assert time.monotonic() - t0 < 2 and len(calls) == 2
+
+
+class Interleaved(FixtureModel):
+    """Like FixtureModel, but the files' tasks overlap and every step checks that the rows a
+    tool handed back are rows of the file the task is about."""
+
+    def __init__(self):
+        super().__init__()
+        import threading
+        self.lock, self.live, self.most = threading.Lock(), 0, 0
+
+    def __call__(self, url, headers, body):
+        import time
+        with self.lock:
+            self.live += 1
+            self.most = max(self.most, self.live)
+        try:
+            msgs = body["messages"]
+            name = msgs[1]["content"].split("\n", 1)[0].removeprefix("File name: ")
+            time.sleep(0.01 * (len(name) % 5))
+            if msgs[-1]["role"] == "tool":
+                heads = json.loads(msgs[1]["content"].split("Headers (exactly as in the file): ", 1)[1].split("\n", 1)[0])
+                assert all(set(r) <= set(heads) for r in json.loads(msgs[-1]["content"])), name
+            return super().__call__(url, headers, body)
+        finally:
+            with self.lock:
+                self.live -= 1
+
+
+def test_files_mapped_at_once_never_see_each_others_rows(generated):
+    model = Interleaved()
+    c = llm.LLMClient(env=dict(ENV), transport=model, trace_dir=None)
+    assert c.parallel("mapper") > 1
+    con = db.connect(":memory:")
+    res = orchestrator.run_folder(con, generated / "format1" / "handover_A", NOW, mapper_role.LLMMapper(c), llm=c)
+    assert res.status == "done" and res.parse.problems == []
+    assert model.most > 1   # the files really were mapped at the same time
+    ref = db.connect(":memory:")
+    orchestrator.run_folder(ref, generated / "format1" / "handover_A", NOW, normalize.fixture_mapper(FIXTURE))
+    for t in ("norm_landlords", "norm_properties", "norm_ledger", "field_map"):
+        cols = "file_id, source_field, target_table, target_field, transform, status" if t == "field_map" else "*"
+        assert [tuple(r) for r in con.execute(f"SELECT {cols} FROM {t} ORDER BY 1, 2, 3")] == \
+               [tuple(r) for r in ref.execute(f"SELECT {cols} FROM {t} ORDER BY 1, 2, 3")], t

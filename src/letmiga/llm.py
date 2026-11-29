@@ -34,7 +34,10 @@ TRACE_DIR = ROOT / "traces"   # real run traces only (rule 25); tests point this
 
 RETRY_STATUS = {429, 500, 502, 503, 504}
 NETWORK_TRIES = 3
-TIMEOUT_S = 45  # per try; with 3 tries a dead provider costs at most ~2.5 minutes
+TIMEOUT_S = 45  # per try, socket timeout; with 3 tries a dead provider costs at most ~2.5 minutes
+# A provider may also set `answer_within_s`: a try that has no answer by then is given up and
+# retried. For OpenAI: a sound answer takes 2-15 s, a hung one waited the full 45 s (traces 2026-11-29).
+# Not for DeepSeek: it keeps the line open while it writes, and sound answers took up to 76 s.
 
 
 class LLMError(Exception):
@@ -87,6 +90,25 @@ def prompt(name: str) -> str:
 
 def secret_values(env: dict[str, str]) -> list[str]:
     return [v for k, v in env.items() if re.search(r"(KEY|TOKEN|SECRET)$", k) and v and len(v) >= 8]
+
+
+# --- tasks of one role at once ----------------------------------------------------------
+
+def in_order(fn: Callable, items: list, workers: int = 1) -> list:
+    """[fn(x) for x in items], up to `workers` at a time; the results keep the order of items,
+    so nothing downstream depends on timing. The first error (a Killed too) is raised once the
+    tasks before it are done; tasks not started yet are cancelled."""
+    if workers <= 1 or len(items) <= 1:
+        return [fn(x) for x in items]
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(fn, x) for x in items]
+        try:
+            return [f.result() for f in futures]
+        except BaseException:
+            for f in futures:
+                f.cancel()
+            raise
 
 
 # --- HTTP -------------------------------------------------------------------------------
@@ -306,7 +328,7 @@ class LLMClient:
             if self.killed():
                 raise Killed("model call not sent")
             try:
-                status, data = self._transport_cancellable(url, headers, body)
+                status, data = self._transport_cancellable(url, headers, body, p.get("answer_within_s"))
             except (urllib.error.URLError, TimeoutError, OSError) as e:
                 status, data, last = 0, {}, f"network error: {type(e).__name__}"
             if status == 200:
@@ -320,9 +342,11 @@ class LLMClient:
                 self.sleep(2 ** attempt)
         raise Unavailable(self._redact(f"{provider} unavailable after {NETWORK_TRIES} tries: {last}"))
 
-    def _transport_cancellable(self, url: str, headers: dict, body: dict) -> tuple[int, dict]:
+    def _transport_cancellable(self, url: str, headers: dict, body: dict,
+                               within_s: float | None = None) -> tuple[int, dict]:
         """SPEC §8: the kill switch cancels a pending model call and does not wait for it.
-        The request runs in a daemon thread; the switch is looked at every 0.1 s."""
+        The request runs in a daemon thread; the switch is looked at every 0.1 s. With `within_s`,
+        a try still unanswered by then is left behind like a cancelled one (TimeoutError: retried)."""
         box: dict = {}
 
         def work():
@@ -333,10 +357,13 @@ class LLMClient:
 
         t = threading.Thread(target=work, daemon=True)
         t.start()
+        until = time.monotonic() + float(within_s) if within_s else None
         while t.is_alive():
             t.join(0.1)
             if t.is_alive() and self.killed():
                 raise Killed("model call cancelled, not waited for")
+            if t.is_alive() and until is not None and time.monotonic() > until:
+                raise TimeoutError(f"no answer within {within_s} s")
         if "e" in box:
             raise box["e"]
         return box["r"]

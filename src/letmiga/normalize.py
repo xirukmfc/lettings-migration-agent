@@ -14,6 +14,7 @@ from typing import Callable
 
 from . import schema
 from .intake import EXTRA_PREFIX
+from .llm import in_order
 from .transforms import NOT_YET, TRANSFORMS, clean, per_month, to_type
 
 # Mapper call: (file name, headers, sample rows) -> response in the SPEC §6 Mapper format.
@@ -912,37 +913,41 @@ def ask_mapper(con: sqlite3.Connection, run_id: str, mapper: MapperFn) -> list[t
     files = con.execute(
         "SELECT file_id, name FROM raw_files WHERE run_id = ? AND kind = 'table' ORDER BY file_id", (run_id,)
     ).fetchall()
-    cache: dict[str, list[dict]] = {}
+    # every file's rows are read here, in this thread: the Mapper's tasks run a few at a time
+    # (config [parallel] mapper) and never touch the database
+    cache: dict[str, list[dict]] = {file_id: [json.loads(d) for (d,) in con.execute(
+        "SELECT data FROM raw_rows WHERE run_id = ? AND file_id = ? ORDER BY row_no", (run_id, file_id))]
+        for file_id, _ in files}
 
     def rows_of(file_id: str) -> list[dict]:
-        if file_id not in cache:
-            cache[file_id] = [json.loads(d) for (d,) in con.execute(
-                "SELECT data FROM raw_rows WHERE run_id = ? AND file_id = ? ORDER BY row_no", (run_id, file_id))]
-        return cache[file_id]
+        return cache.get(file_id, [])
+
+    # A Mapper that can fork gets one of its own per file; one that cannot runs one file at a time
+    workers = mapper.client.parallel("mapper") if hasattr(mapper, "fork") else 1
 
     def ask(file_id: str, name: str, feedback: list[dict] | None = None) -> tuple:
+        m = mapper.fork() if hasattr(mapper, "fork") else mapper
         all_rows = rows_of(file_id)
         sample = spread_sample(all_rows)
         headers = list(dict.fromkeys(k for row in all_rows[:SAMPLE_ROWS] + sample for k in row
                                      if not k.startswith(EXTRA_PREFIX)))
-        if hasattr(mapper, "set_profile"):  # what every column holds, over all rows
-            mapper.set_profile(profile(all_rows, headers), len(all_rows))
-        if hasattr(mapper, "set_rows"):  # a read-only view of this one file, for the Mapper's tools
-            mapper.set_rows(lambda offset, limit, f=file_id: [json.loads(d) for (d,) in con.execute(
-                "SELECT data FROM raw_rows WHERE run_id = ? AND file_id = ? ORDER BY row_no LIMIT ? OFFSET ?",
-                (run_id, f, limit, offset))])
-        if hasattr(mapper, "set_feedback"):
-            mapper.set_feedback(feedback)
-        return (file_id, name, headers, mapper(name, headers, sample))
+        if hasattr(m, "set_profile"):  # what every column holds, over all rows
+            m.set_profile(profile(all_rows, headers), len(all_rows))
+        if hasattr(m, "set_rows"):  # a read-only view of this one file, for the Mapper's tools
+            m.set_rows(lambda offset, limit, rs=all_rows: [dict(r) for r in rs[max(0, offset):max(0, offset) + limit]])
+        if hasattr(m, "set_feedback"):
+            m.set_feedback(feedback)
+        return (file_id, name, headers, m(name, headers, sample))
 
-    answers = [ask(file_id, name) for file_id, name in files]
+    answers = in_order(lambda f: ask(*f), files, workers)
     problems = cross_file_problems(answers, rows_of)
     if problems and hasattr(mapper, "set_feedback"):  # one more try per file, with the reasons
-        for i, (file_id, name, _, response) in enumerate(answers):
-            if file_id in problems:
-                second = ask(file_id, name, [{"your_answer": response}] + problems[file_id])
-                if second[3]:
-                    answers[i] = second
+        again = [i for i, a in enumerate(answers) if a[0] in problems]
+        seconds = in_order(lambda i: ask(answers[i][0], answers[i][1],
+                                         [{"your_answer": answers[i][3]}] + problems[answers[i][0]]), again, workers)
+        for i, second in zip(again, seconds):
+            if second[3]:
+                answers[i] = second
         mapper.set_feedback(None)
         problems = cross_file_problems(answers, rows_of)
     for i, (file_id, name, headers, response) in enumerate(answers):
