@@ -340,7 +340,10 @@ Conservation check after writing:
   It is blocked unless reconciliation passed, the conservation check passed and the kill
   switch is off. Agents have no write tools. A table file the run could not read (the Mapper gave
   no usable answer) is a case for a person and blocks the import until they decide to import
-  without it (added 2026-11-29): a portfolio missing a whole file must not go unseen.
+  without it (added 2026-11-29): a portfolio missing a whole file must not go unseen. A file whose
+name says it is a table (`.csv`, `.tsv`, `.json`, `.xlsx`) but holds no table that can be read (an
+unclosed quote, a JSON file cut off, a damaged workbook) is such a file too, with the reason; it
+is never read as a note (decided 2026-11-29, after the Trap Pack review).
 - **Live monitoring.** Run screen: current phase, open and closed cases, tool calls,
   decisions, tokens and cost so far.
 - **Kill switch.** One action. It cancels pending model calls, does not wait for them, and

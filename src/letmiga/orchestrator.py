@@ -189,6 +189,14 @@ def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
             con.execute("INSERT INTO parse_problems (run_id, file_id, row_no, source_field, value, error) "
                         "SELECT run_id, file_id, NULL, 'format not read', name, 'document not read' FROM raw_files "
                         "WHERE run_id = ? AND kind = 'unknown'", (run_id,))
+            # A table file with no rows read (an unclosed quote, a JSON file cut off): a table file
+            # not read, for a person, holding the import (SPEC §8; decided 2026-11-29)
+            for file_id, name, text in con.execute(
+                    "SELECT f.file_id, f.name, d.text FROM raw_files f LEFT JOIN raw_docs d USING (run_id, file_id) "
+                    "WHERE f.run_id = ? AND f.kind = 'table' AND f.row_count = 0 ORDER BY f.file_id", (run_id,)).fetchall():
+                con.execute("INSERT INTO parse_problems (run_id, file_id, row_no, source_field, value, error) "
+                            "VALUES (?, ?, NULL, NULL, ?, ?)",
+                            (run_id, file_id, name, f"file not mapped: {intake.not_a_table(name, text)}"))
     except Killed:
         raise
     except Exception as e:

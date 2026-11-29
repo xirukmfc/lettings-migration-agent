@@ -1047,7 +1047,8 @@ def ask_mapper(con: sqlite3.Connection, run_id: str, mapper: MapperFn) -> list[t
     sent back to the Mapper once, with the reasons. What still does not fit is rejected by code:
     an empty field is safer than a link to the wrong record."""
     files = con.execute(
-        "SELECT file_id, name FROM raw_files WHERE run_id = ? AND kind = 'table' ORDER BY file_id", (run_id,)
+        "SELECT file_id, name FROM raw_files WHERE run_id = ? AND kind = 'table' AND row_count > 0 "
+        "ORDER BY file_id", (run_id,)   # a table with no rows read has nothing to map (intake.not_a_table)
     ).fetchall()
     # every file's rows are read here, in this thread: the Mapper's tasks run a few at a time
     # (config [parallel] mapper) and never touch the database

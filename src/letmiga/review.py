@@ -287,6 +287,9 @@ def problem(con, run_id: str, case_type: str | None, recs: list[str], reason: st
         m = re.match(r"(\S+) was not read \((\d+) rows", reason or "")
         if m:
             return f"{m.group(1)} was not read: {m.group(2)} rows are not in this migration"
+        m = re.match(r"(\S+) was not read \(no rows could be read: ([^)]+)\)", reason or "")
+        if m:
+            return f"{m.group(1)} was not read: {m.group(2)}"
     if case_type == "registry_silent":
         return "The public register did not answer"
     text = re.sub(r"^(TOP RISK: |a person must decide: )", "", (reason or "").split("; ")[0])

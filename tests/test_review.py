@@ -263,6 +263,31 @@ def test_a_table_file_not_read_blocks_the_import_until_a_person_decides(generate
     assert orchestrator.import_run(con, res.run_id, local_target(store), NOW)["status"] == "sent"
 
 
+def test_a_damaged_table_file_blocks_the_import_with_its_reason(generated, tmp_path):
+    """Decided 2026-11-29 (Trap Pack review): a CSV that does not parse is a table file not read,
+    not a note: a case for a person, and the import waits, as for an unmapped table."""
+    import shutil
+    folder = tmp_path / "handover_A"
+    shutil.copytree(generated / "format1" / "handover_A", folder)
+    (folder / "notes" / "bank_export.csv").write_text('Date,Payee,Amount\n01/05/2026,"Smith,120.00\n', encoding="utf-8")
+    store = Store()
+    store.load_ours(build_ours(build())[0])
+    con = db.connect(":memory:")
+    res = orchestrator.run_folder(con, folder, NOW, normalize.fixture_mapper(FIXTURE),
+                                  target=local_target(store), auto_import=False)
+    assert res.status == "done"
+    cid = case_of(con, res.run_id, "table_not_read")
+    from letmiga.review import items
+    item = {i["key"]: i for i in items(con, res.run_id)}[cid]
+    assert item["problem"] == ("notes/bank_export.csv was not read: "
+                               "a quote is opened and never closed, so the rows run together")
+    assert not con.execute("SELECT 1 FROM raw_files WHERE run_id = ? AND kind = 'doc' AND name = ?",
+                           (res.run_id, "notes/bank_export.csv")).fetchone()     # never given to the Reader
+    assert orchestrator.import_run(con, res.run_id, local_target(store), NOW)["status"] == "blocked"
+    orchestrator.review_decide(con, res.run_id, cid, "accept", "Pavel", NOW)
+    assert orchestrator.import_run(con, res.run_id, local_target(store), NOW)["status"] == "sent"
+
+
 def test_a_run_with_every_table_read_has_no_such_case(waiting):
     con, run = waiting
     assert not con.execute("SELECT 1 FROM cases WHERE run_id = ? AND case_type = 'table_not_read'", (run,)).fetchone()

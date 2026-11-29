@@ -638,9 +638,10 @@ def unread_tables(con, run_id: str) -> list[Finding]:
             "WHERE p.run_id = ? AND f.kind = 'table' AND p.row_no IS NULL AND p.error LIKE 'file not mapped%' "
             "ORDER BY f.file_id", (run_id,)):
         why = err.split(": ", 1)[1] if ": " in err else "the Mapper gave no usable answer for it"
+        how_many = f"{rows} rows" if rows else "no rows could be read"
         out.append(Finding("table_not_read", [f"files:{name}"], [Evidence(
-            "row", f"files:{name}", f"{rows} rows not read: {why}")],
-            conflicts=[f"{name} was not read ({rows} rows: {why}); its records are not in this migration. "
+            "row", f"files:{name}", f"{how_many}: {why}")],
+            conflicts=[f"{name} was not read ({how_many}: {why}); its records are not in this migration. "
                        "Run it again, or import without it knowingly"],
             details={"rows": rows, "risk": "top"}))
     return out

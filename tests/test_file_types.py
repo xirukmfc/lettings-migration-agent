@@ -157,10 +157,32 @@ def test_workbook_with_shared_strings_title_lines_and_a_date_format(tmp_path):
     assert body == [["T-1", "2026-04-03", "1755.5"], ["T-2", "2026-04-03T12:00:00", ""]]
 
 
-def test_a_broken_workbook_is_a_file_not_read(tmp_path):
+def test_a_broken_workbook_is_a_table_file_not_read(tmp_path):
+    """Decided 2026-11-29: a file whose name says it is a table is never taken for a note."""
     (tmp_path / "x.xlsx").write_bytes(b"PK\x03\x04 not a workbook")
     con, files = loaded(tmp_path)
-    assert [(f.name, f.kind) for f in files] == [("x.xlsx", "unknown")]
+    assert [(f.name, f.kind, f.row_count) for f in files] == [("x.xlsx", "table", 0)]
+    assert intake.not_a_table("x.xlsx", None) == "the file could not be opened as a workbook"
+
+
+def test_a_damaged_csv_or_json_is_a_table_with_no_rows_not_a_note(tmp_path):
+    """Trap Pack review: a bank export with an unclosed quote and a JSON file cut off were read as
+    notes; the Reader found nothing and nobody was told."""
+    damaged = {
+        "bank.csv": 'Date,Payee,Amount\n01/05/2026,"Smith & Co,120.00\n02/05/2026,Jones,80.00\n',
+        "list.json": '{"items": [{"title": "A", "year": 2020}, {"title": "B, cut off here',
+        "empty.csv": "Date,Payee,Amount\n",
+        "notes.txt": "Ordinary note, stays a document.",
+    }
+    for name, text in damaged.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    con, files = loaded(tmp_path)
+    assert {f.name: (f.kind, f.row_count) for f in files} == {
+        "bank.csv": ("table", 0), "list.json": ("table", 0), "empty.csv": ("table", 0), "notes.txt": ("doc", 0)}
+    assert intake.not_a_table("bank.csv", damaged["bank.csv"]) == \
+        "a quote is opened and never closed, so the rows run together"
+    assert intake.not_a_table("list.json", damaged["list.json"]).startswith("the JSON does not parse (")
+    assert intake.not_a_table("empty.csv", damaged["empty.csv"]) == "no rows under the header"
 
 
 # --- an export that knows records only by system numbers (crm_alto) ---------------------

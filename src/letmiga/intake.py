@@ -416,6 +416,30 @@ def row_data(names: list[str], cells: list[str]) -> dict:
 PART = re.compile(r" \[[^\]]*\]$")   # "<file> [<part>]": one table of a file with several
 
 
+# A file whose name says it is a table. When no table can be read from it, it is a table file not
+# read, never a note: decided 2026-11-29 after the Trap Pack review (a bank export with an unclosed
+# quote and a JSON file cut off were read as notes, the Reader found nothing, nobody was told).
+TABLE_SUFFIXES = {".csv", ".tsv", ".json", ".xlsx"}
+
+
+def not_a_table(name: str, text: str | None) -> str:
+    """Why no table could be read from a file whose name says it holds one: for a person."""
+    suffix = Path(name).suffix.lower()
+    if suffix == ".xlsx" or text is None:
+        return "the file could not be opened as a workbook" if suffix == ".xlsx" else "the file has no text"
+    if suffix == ".json":
+        try:
+            json.loads(text)
+        except json.JSONDecodeError as e:
+            return f"the JSON does not parse ({e.msg}, line {e.lineno}): cut off or damaged"
+        return "the JSON holds no list of records"
+    if text.count('"') % 2:
+        return "a quote is opened and never closed, so the rows run together"
+    if len([line for line in text.splitlines() if line.strip()]) < 2:
+        return "no rows under the header"
+    return "its rows do not line up under one header"
+
+
 def load_folder(con: sqlite3.Connection, run_id: str, folder: Path) -> list[Loaded]:
     """Write every file of the folder into the raw layer. Caller owns the transaction. A file
     with several tables (workbook sheets, JSON record lists) is stored as one raw file per table,
@@ -435,6 +459,8 @@ def load_folder(con: sqlite3.Connection, run_id: str, folder: Path) -> list[Load
                         for row_no, cells in enumerate(table[1], start=1)
                         if any(c.strip() for c in cells)]  # blank lines are not rows
                 entries.append((f"{name} [{part}]" if part else name, "table", rows, title or None))
+        elif path.suffix.lower() in TABLE_SUFFIXES:   # a table that cannot be read: kept, no rows
+            entries.append((name, "table", [], decode(raw, path.suffix)))
         else:
             text = decode(raw, path.suffix)
             entries.append((name, "doc", [], text) if text is not None else (name, "unknown", [], None))
