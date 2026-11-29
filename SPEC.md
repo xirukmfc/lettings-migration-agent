@@ -195,7 +195,11 @@ Records over several files (added 2026-11-29): rows of one table with the same i
 files are one record, assembled field by field. If both files fill a field with different values,
 the rows are kept apart and reported (two branches may number alike). A record of a second table
 beside the first in a row (a deposit beside its tenancy) is made only when the row fills it.
-Required fields are judged over the files that give the record's id.
+Required fields are judged over the files that give the record's id. A record whose required field
+is still empty after assembly (a landlord with no name, a ledger line with no amount) is reported on
+its row and goes to a person. A row with no id and nothing but references is no record.
+`company_if_filled`: a company-name column, written -> company, empty -> person; one column may fill
+two different fields (the name and the kind).
 A file may add fields to records another file holds when it names them by their id; it never
 makes records of that table itself, and a conflicting value is reported, not used. A file whose
 ids are another table's ids is sent back (it holds more fields of those records). An amount in a
@@ -295,7 +299,7 @@ A full run revert belongs to code: it fires when the conservation check fails.
 
 | Rule | Condition | Result |
 |---|---|---|
-| Money | proposal changes an amount | always flag, with recommendation and evidence |
+| Money | proposal changes an amount; or any proposal on a client money case (deposit mismatch, client balance, deposit protection), a change or none (2026-11-29) | always flag, with recommendation and evidence. These cases are decided by code, never by an agent |
 | Merge | a strong key matches: bank key, email, phone, company number | apply |
 | Status and structure | evidence exists inside the export | apply, log the basis |
 | Text only | the only evidence is a fact from a note or email; or a note conflicts with data that does not settle it | flag. When the data settles it (Flat 2 and 2A each with its own tenancy), the data decides and the case says which note was overruled |
@@ -304,7 +308,7 @@ A full run revert belongs to code: it fires when the conservation check fails.
 | Too many doubts | share of flagged cases above a threshold | stop and report |
 | Client balance | a landlord's client ledger balance is below zero | flag as top risk (one client's money used for another) |
 | Three-way | bank, cashbook and the total of client ledgers do not agree | bank vs cashbook: stop (Reconciliation); a client ledger that disagrees: flag that client with both figures |
-| Deposit protection | an agent-held or listed deposit has no scheme registration, while it is still held: its tenancy is not ended, or the ledger still holds deposit money for it (2026-11-29) | flag as top risk |
+| Deposit protection | an agent-held or listed deposit has no scheme registration, while it is still held: its tenancy is not ended, or the ledger still holds deposit money for it (2026-11-29). An export with no registration number column at all is read by the scheme: empty or "Unprotected" / "None" / "N/A" | flag as top risk |
 
 Text can make the agent more careful. Text alone can never make it bolder.
 
@@ -315,7 +319,9 @@ Conservation check after writing:
 
 - **Guardrails in code.** The handover to the target system is the irreversible action.
   It is blocked unless reconciliation passed, the conservation check passed and the kill
-  switch is off. Agents have no write tools.
+  switch is off. Agents have no write tools. A table file the run could not read (the Mapper gave
+  no usable answer) is a case for a person and blocks the import until they decide to import
+  without it (added 2026-11-29): a portfolio missing a whole file must not go unseen.
 - **Live monitoring.** Run screen: current phase, open and closed cases, tool calls,
   decisions, tokens and cost so far.
 - **Kill switch.** One action. It cancels pending model calls, does not wait for them, and

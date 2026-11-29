@@ -289,13 +289,17 @@ def joint_tenants(tenants: list[dict]) -> list[Finding]:
     return findings
 
 
+def _deposit_word(text: str | None) -> bool:
+    text = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", text or "")  # camel case: depositTransferToScheme
+    return any(w in ("dep", "deposit", "deposits") for w in re.split(r"[^a-z]+", text.lower()))
+
+
 def is_deposit_entry(e: dict) -> bool:
     """A ledger entry about a deposit: a word of its type says so, in any export
-    ('Deposit B/F', 'deposit_received', 'DEP received', 'DEP_BF', 'depositTransferToScheme' ...).
-    Words written together in camel case are split first."""
-    text = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", e.get("entry_type") or "")
-    words = re.split(r"[^a-z]+", text.lower())
-    return any(w in ("dep", "deposit", "deposits") for w in words)
+    ('Deposit B/F', 'deposit_received', 'DEP received', 'DEP_BF', 'depositTransferToScheme' ...),
+    or, when the type is a bare movement ('Receipt', 'Payment', 'Journal'), its description does
+    ('Deposit held b/f'). Words written together in camel case are split first."""
+    return _deposit_word(e.get("entry_type")) or _deposit_word(e.get("description"))
 
 
 def deposit_mismatches(tenancies: list[dict], deposits: list[dict], ledger: list[dict],
@@ -394,13 +398,19 @@ def client_money(ledger: list[dict], report: list[dict], as_of: str | None) -> l
     return out
 
 
+NO_PROTECTION = {"unprotected", "not protected", "none", "n/a", "na", "no scheme", "not registered", "nil"}
+
+
 def unprotected_deposits(deposits: list[dict], tenancies: list[dict] | None = None,
-                         ledger: list[dict] | None = None) -> list[Finding]:
+                         ledger: list[dict] | None = None, by_scheme: bool = False) -> list[Finding]:
     """SPEC §7 Deposit protection, §11 #15: a deposit with no scheme registration is not shown
     to be protected; the landlord can owe the tenant up to three times the deposit.
     Only a deposit still held counts (decided 2026-11-29): its tenancy is not ended, or the ledger
     still holds deposit money for it. An ended tenancy with no deposit money left in the ledger
-    had its deposit returned (or never took one): nothing to protect."""
+    had its deposit returned (or never took one): nothing to protect.
+    `by_scheme`: the export has no registration number column at all (decided 2026-11-29). A
+    missing column is not a missing number: the scheme says it, and a deposit is unprotected when
+    its scheme is empty or says so ("Unprotected", "None", "N/A")."""
     status = {t["id"]: t.get("status") for t in (tenancies or [])}
     held: dict[str, int] = {}
     for e in ledger or []:
@@ -411,7 +421,9 @@ def unprotected_deposits(deposits: list[dict], tenancies: list[dict] | None = No
         t = d.get("tenancy_id")
         if tenancies is not None and status.get(t) == "ended" and held.get(t, 0) <= 0:
             continue
-        if not (d.get("registration_no") or "").strip():
+        scheme = " ".join((d.get("scheme") or "").lower().split())
+        missing = (not scheme or scheme in NO_PROTECTION) if by_scheme else not (d.get("registration_no") or "").strip()
+        if missing:
             out.append(Finding("unprotected_deposit", [f"deposits:{d['id']}"], [Evidence(
                 "row", f"deposits:{d['id']}", f"deposit {d.get('amount')}p, scheme {d.get('scheme') or 'none'}, "
                                               f"no registration number")],
@@ -573,6 +585,24 @@ def unread_documents(con, run_id: str) -> list[tuple[str, str]]:
                                       "AND error = 'document not read' ORDER BY file_id", (run_id,))]
 
 
+def unread_tables(con, run_id: str) -> list[Finding]:
+    """SPEC §8 (added 2026-11-29): a table file the run could not map. Its rows are in nothing
+    staged: a portfolio without them must not go to the target unseen. One case per file, for a
+    person; the import guard (handover.unread_guard) waits for the decision."""
+    out = []
+    for name, rows, err in con.execute(
+            "SELECT f.name, f.row_count, p.error FROM parse_problems p JOIN raw_files f USING (run_id, file_id) "
+            "WHERE p.run_id = ? AND f.kind = 'table' AND p.row_no IS NULL AND p.error LIKE 'file not mapped%' "
+            "ORDER BY f.file_id", (run_id,)):
+        why = err.split(": ", 1)[1] if ": " in err else "the Mapper gave no usable answer for it"
+        out.append(Finding("table_not_read", [f"files:{name}"], [Evidence(
+            "row", f"files:{name}", f"{rows} rows not read: {why}")],
+            conflicts=[f"{name} was not read ({rows} rows: {why}); its records are not in this migration. "
+                       "Run it again, or import without it knowingly"],
+            details={"rows": rows, "risk": "top"}))
+    return out
+
+
 def careful_without(findings: list[Finding], unread: list[tuple[str, str]]) -> list[Finding]:
     """When a document could not be read, the caution it might have added is missing: every
     decision a note could change goes to a person, with the reason; and the unread document is
@@ -616,9 +646,12 @@ def run(con, run_id: str, registry=None) -> list[Finding]:
             + expired_tenancies(tenancies, ledger, export_date(con, run_id), facts)
             + deposit_mismatches(tenancies, deposits, ledger, facts)
             + client_money(ledger, report, export_date(con, run_id))
-            + unprotected_deposits(deposits, tenancies, ledger)
+            + unprotected_deposits(deposits, tenancies, ledger, by_scheme=not con.execute(
+                "SELECT 1 FROM field_map WHERE run_id = ? AND target_table = 'deposits' AND target_field = 'registration_no' "
+                "AND status = 'accepted'", (run_id,)).fetchone())
             + (company_findings(landlords, registry) + epc_findings(properties, registry, export_date(con, run_id))
                if registry is not None else [])
             + our_data.findings(landlords, tenants, properties, our_data.load_snapshot(con, run_id),
-                                export_date(con, run_id)),   # SPEC §9 Our existing data
+                                export_date(con, run_id))   # SPEC §9 Our existing data
+            + unread_tables(con, run_id),   # SPEC §8: a table file not read blocks the import
             unread_documents(con, run_id))

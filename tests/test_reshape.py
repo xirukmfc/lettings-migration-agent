@@ -75,7 +75,8 @@ def cells(tabs: list[Table]) -> Counter:
     return Counter((h, r[i]) for x in tabs for r in x.rows for i, h in enumerate(x.headers) if r[i] != "")
 
 
-RESHAPED = ["format1_reshaped", "format2_reshaped", "crm_street_reshaped", "crm_reapit_reshaped"]  # see also test_file_types
+RESHAPED = ["format1_reshaped", "format2_reshaped", "crm_street_reshaped", "crm_reapit_reshaped",
+            "format1_split_rows", "format1_landlord_3_tables"]  # see also test_file_types
 
 
 @pytest.mark.parametrize("name", RESHAPED)

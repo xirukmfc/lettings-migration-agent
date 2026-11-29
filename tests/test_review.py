@@ -232,3 +232,37 @@ def test_taking_the_import_back_makes_decisions_open_again(imported):
     assert con.execute("SELECT COUNT(*) FROM import_ids WHERE run_id = ?", (run,)).fetchone()[0] == 0
     orchestrator.review_undo(con, run, risk)                       # no longer imported: it can be undone
     assert status(con, run, risk) == "flagged"
+
+
+# --- a table file not read blocks the import (SPEC §8, added 2026-11-29) ---------------------
+
+def test_a_table_file_not_read_blocks_the_import_until_a_person_decides(generated):
+    """Seen in the run screen: a provider timeout left the tenancies file unmapped, and the run was
+    done with an Import button for a portfolio with no tenancies."""
+    import json
+    saved = json.loads(FIXTURE.read_text())
+    saved.pop("tenancies.csv")                       # the Mapper gave nothing for this file
+    store = Store()
+    store.load_ours(build_ours(build())[0])
+    con = db.connect(":memory:")
+    res = orchestrator.run_folder(con, generated / "format1" / "handover_A", NOW,
+                                  lambda name, h, s: saved.get(name), target=local_target(store), auto_import=False)
+    assert res.status == "done"
+    cid = case_of(con, res.run_id, "table_not_read")
+    from letmiga.review import items
+    item = {i["key"]: i for i in items(con, res.run_id)}[cid]
+    assert item["problem"] == "tenancies.csv was not read: 110 rows are not in this migration"
+    assert [c["choice"] for c in question(con, res.run_id, cid)["choices"]] == ["accept", "hold"]
+
+    blocked = orchestrator.import_run(con, res.run_id, local_target(store), NOW)
+    assert blocked["status"] == "blocked" and "tenancies.csv was not read" in blocked["detail"]
+    orchestrator.review_decide(con, res.run_id, cid, "hold", "Pavel", NOW)
+    assert orchestrator.import_run(con, res.run_id, local_target(store), NOW)["status"] == "blocked"
+    orchestrator.review_undo(con, res.run_id, cid)
+    orchestrator.review_decide(con, res.run_id, cid, "accept", "Pavel", NOW)   # import without it, knowingly
+    assert orchestrator.import_run(con, res.run_id, local_target(store), NOW)["status"] == "sent"
+
+
+def test_a_run_with_every_table_read_has_no_such_case(waiting):
+    con, run = waiting
+    assert not con.execute("SELECT 1 FROM cases WHERE run_id = ? AND case_type = 'table_not_read'", (run,)).fetchone()

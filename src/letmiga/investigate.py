@@ -29,7 +29,8 @@ def rules_identity(f: Finding, links: dict[str, int]) -> dict:
         }
     if f.case_type in ("company_not_active", "company_not_found", "epc_expired", "registry_silent",
                        "negative_client_balance", "client_balance_mismatch", "unprotected_deposit",
-                       "document_not_read", "differs_from_ours", "ours_duplicate", "maybe_in_ours"):
+                       "document_not_read", "table_not_read", "differs_from_ours", "ours_duplicate",
+                       "maybe_in_ours"):
         # a register fact the export cannot settle: a person decides (SPEC §11 #11, #12; §7 Registry silent)
         return {
             "action": "flag",

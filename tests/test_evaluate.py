@@ -195,3 +195,12 @@ def test_extra_flags_are_flagged_cases_on_records_nothing_was_planted_in():
     got = evaluate.extra_flags(con, "run-0001", case_outcomes(con, "run-0001"), answers)
     assert got == ["C2 test: deposits:D-9"]
     assert evaluate.HISTORY_COLUMNS[-1] == "extra_flags"
+
+
+def test_a_deposit_mismatch_on_the_tenancy_alone_is_found():
+    """The export kept the agreed deposit in the tenancy and no amount in the deposit record: the
+    case covers the tenancy and the ledger, not the deposit record."""
+    con = fake_run([("C1", "flagged", ["tenancies:T-1"], [])])
+    p = {"id": "E07-1", "name": "deposit_mismatch", "records": ["tenancies:T-1", "deposits:D-1"],
+         "expected": "flag", "expected_without_notes": "flag"}
+    assert judge(p, con, "run-0001", case_outcomes(con, "run-0001")).found

@@ -91,6 +91,14 @@ OUR_FIELDS = {
 }
 
 
+def unread_guard(con: sqlite3.Connection, run_id: str) -> list[str]:
+    """SPEC §8 (added 2026-11-29): a table file not read blocks the import until a person decides
+    to import without it (its case then leaves 'flagged'). Held, or not decided yet: blocked."""
+    return [f"{rid} was not read: a person must decide first (To review)" for rid, in con.execute(
+        "SELECT r.record_id FROM cases c JOIN case_records r USING (run_id, case_id) "
+        "WHERE c.run_id = ? AND c.case_type = 'table_not_read' AND c.status = 'flagged' ORDER BY 1", (run_id,))]
+
+
 def our_guard(con: sqlite3.Connection, run_id: str) -> list[str]:
     """SPEC §9 import guard: one record of ours may be the target of only one incoming record
     of a table; a shared office email matching everyone is a wrong match, not a merge."""

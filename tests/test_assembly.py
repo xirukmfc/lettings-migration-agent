@@ -403,3 +403,111 @@ def test_format1_with_two_identifiers_parses_into_the_same_records(tmp_path_fact
     for t in schema.TABLES:
         assert a[t] == b[t], t
     assert two.execute("SELECT COUNT(*) FROM id_aliases").fetchone()[0] == 60 + 120 + 110
+
+
+def test_a_ledger_line_posted_to_a_tenancy_belongs_to_its_landlord(tmp_path):
+    """Eval 2026-11-29 (Street as Excel): rent posted to tenancies with no landlord was counted as
+    unallocated money, and every landlord's client ledger came out negative."""
+    files = {"ll.csv": "ref,name\nL-1,Ann Lee\n", "pr.csv": "id,owner\nP-1,L-1\n",
+             "ten.csv": "id,prop\nT-1,P-1\n",
+             "led.csv": "id,date,to,amt\nE1,2026-05-01,T-1,900.00\nE2,2026-05-02,L-1,-800.00\n"
+                        + "".join(f"E{n},2026-06-0{n - 2},T-1,1.00\n" for n in range(3, 10)) + "E10,2026-07-01,T-9,5.00\n"}
+    ans = {"ll.csv": {"file_kind": "landlords", "mappings": [m("ref", "landlords.id"), m("name", "landlords.full_name")]},
+           "pr.csv": {"file_kind": "properties", "mappings": [m("id", "properties.id"), m("owner", "properties.landlord_id")]},
+           "ten.csv": {"file_kind": "tenancies", "mappings": [m("id", "tenancies.id"), m("prop", "tenancies.property_id")]},
+           "led.csv": {"file_kind": "ledger", "mappings": [
+               m("id", "ledger.id"), m("date", "ledger.entry_date", "date_iso"),
+               m("amt", "ledger.amount", "pounds_to_pence"),
+               m("to", "ledger.tenancy_id"), m("to", "ledger.landlord_id")]}}
+    con, _ = run_files(tmp_path, files, ans)
+    got = {r[0]: (r[1], r[2]) for r in rows(con, "ledger", "id", "tenancy_id", "landlord_id")}
+    assert got["E1"] == ("T-1", "L-1") and got["E2"] == (None, "L-1")
+    assert got["E10"] == (None, None)  # a tenancy nothing holds: not a tenancy, no landlord, unallocated
+    from letmiga.checks import client_ledgers
+    held, _, unallocated = client_ledgers([dict(r) for r in con.execute(
+        "SELECT * FROM norm_ledger WHERE run_id = 'r'")], None)
+    assert held == {"L-1": 90000 - 80000 + 700} and unallocated == 500
+
+
+def test_a_deposit_whose_scheme_cell_says_none_is_still_a_deposit(tmp_path):
+    """Eval 2026-11-29 (Alto-like): scheme "None" was read as empty, every deposit field came out
+    empty and the record was dropped, so the one unprotected deposit was never flagged."""
+    text = "ten,scheme,reg\nT-1,None,\nT-2,DPS,DPS-1\nT-3,,\n"
+    con, _ = run_files(tmp_path, {"t.csv": text}, {"t.csv": {"file_kind": "tenancies", "mappings": [
+        m("ten", "tenancies.id"), m("ten", "deposits.tenancy_id"),
+        m("scheme", "deposits.scheme", values={"None": "", "DPS": "DPS"}), m("reg", "deposits.registration_no")]}})
+    assert [tuple(r) for r in rows(con, "deposits", "tenancy_id", "scheme", "registration_no")] == [
+        ("T-1", None, None), ("T-2", "DPS", "DPS-1")]   # T-3 wrote nothing: no deposit
+
+
+def test_a_row_with_no_id_and_nothing_but_references_is_no_record(tmp_path):
+    """Eval 2026-11-29 (format 2 re-cut): deposits beside the rent in a file named a deposits file;
+    a tenancy with no deposit made an empty deposit record, flagged unprotected."""
+    text = "tenancy_id,deposit_id,amount,scheme_ref\nT-1,D-1,1000.00,DPS-1\nT-2,,,\n"
+    con, _ = run_files(tmp_path, {"d.csv": text}, {"d.csv": {"file_kind": "deposits", "mappings": [
+        m("deposit_id", "deposits.id"), m("tenancy_id", "deposits.tenancy_id"),
+        m("amount", "deposits.amount", "pounds_to_pence"), m("scheme_ref", "deposits.registration_no")]}})
+    assert [r[0] for r in rows(con, "deposits", "id")] == ["D-1"]
+
+
+# --- required fields left empty (decided 2026-11-29) ---------------------------------------
+
+CONTACTS = ("id,companyName,forename,surname,email\nC1,,Ann,Lee,a@x.org\nC2,Wexcombe Rentals Ltd,,,w@x.org\n"
+            "C3,,Bob,Ray,b@x.org\nC4,Tidewell Estates Ltd,,,t@x.org\nC5,,Kim,Ho,k@x.org\n")
+
+
+def test_a_record_with_an_empty_required_field_is_reported_on_its_row(tmp_path):
+    """Eval 2026-11-29 (Alto-like): the company-name column was used only for the kind; eight
+    companies had no name and nothing said so."""
+    ans = {"c.csv": {"file_kind": "landlords", "mappings": [
+        m("id", "landlords.id"), m(["forename", "surname"], "landlords.full_name", join=" "),
+        m("email", "landlords.email")]}}
+    con, res = run_files(tmp_path, {"c.csv": CONTACTS}, ans)
+    empty = sorted((p.row_no, p.value) for p in res.problems if "is empty in this record" in p.error)
+    assert empty == [(2, "C2"), (4, "C4")]
+    from letmiga.staging import row_flags
+    flags = row_flags(con, "r")
+    assert any("landlords.full_name" in why for (f, row), whys in flags.items() if row == 2 for why in whys)
+
+
+def test_the_mapper_is_told_which_column_fills_the_empty_rows():
+    from letmiga.normalize import cross_file_problems
+    import csv, io
+    rows_ = list(csv.DictReader(io.StringIO(CONTACTS)))
+    resp = {"file_kind": "landlords", "mappings": [
+        m("id", "landlords.id"), m(["forename", "surname"], "landlords.full_name", join=" "), m("email", "landlords.email")]}
+    got = cross_file_problems([("c.csv", "c.csv", list(rows_[0]), resp)], lambda f: rows_)["c.csv"]
+    assert got[0]["advice"] and "'companyName' is written in 2 of those rows" in got[0]["reason"]
+    resp["mappings"][1] = m(["companyName", "forename", "surname"], "landlords.full_name", join=" ")
+    left = cross_file_problems([("c.csv", "c.csv", list(rows_[0]), resp)], lambda f: rows_).get("c.csv", [])
+    assert not [x for x in left if "is empty in" in x["reason"]]
+
+
+def test_a_name_that_comes_from_another_file_is_not_empty(tmp_path):
+    con, res = run_files(tmp_path, {"a.csv": LL_A, "b.csv": LL_B}, {"a.csv": ANS_A, "b.csv": ANS_B})
+    assert not [p for p in res.problems if "is empty in this record" in p.error]
+
+
+def test_a_company_name_column_gives_the_name_and_the_kind(tmp_path):
+    """Eval 2026-11-29 (Alto-like): companyName went into the name, nothing said who is a company."""
+    ans = {"c.csv": {"file_kind": "landlords", "mappings": [
+        m("id", "landlords.id"), m(["companyName", "forename", "surname"], "landlords.full_name", join=" "),
+        m("companyName", "landlords.kind", "company_if_filled"), m("email", "landlords.email")]}}
+    con, res = run_files(tmp_path, {"c.csv": CONTACTS}, ans)
+    assert [tuple(r) for r in rows(con, "landlords", "id", "full_name", "kind")] == [
+        ("C1", "Ann Lee", "person"), ("C2", "Wexcombe Rentals Ltd", "company"), ("C3", "Bob Ray", "person"),
+        ("C4", "Tidewell Estates Ltd", "company"), ("C5", "Kim Ho", "person")]
+    assert not [p for p in res.problems if "rejected" in p.error]
+
+
+def test_the_mapper_is_told_a_partly_written_name_column_may_be_the_kind():
+    from letmiga.normalize import cross_file_problems
+    import csv, io
+    rows_ = list(csv.DictReader(io.StringIO(CONTACTS)))
+    resp = {"file_kind": "landlords", "mappings": [
+        m("id", "landlords.id"), m(["companyName", "forename", "surname"], "landlords.full_name", join=" "),
+        m("email", "landlords.email")]}
+    got = cross_file_problems([("c.csv", "c.csv", list(rows_[0]), resp)], lambda f: rows_)["c.csv"]
+    assert got[0]["advice"] and "company_if_filled" in got[0]["reason"] and "'companyName'" in got[0]["reason"]
+    resp["mappings"].append(m("companyName", "landlords.kind", "company_if_filled"))
+    assert cross_file_problems([("c.csv", "c.csv", list(rows_[0]), resp)], lambda f: rows_) == {}

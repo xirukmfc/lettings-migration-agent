@@ -150,14 +150,14 @@ def test_identity_agent_proposes_and_rules_decide(generated):
     con, res = run_with_identity(generated, CaseModel())
     assert res.status == "done"
     agents = dict(con.execute("SELECT agent, COUNT(*) FROM proposals GROUP BY 1").fetchall())
-    assert agents == {"identity": 19, "rules": 5}        # register and client money cases stay with code
+    assert agents == {"identity": 17, "rules": 7}        # register and client money cases (deposits too) stay with code
     by_type = {}
     for _, t, s in res.cases:
         by_type.setdefault(t, set()).add(s)
     assert by_type["duplicate_landlord"] == {"applied"} and by_type["joint_tenant_cell"] == {"applied"}
     assert by_type["similar_landlords"] == {"no_action"}
     calls = con.execute("SELECT role, model, ok FROM llm_calls").fetchall()
-    assert {(r, m, ok) for r, m, ok in calls} == {("identity", "deepseek-flash", 1)} and len(calls) == 19
+    assert {(r, m, ok) for r, m, ok in calls} == {("identity", "deepseek-flash", 1)} and len(calls) == 17
 
 
 def test_identity_failure_flags_the_case_never_guesses(generated):
@@ -267,7 +267,7 @@ def test_parallel_cases_give_the_same_result_as_one_by_one(generated):
     assert [tuple(r) for r in con_p.execute(q)] == [tuple(r) for r in con_s.execute(q)]
     q = "SELECT change_id, op, target_table, target_id, field, new_value FROM journal ORDER BY change_id"
     assert [tuple(r) for r in con_p.execute(q)] == [tuple(r) for r in con_s.execute(q)]
-    assert con_p.execute("SELECT COUNT(*) FROM llm_calls WHERE role = 'identity'").fetchone()[0] == 19
+    assert con_p.execute("SELECT COUNT(*) FROM llm_calls WHERE role = 'identity'").fetchone()[0] == 17
 
 
 def test_kill_switch_stops_all_parallel_cases_at_once(generated):

@@ -126,6 +126,8 @@ def read_value(row: dict, m: dict, ftype: str):
     """One cell (or joined cells) through the mapping to a typed value. Raises ValueError when
     it cannot be read: a value not in the value map, a direction not listed in sign_by."""
     s = clean(raw_text(row, m))
+    if m.get("transform") == "company_if_filled":  # a company-name column: written for a company only
+        return to_type("company" if s else "person", ftype)
     if s is None:
         return None
     vm = _value_map(m)
@@ -481,8 +483,10 @@ def normalise_file(con: sqlite3.Connection, run_id: str, file_id: str, headers: 
                         rec.setdefault(m.target_field, None)
                 else:
                     rec[m.target_field] = v
-            if home is not None and table not in home and _empty_beside(table, rec):
+            if home is not None and table not in home and _empty_beside(table, rec, data, ms, spec):
                 continue  # e.g. a tenancy with no deposit: no empty deposit record
+            if table not in LINK_TABLES and not rec.get("id") and _empty_beside(table, rec, data, ms, spec):
+                continue  # no id and nothing but references written: this row is no record of this table
             alias = rec.pop(schema.ALT_ID, None)
             derive(table, rec)
             wanted = rec.get("id")
@@ -547,12 +551,19 @@ def _repoint_aliases(con, run_id: str) -> None:
             (to, run_id, run_id, to))
 
 
-def _empty_beside(table: str, rec: dict) -> bool:
+def _empty_beside(table: str, rec: dict, data: dict | None = None, ms: list | None = None,
+                  spec: dict | None = None) -> bool:
     """A record of a second table in the row (a deposit beside its tenancy) with nothing in it but
-    references. A link table holds only references, so it is never empty in this sense."""
+    references. Judged on the cells as written: a cell that says something ("None" in a scheme
+    column) keeps the record even when the mapping reads it as empty, since that is what it says
+    about the record. A link table holds only references, so it is never empty in this sense."""
     refs = {f for (t, f) in schema.REFERENCES if t == table} | {"id"}
     content = [f for f in rec if f not in refs]
-    return bool(content) and all(rec[f] is None for f in content)
+    if not content:
+        return False
+    if data is not None and ms is not None and spec is not None:
+        return not any(clean(raw_text(data, spec[id(m)])) for m in ms if m.target_field not in refs)
+    return all(rec[f] is None for f in content)
 
 
 def _from_other_file(con, run_id: str, table: str, rid: str, file_id: str) -> dict | None:
@@ -606,6 +617,7 @@ def insert(con, run_id, table, rec, file_id, row_no) -> None:
 # points at records held in another file can only be seen once every file has an answer.
 
 LINK_TABLES = {"tenancy_tenants"}
+REFERENCED = {to for to in schema.REFERENCES.values()}   # tables other records point at
 KIND_TABLES = {"contacts": {"landlords", "tenants"}, "balances": {"balances", "client_balances"},
                "tenancy_tenants": {"tenancy_tenants"}}
 REF_MIN_MATCH = 0.8  # share of a reference column's values that must be ids held by another file
@@ -687,6 +699,61 @@ def cross_file_problems(answers: list[tuple], rows_of: Callable[[str], list[dict
                 out[fid].append({"source_field": "", "target": f"{t}.{missing[0]}", "advice": True,
                                  "reason": f"{t} needs {', '.join(missing)}, and no column of this file is mapped "
                                            f"there{hint}"})
+        # a required field empty in some rows, while another column is written in just those rows,
+        # and reads as that field there. A field filled by several columns (money in / money out)
+        # is empty only where all of them are.
+        by_target: dict[str, list[dict]] = defaultdict(list)
+        for m in r["mappings"]:
+            by_target[m.get("target", "")].append(m)
+        for target, ms in by_target.items():
+            t, _, f = target.partition(".")
+            if t not in home or f == "id" or f not in schema.REQUIRED.get(t, ()) or not rows:
+                continue
+            empty = [row for row in rows if all(clean(raw_text(row, x)) is None for x in ms)]
+            if not empty or len(empty) == len(rows):
+                continue
+            m = ms[0]
+            used = {c for x in ms for c in sources(x)}
+            busy = {c for x in r["mappings"] if x.get("target", "").endswith(".id")
+                    or (tuple(x.get("target", "").split(".")) in schema.REFERENCES) for c in sources(x)}
+            for col in rows[0]:
+                if col in used or col in busy:
+                    continue
+                written = [row for row in empty if clean(row.get(col))]
+                if len(written) / len(empty) < REF_MIN_MATCH:
+                    continue
+                probe = {"source_field": col, "target": target, "transform": m.get("transform", "none")}
+                readable = 0
+                for row in written:
+                    try:
+                        read_value(row, probe, schema.field_type(target))
+                        readable += 1
+                    except (ValueError, KeyError):
+                        pass
+                filled = len(written)
+                if readable / filled >= REF_MIN_MATCH:
+                    out[fid].append({"source_field": label(m), "target": m["target"], "advice": True, "reason":
+                                     f"{m['target']} is empty in {len(empty)} of {len(rows)} rows, and column "
+                                     f"{col!r} is written in {filled} of those rows: if it holds that field for them, "
+                                     f"join it in (source_fields, the empty parts are skipped) or map it there"})
+                    break
+        # nothing says person or company, while a column is written for some landlords only and is
+        # part of the name or reads as a company name: it may say who is a company
+        if "landlords" in home and rows:
+            kind_m = next((x for x in r["mappings"] if x.get("target") == "landlords.kind"), None)
+            kind_set = kind_m is not None and any(clean(raw_text(row, kind_m)) for row in rows)
+            if not kind_set:
+                in_name = {c for x in r["mappings"] if x.get("target") == "landlords.full_name" for c in sources(x)}
+                for col in rows[0]:
+                    n = sum(1 for row in rows if clean(row.get(col)))
+                    named = re.search(r"compan|business|organi[sz]ation|firm", col, re.I)
+                    if 0 < n < len(rows) and (col in in_name or named):
+                        out[fid].append({"source_field": col, "target": "landlords.kind", "advice": True, "reason":
+                                         f"nothing says which landlords are companies, and column {col!r} is written "
+                                         f"for {n} of {len(rows)} landlords only: if it is a company name, map it to "
+                                         "landlords.kind as well, with the transform company_if_filled (a column may "
+                                         "fill two fields: keep it in the name too)"})
+                        break
         # an amount column read, and another money column left out beside it (money in / money out)
         if "ledger" in home:
             amount = [m for m in r["mappings"] if m.get("target") == "ledger.amount"]
@@ -717,16 +784,22 @@ def cross_file_problems(answers: list[tuple], rows_of: Callable[[str], list[dict
             if not keys:
                 continue
             for other_t, other_ids in ids.items():
-                if other_t == t or not other_ids or name in owner.get(other_t, []):
+                # only a table other records point at has ids worth matching: a client balance line
+                # is not something a file refers to, so its "ids" never make another file its kind
+                if other_t == t or other_t not in REFERENCED or not other_ids or name in owner.get(other_t, []):
                     continue
                 own_elsewhere = {v for ofid, _, o in live if ofid != fid and t in home_tables(o)
                                  for x in o["mappings"] if x.get("target") == f"{t}.id" for v in _column(rows_of(ofid), x)}
                 hit = sum(1 for v in keys if v in other_ids)
                 if hit / len(keys) >= REF_MIN_MATCH and sum(1 for v in keys if v in own_elsewhere) / len(keys) < 0.2:
+                    link = next((f"{t}.{f}" for (tt, f), to in schema.REFERENCES.items() if tt == t and to == other_t), None)
+                    whole = (f"if the lines hold more fields of those {other_t} records, use file_kind "
+                             f"{other_t!r} and map the columns to {other_t}.*")
+                    advice = (f"if each line is a {t} record that names its {other_t}, map this column to {link}, "
+                              f"not to {t}.id; {whole}" if link else f"{whole}")
                     out[fid].append({"source_field": label(idm), "target": idm["target"], "reason":
                                      f"{hit} of {len(keys)} of these ids are ids of {other_t} held in "
-                                     f"{', '.join(owner[other_t])}, not of {t}: this file holds more fields of those "
-                                     f"{other_t} records; use file_kind {other_t!r} and map its columns to {other_t}.*"})
+                                     f"{', '.join(owner[other_t])}, not of {t}: {advice}"})
                     break
         # a column joined into one field and also filling another field of the same table
         for m in r["mappings"]:
@@ -736,6 +809,8 @@ def cross_file_problems(answers: list[tuple], rows_of: Callable[[str], list[dict
             for o in r["mappings"]:
                 if o is m or o.get("target", "").partition(".")[0] != t:
                     continue
+                if schema.field_type(o.get("target", "")) in ("kind", "status", "bool", "frequency"):
+                    continue  # read for what it says (a company name says "company"), not for its text
                 both = set(sources(m)) & set(sources(o))
                 if both:
                     out[fid].append({"source_field": label(m), "target": m["target"], "reason":
@@ -944,6 +1019,8 @@ def write(con: sqlite3.Connection, run_id: str, answers: list[tuple]) -> ParseRe
     _repoint_aliases(con, run_id)
     for file_id, _, _, mappings, _ in ready:
         _clear_shared_refs(con, run_id, file_id, mappings)
+    _landlord_through_tenancy(con, run_id)
+    problems += empty_required(con, run_id, ready, {(p.file_id, p.row_no) for p in problems if p.row_no})
     save_problems(con, run_id, problems)
     return ParseResult(dict(counts), problems)
 
@@ -964,6 +1041,38 @@ def _clear_shared_refs(con, run_id: str, file_id: str, mappings: list[Mapping]) 
             con.execute(f"UPDATE norm_{table} SET {m.target_field} = NULL WHERE run_id = ? AND source_file = ? "
                         f"AND {m.target_field} IS NOT NULL AND {m.target_field} NOT IN "
                         f"(SELECT id FROM norm_{to} WHERE run_id = ?)", (run_id, file_id, run_id))
+
+
+def empty_required(con, run_id: str, ready: list[tuple], reported: set | None = None) -> list[Problem]:
+    """A required field that a file maps, left empty in a record (after its rows from every file are
+    assembled): a landlord with no name, a ledger line with no amount. The record goes to a person
+    with the reason on its row (SPEC §6, decided 2026-11-29: eight company names vanished unseen
+    when a run's Mapper left the company-name column out of the name)."""
+    mapped = {(m.target_table, m.target_field) for _, _, _, mappings, _ in ready for m in mappings}
+    out = []
+    for table, fields in schema.REQUIRED.items():
+        for f in fields:
+            if f == "id" or (table, f) not in mapped:
+                continue  # an id is always made; a field no file maps is reported for the file
+            for rid, src, row in con.execute(
+                    f"SELECT id, source_file, source_row FROM norm_{table} WHERE run_id = ? AND {f} IS NULL",
+                    (run_id,)):
+                if (src, row) in (reported or set()):
+                    continue  # the row already has its own problem (an unreadable cell, a short row)
+                out.append(Problem(src, row, f"{table}.{f}", rid, f"{table}.{f} is empty in this record"))
+    return out
+
+
+def _landlord_through_tenancy(con, run_id: str) -> None:
+    """A ledger line posted to a tenancy and to no landlord (rent received on a tenancy) is the
+    money of that tenancy's landlord: tenancy -> property -> landlord, all from the same export.
+    Only an empty landlord is filled; an unknown tenancy or property leaves it empty (unallocated)."""
+    con.execute(
+        """UPDATE norm_ledger SET landlord_id = (
+               SELECT p.landlord_id FROM norm_tenancies t JOIN norm_properties p
+               ON p.run_id = t.run_id AND p.id = t.property_id
+               WHERE t.run_id = norm_ledger.run_id AND t.id = norm_ledger.tenancy_id)
+           WHERE run_id = ? AND landlord_id IS NULL AND tenancy_id IS NOT NULL""", (run_id,))
 
 
 def lost_amounts(con, run_id: str, ready: list[tuple], answers: list[tuple]) -> list[Problem]:

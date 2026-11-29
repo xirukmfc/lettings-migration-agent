@@ -203,7 +203,8 @@ def test_ids_that_are_another_tables_ids_are_caught():
     files = [LL_FILE, addr, props]
     got = cross_file_problems(answers(*files), rows_of(files))
     assert "props.csv" not in got
-    assert "ids of landlords" in got["addr.csv"][0]["reason"] and "'landlords'" in got["addr.csv"][0]["reason"]
+    reason = got["addr.csv"][0]["reason"]
+    assert "ids of landlords" in reason and "file_kind 'landlords'" in reason and "properties.landlord_id" in reason
 
 
 def test_fields_added_by_id_to_another_files_records_pass():
@@ -228,3 +229,30 @@ def test_a_column_of_two_kinds_of_ref_mapped_to_one_field_is_told_to_use_both():
     assert "both ledger.tenancy_id and ledger.landlord_id" in got[0]["reason"]
     led[2]["mappings"].append(m("to", "ledger.landlord_id"))
     assert not [x for x in cross_file_problems(answers(*files), rows_of(files)).get("led.csv", []) if not x.get("advice")]
+
+
+def test_a_report_keyed_by_landlord_id_does_not_turn_the_landlords_file_into_a_report():
+    """Eval 2026-11-29 (Alto-like): the balance report put the landlord number in client_balances.id;
+    the landlords file was then told its ids were client balance ids, and the Mapper's correct
+    first answer was spoiled. Only a table others point at is matched, and the report is told to
+    use its reference field."""
+    rep = ("rep.csv", [{"contactId": "L-1", "balance": "10"}, {"contactId": "L-2", "balance": "20"}],
+           {"file_kind": "client_balances", "mappings": [m("contactId", "client_balances.id"),
+                                                         m("balance", "client_balances.balance")]})
+    files = [LL_FILE, rep]
+    got = cross_file_problems(answers(*files), rows_of(files))
+    assert "landlords.csv" not in got
+    hard = [x for x in got["rep.csv"] if not x.get("advice")]
+    assert "map this column to client_balances.client_id" in hard[0]["reason"]
+
+
+def test_money_in_and_out_columns_are_not_told_to_take_the_date():
+    """A check of 2026-11-29 on format 2: with money in / money out in two columns, each is empty
+    where the other is written; the advice proposed joining the date column into the amount."""
+    led = ("led.csv", [{"id": "E1", "posted": "2026-05-01", "in": "10.00", "out": ""},
+                       {"id": "E2", "posted": "2026-05-02", "in": "", "out": "4.00"}],
+           {"file_kind": "ledger", "mappings": [
+               m("id", "ledger.id"), {**m("posted", "ledger.entry_date"), "transform": "date_iso"},
+               {**m("in", "ledger.amount"), "transform": "pounds_to_pence"},
+               {**m("out", "ledger.amount"), "transform": "negative_pounds_to_pence"}]})
+    assert cross_file_problems(answers(led), rows_of([led])) == {}

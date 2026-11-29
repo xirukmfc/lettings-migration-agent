@@ -309,7 +309,7 @@ def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
     # SPEC §3 phase 6: handover, behind the SPEC §8 guard. Without a target, or in manual import
     # mode (SPEC §3 Import mode), the run ends at staging and waits for `import_run`.
     if target is not None and auto_import:
-        why = handover.guard(gate.passed, cons.ok, killed()) + handover.our_guard(con, run_id)
+        why = handover.guard(gate.passed, cons.ok, killed()) + handover.our_guard(con, run_id) + handover.unread_guard(con, run_id)
         if why:
             reason = "handover blocked: " + "; ".join(why)
             save_handover(con, run_id, target, "blocked", handover.Sent(), reason)
@@ -408,7 +408,7 @@ def import_reviewed(con: sqlite3.Connection, run_id: str, target: handover.Targe
         raise ImportRefused("no decision waits to be imported")
     gate = con.execute("SELECT passed FROM money_gate WHERE run_id = ?", (run_id,)).fetchone()
     why = handover.guard(bool(gate and gate[0]), staging.conservation(con, run_id).ok, killed()) \
-        + handover.our_guard(con, run_id)
+        + handover.our_guard(con, run_id) + handover.unread_guard(con, run_id)
     if why:
         raise ImportRefused("import blocked: " + "; ".join(why))
     touched: set[tuple[str, str]] = set()
@@ -459,7 +459,7 @@ def import_run(con: sqlite3.Connection, run_id: str, target: handover.Target, no
         raise ImportRefused(f"{run_id} is already imported")
     gate = con.execute("SELECT passed FROM money_gate WHERE run_id = ?", (run_id,)).fetchone()
     why = handover.guard(bool(gate and gate[0]), staging.conservation(con, run_id).ok, killed()) \
-        + handover.our_guard(con, run_id)
+        + handover.our_guard(con, run_id) + handover.unread_guard(con, run_id)
     if why:
         save_handover(con, run_id, target, "blocked", handover.Sent(), "import blocked: " + "; ".join(why))
     else:
@@ -564,7 +564,8 @@ def open_cases(con: sqlite3.Connection, run_id: str, findings: list[checks.Findi
 NOT_FOR_IDENTITY = {"company_not_active", "company_not_found", "epc_expired", "registry_silent",
                     # client money: facts of the ledger, never for an agent to weigh or change
                     "negative_client_balance", "client_balance_mismatch", "unprotected_deposit",
-                    "document_not_read",
+                    "deposit_mismatch",
+                    "document_not_read", "table_not_read",
                     # SPEC §9 Our existing data: code links by strong key; doubts go to a person.
                     # maybe_in_ours goes to the agent: it may look ours up and recommend.
                     "in_ours", "differs_from_ours", "ours_duplicate"}
@@ -658,7 +659,7 @@ def decide(con: sqlite3.Connection, run_id: str, proposals: list[Proposal], now:
             into = next((c["into"] for c in body.get("changes", []) if c.get("field") == "full_name"), [])
             d = rules.split(f.details.get("cell", ""), into)
         elif body["action"] == "set_field":
-            d = rules.set_field(body.get("changes", []), [e.kind for e in f.evidence])
+            d = rules.set_field(body.get("changes", []), [e.kind for e in f.evidence], f.case_type)
             if d.apply:  # the value it starts from must be the one in the record (SPEC §6 code check)
                 wrong = rules.set_field_mismatch(con, run_id, body["records"][0], body.get("changes", []))
                 if wrong:

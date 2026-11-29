@@ -108,6 +108,8 @@ def company_flag(s: str) -> str:
 TRANSFORMS = {
     "none": lambda s: s,
     "company_flag": company_flag,
+    # handled in normalize.read_value: it reads an empty cell too (empty means a person)
+    "company_if_filled": lambda s: "company" if s else "person",
     "epc_issued_to_expiry": epc_issued_to_expiry,
     "negative_pounds_to_pence": negative_pounds_to_pence,
     "date_dmy": date_dmy,

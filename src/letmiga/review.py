@@ -17,7 +17,7 @@ from . import journal, schema
 RULE = "SPEC §13 To review"
 SAME = {"duplicate_landlord", "duplicate_property", "similar_landlords", "unit_variant"}
 ACCEPT_ONLY = {"negative_client_balance", "client_balance_mismatch", "unprotected_deposit", "company_not_active",
-               "company_not_found", "epc_expired", "registry_silent", "document_not_read"}
+               "company_not_found", "epc_expired", "registry_silent", "document_not_read", "table_not_read"}
 HOLD = {"choice": "hold", "label": "Hold: do not import"}
 
 
@@ -100,6 +100,7 @@ def question(con: sqlite3.Connection, run_id: str, key: str) -> dict:
         return {"ask": "Import it as it is?" if t is None else "Seen. Import it as it is?",
                 "choices": [{"choice": "accept", "label": "Import as it is (risk accepted)" if t in
                              ("negative_client_balance", "client_balance_mismatch", "unprotected_deposit")
+                             else "Import without this file" if t == "table_not_read"
                              else "Import as it is"}, HOLD]}
     return {"ask": "Import it as it is?", "choices": [{"choice": "accept", "label": "Import as it is"}, HOLD]}
 
@@ -263,6 +264,10 @@ def problem(con, run_id: str, case_type: str | None, recs: list[str], reason: st
         m = re.match(r"(?:\S*/)?(\S+) was not read", reason or "")
         if m:
             return f"{m.group(1)} was not read: open it yourself"
+    if case_type == "table_not_read":
+        m = re.match(r"(\S+) was not read \((\d+) rows", reason or "")
+        if m:
+            return f"{m.group(1)} was not read: {m.group(2)} rows are not in this migration"
     if case_type == "registry_silent":
         return "The public register did not answer"
     text = re.sub(r"^(TOP RISK: |a person must decide: )", "", (reason or "").split("; ")[0])

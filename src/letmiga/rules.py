@@ -75,13 +75,22 @@ def money_fields() -> set[str]:
     return {f for fields in schema.TABLES.values() for f, t in fields.items() if t == "pence"}
 
 
-def set_field(changes: list[dict], evidence_kinds: list[str]) -> Decision:
-    """SPEC §7 Money: a change to an amount is always flagged. SPEC §7 Status and structure:
-    a change backed by evidence inside the export is applied. SPEC §7 Text only: a fact
-    from a note alone is not enough. No change at all is a decision too (left as is)."""
+# Cases about client money (SPEC §7 Money, Client balance, Three-way, Deposit protection): a person
+# decides every one, whatever is proposed, a change or none.
+MONEY_CASES = {"deposit_mismatch", "negative_client_balance", "client_balance_mismatch", "unprotected_deposit"}
+
+
+def set_field(changes: list[dict], evidence_kinds: list[str], case_type: str | None = None) -> Decision:
+    """SPEC §7 Money: a change to an amount is always flagged, and a money case is never closed
+    by "no change is needed" either (decided 2026-11-29: an agent closed a deposit mismatch on a
+    note's word). SPEC §7 Status and structure: a change backed by evidence inside the export is
+    applied. SPEC §7 Text only: a fact from a note alone is not enough. No change at all is a
+    decision too (left as is)."""
     money = [c["field"] for c in changes if c.get("field") in money_fields()]
     if money:
         return Decision(False, "SPEC §7 Money", "changes an amount: " + ", ".join(money))
+    if case_type in MONEY_CASES:
+        return Decision(False, "SPEC §7 Money", "client money: a person decides, even when no change is proposed")
     if not changes:
         return Decision(True, "SPEC §7 Status and structure", "evidence shows no change is needed")
     inside = [k for k in evidence_kinds if k in ("row", "payment", "registry")]

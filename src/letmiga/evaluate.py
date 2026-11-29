@@ -290,7 +290,12 @@ def judge(p: dict, con, run_id: str, cases, without_notes: bool = False, rent_tr
         wrong = [t for t, v in staged.items() if t in rent_truth and v != rent_truth[t]]
         got = "convert" if not wrong else f"{len(wrong)} of {len(staged)} wrong"
         return Item(p["id"], expected, got, not wrong)
-    got = outcome_for(p["records"], cases)
+    records = p["records"]
+    if p.get("name") == "deposit_mismatch":
+        # the tenancy is what the case is about; an export whose deposit record holds no amount
+        # (the agreed amount sits in the tenancy) gives a case on the tenancy and the ledger alone
+        records = [r for r in records if r.startswith("tenancies:")] or records
+    got = outcome_for(records, cases)
     return Item(p["id"], expected, got, got in ok)
 
 

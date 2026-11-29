@@ -764,3 +764,33 @@ def test_unprotected_deposit_counts_only_while_it_is_held():
     flagged = sorted(f.records[0] for f in unprotected_deposits(deps, tens, led))
     assert flagged == ["deposits:D1", "deposits:D3", "deposits:D4"]  # D2: ended and returned
     assert len(unprotected_deposits(deps)) == 4  # without tenancies nothing is ruled out
+
+
+def test_a_deposit_entry_known_by_its_description_when_the_type_is_bare():
+    """Eval 2026-11-29 (Street as Excel): types are only Receipt / Charge / Payment / Journal;
+    'Deposit held b/f' was counted as landlord money and 45 client ledgers differed from the report."""
+    from letmiga.checks import is_deposit_entry
+    assert is_deposit_entry({"entry_type": "Journal", "description": "Deposit held b/f"})
+    assert is_deposit_entry({"entry_type": "Payment", "description": "Deposit transferred to DPS"})
+    assert not is_deposit_entry({"entry_type": "Receipt", "description": "Rent Aug 2026 - NASH"})
+    assert not is_deposit_entry({"entry_type": "Receipt", "description": None})
+
+
+def test_without_a_registration_column_protection_is_read_from_the_scheme():
+    """Eval 2026-11-29 (agentOS layout): no registration number column at all; every one of 100
+    deposits was flagged unprotected. The scheme says it instead."""
+    from letmiga.checks import unprotected_deposits
+    deps = [{"id": f"D{n}", "tenancy_id": "T1", "amount": 1, "scheme": s, "registration_no": None}
+            for n, s in enumerate(["TDS", "DPSCustodial", "Unprotected", "", "N/A", "None"])]
+    tens = [{"id": "T1", "status": "current"}]
+    flagged = sorted(f.records[0] for f in unprotected_deposits(deps, tens, [], by_scheme=True))
+    assert flagged == ["deposits:D2", "deposits:D3", "deposits:D4", "deposits:D5"]
+    assert len(unprotected_deposits(deps, tens, [])) == 6   # with the column, an empty number is unprotected
+
+
+def test_a_money_case_is_never_closed_by_no_change():
+    """Eval 2026-11-29: the agent answered "no change needed" on a deposit mismatch, citing a note."""
+    from letmiga import rules
+    d = rules.set_field([], ["row", "payment", "fact"], "deposit_mismatch")
+    assert not d.apply and d.rule == "SPEC §7 Money"
+    assert rules.set_field([], ["row"], "expired_tenancy").apply   # other cases: left as is is fine

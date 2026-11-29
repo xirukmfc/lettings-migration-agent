@@ -75,6 +75,11 @@ of its own (a building number, a street) is mapped there, not joined into anothe
 "target": "tenants.full_name", "transform": "none", "confidence": 0.9}`. Do not map only the
 first name to `full_name`.
 
+**One column, two fields.** A column may fill two different fields. A company-name column that
+is written for companies only is part of the landlord's name (joined with the first and last
+name columns) and also says who is a company: map it to `landlords.full_name` (in
+`source_fields`) and to `landlords.kind` with the transform `company_if_filled`.
+
 **The column's own words.** When a column's values are not the field's values, give
 `"values": {<every value the column holds>: <value for the field>}`. The profile lists the
 values. Examples: a status column `{"finished": "ended", "current": "current"}`; a yes/no
