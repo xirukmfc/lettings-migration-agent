@@ -392,6 +392,7 @@ const LABEL = {
   deposit_mismatch: "Deposit amount differs between files", company_not_active: "Landlord company is not active",
   company_not_found: "Landlord company not on Companies House", epc_expired: "EPC certificate expired",
   company_number_mismatch: "Company number belongs to another company", table_not_read: "Table file could not be read",
+  columns_not_carried: "Columns not carried over",
   registry_silent: "Public register did not answer", negative_client_balance: "Landlord balance below zero",
   client_balance_mismatch: "Old client report disagrees with ledger", unprotected_deposit: "Deposit not protected",
   document_not_read: "Document could not be read",
@@ -819,7 +820,19 @@ function drawFiles(s, files, open) {
           href: link(run, "files", f.file_id, "mapping"), title: "How the columns were matched",
           onclick: (e) => e.stopPropagation()}, "mapping") : null)),
       f.kind === "table" && (f.rejected || []).length ? h("tr", {}, h("td", {colspan: 6, class: "muted", style: "background:var(--head)"},
-        "Rejected mappings: " + f.rejected.map(m => m.source_field + " → " + m.target_table + "." + m.target_field).join(", "))) : null])));
+        "Rejected mappings: " + f.rejected.map(m => m.source_field + " → " + m.target_table + "." + m.target_field).join(", "))) : null,
+      notCarried(f)])));
+}
+
+// SPEC §6 Columns not carried over: what no field holds is said, never silently dropped
+function notCarried(f) {
+  const cols = f.kind === "table" ? (f.not_carried || []) : [];
+  const filled = cols.filter(c => c.filled), empty = cols.filter(c => !c.filled);
+  if (!cols.length) return null;
+  return h("tr", {}, h("td", {colspan: 6, style: "background:var(--head)"},
+    filled.length ? h("div", {}, h("b", {style: "font-weight:600"}, "Not carried over: "),
+      filled.map(c => c.column + " (" + nf(c.filled) + " of " + nf(c.rows) + " rows)").join(", ")) : null,
+    empty.length ? h("div", {class: "muted"}, "Empty, not carried over: " + empty.map(c => c.column).join(", ")) : null));
 }
 
 // ---- record tree (SPEC §13.3 Record lineage): landlord -> properties -> tenancies -> people, money ----

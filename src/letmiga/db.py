@@ -127,6 +127,16 @@ CREATE TABLE IF NOT EXISTS proposals (
 
 -- Phase 2 problems: unreadable cells, bad rows, rejected mappings. Added 2026-11-28 so
 -- staging can flag the records they belong to. row_no NULL = about the whole file.
+-- SPEC §6 Columns not carried over (added 2026-11-29): per table file, each column no accepted
+-- mapping reads, with how many rows fill it. Phase 2 writes it; checks open columns_not_carried.
+CREATE TABLE IF NOT EXISTS columns_not_carried (
+    run_id       TEXT NOT NULL,
+    file_id      TEXT NOT NULL,
+    source_field TEXT NOT NULL,
+    filled       INTEGER NOT NULL,
+    total        INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS parse_problems (
     run_id       TEXT NOT NULL,
     file_id      TEXT NOT NULL,

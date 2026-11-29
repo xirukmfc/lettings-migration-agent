@@ -231,6 +231,7 @@ Across files (added 2026-11-29): a reference column must point at records anothe
 (at least 80% of its values are ids of that table); a table with a file of its own is filled
 only from that file, others only point at it. A file that fails is sent back to the Mapper
 once with the reasons; a mapping that still fails is rejected: an empty field, never a wrong link.
+Columns not carried over (added 2026-11-29): every column of a table file that no accepted mapping reads is listed per file with how many rows fill it. A file with at least one filled column not carried over opens one case `columns_not_carried` for a person. It does not block the import.
 
 ### Reader
 

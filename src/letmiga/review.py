@@ -19,6 +19,7 @@ SAME = {"duplicate_landlord", "duplicate_property", "similar_landlords", "unit_v
 ACCEPT_ONLY = {"negative_client_balance", "client_balance_mismatch", "unprotected_deposit", "company_not_active",
                "company_not_found", "company_number_mismatch", "epc_expired", "registry_silent", "document_not_read",
                "table_not_read"}
+KNOWN_ONLY = {"columns_not_carried"}   # reported only: one decision, nothing to hold (it blocks nothing)
 HOLD = {"choice": "hold", "label": "Hold: do not import"}
 
 
@@ -97,6 +98,9 @@ def question(con: sqlite3.Connection, run_id: str, key: str) -> dict:
         return {"ask": "Is this one of our clients?",
                 "choices": [{"choice": f"link:{i}", "label": f"Yes: our {i} ({labels[i]})"} for i in ids]
                            + [{"choice": "new", "label": "No: a new client"}, HOLD]}
+    if t in KNOWN_ONLY:
+        return {"ask": "These columns are not carried over. Import without them?",
+                "choices": [{"choice": "accept", "label": "Known, import without these columns"}]}
     if t in ACCEPT_ONLY or t is None:
         return {"ask": "Import it as it is?" if t is None else "Seen. Import it as it is?",
                 "choices": [{"choice": "accept", "label": "Import as it is (risk accepted)" if t in
@@ -268,6 +272,10 @@ def problem(con, run_id: str, case_type: str | None, recs: list[str], reason: st
         m = re.match(r"(?:\S*/)?(\S+) was not read", reason or "")
         if m:
             return f"{m.group(1)} was not read: open it yourself"
+    if case_type == "columns_not_carried":
+        m = re.match(r"(\d+) filled column\(s\) of (\S+) are not carried over: ([^;]+)", reason or "")
+        if m:
+            return f"{m.group(2)}: {m.group(1)} filled column(s) not carried over ({m.group(3)})"
     if case_type == "table_not_read":
         m = re.match(r"(\S+) was not read \((\d+) rows", reason or "")
         if m:

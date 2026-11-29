@@ -302,7 +302,10 @@ def files(con, run_id: str) -> list[dict]:
             state = "mapped" if tables else "not mapped"
             f |= {"state": state, "tables": tables,
                   "columns": sorted({m["source_field"] for m in fm if m["status"] == "accepted"}),
-                  "rejected": [m for m in fm if m["status"] == "rejected"]}
+                  "rejected": [m for m in fm if m["status"] == "rejected"],
+                  # SPEC §6 Columns not carried over: filled ones first, empty ones apart
+                  "not_carried": rows(con, "SELECT source_field AS column, filled, total AS rows FROM columns_not_carried "
+                                           "WHERE run_id = ? AND file_id = ? ORDER BY rowid", (run_id, f["file_id"]))}
         else:   # a format this tool does not read (PDF, Word, images...): kept as it came, sent to a person
             f |= {"state": "not read", "format": Path(f["name"]).suffix.lstrip(".").upper() or "binary"}
         f |= {"problems": n_probs, "problem_sample": probs[:10], "bank_side": n_contra}

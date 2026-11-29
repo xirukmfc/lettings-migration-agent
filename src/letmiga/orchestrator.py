@@ -559,7 +559,7 @@ NOT_FOR_IDENTITY = {"company_not_active", "company_not_found", "company_number_m
                     # client money: facts of the ledger, never for an agent to weigh or change
                     "negative_client_balance", "client_balance_mismatch", "unprotected_deposit",
                     "deposit_mismatch",
-                    "document_not_read", "table_not_read",
+                    "document_not_read", "table_not_read", "columns_not_carried",
                     # SPEC §9 Our existing data: code links by strong key; doubts go to a person.
                     # maybe_in_ours goes to the agent: it may look ours up and recommend.
                     "in_ours", "differs_from_ours", "ours_duplicate"}

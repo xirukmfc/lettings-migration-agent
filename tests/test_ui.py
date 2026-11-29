@@ -76,7 +76,8 @@ def test_run_state_has_what_the_screen_shows(screen):
     assert s["gate"]["verdict"] == "match" and s["gate"]["difference_pence"] == 0
     assert s["conservation"]["ok"] and s["conservation"]["in"] == 1935
     assert s["handover"]["status"] == "sent"
-    assert sum(s["cases"].values()) == 22 and s["decisions"]["merge"] == 6
+    # 22 cases, plus 2 files with columns not carried over (SPEC §6, added 2026-11-29)
+    assert sum(s["cases"].values()) == 24 and s["decisions"]["merge"] == 6
     tw = s["gate"]["details"]["three_way"]
     assert tw["bank_pence"] == tw["cashbook_pence"] == tw["client_ledgers_pence"]
     assert tw["negative_clients"] == ["L-001"] and tw["report_differs"] == ["L-002"]

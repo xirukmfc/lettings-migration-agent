@@ -359,6 +359,29 @@ def missing_required(file_id: str, mappings: list[Mapping],
     return out
 
 
+def used_columns(mappings: list[Mapping], split: dict | None = None, double_entry: dict | None = None) -> set[str]:
+    """SPEC §6 Columns not carried over: the columns the accepted mappings read. A mapping over
+    several columns ("a + b") reads its parts; a sign column, the split_by column and the
+    double_entry transaction and account columns are read too."""
+    cols: set[str] = set()
+    for m in mappings:
+        cols |= set(m.sources or (m.source_field,))
+        if isinstance(m.sign_by, dict):
+            cols.add(m.sign_by.get("field"))
+    if isinstance(split, dict):
+        cols.add(split.get("field"))
+    if isinstance(double_entry, dict):
+        cols |= {double_entry.get("transaction"), double_entry.get("account")}
+    return {c for c in cols if isinstance(c, str) and c}
+
+
+def not_carried(headers: list[str], used: set[str], rows: list[dict]) -> list[dict]:
+    """SPEC §6 Columns not carried over (added 2026-11-29): every column no accepted mapping reads,
+    with how many rows fill it. Reported only: nothing is carried over or guessed."""
+    return [{"column": h, "filled": sum(1 for r in rows if clean(str(r.get(h) or ""))), "rows": len(rows)}
+            for h in headers if h not in used]
+
+
 def store_field_map(con: sqlite3.Connection, run_id: str, file_id: str, headers: list[str],
                     response: dict, rows: list[dict] | None = None) -> tuple[list[Mapping], list[Problem]]:
     """Write one Mapper response to `field_map`; return the accepted mappings."""
@@ -1102,6 +1125,10 @@ def write(con: sqlite3.Connection, run_id: str, answers: list[tuple]) -> ParseRe
             if why:   # every line is read as written: the money gate sees what that does
                 problems.append(Problem(file_id, None, "double_entry", json.dumps(de), f"double_entry not used: {why}"))
                 response = {**response, "double_entry": None}
+        # SPEC §6 Columns not carried over: listed per file, never carried or guessed
+        con.executemany("INSERT INTO columns_not_carried (run_id, file_id, source_field, filled, total) VALUES (?, ?, ?, ?, ?)",
+                        [(run_id, file_id, c["column"], c["filled"], c["rows"]) for c in not_carried(
+                            headers, used_columns(mappings, split, response.get("double_entry") or None), rows)])
         ready.append((file_id, headers, response, mappings, split))
     # a file that gives a record both of its identifiers goes first: the files that name the record
     # by the other one then find it (normalise_file: _by_alias)

@@ -5,6 +5,7 @@ orchestrator writes each finding as a case with its evidence.
 """
 
 import re
+from collections import defaultdict
 from dataclasses import dataclass, field
 
 from . import keys
@@ -645,6 +646,31 @@ def unread_tables(con, run_id: str) -> list[Finding]:
     return out
 
 
+def columns_not_carried(con, run_id: str) -> list[Finding]:
+    """SPEC §6 Columns not carried over (added 2026-11-29): a table file with a filled column that
+    no accepted mapping reads (gas safety dates, right to rent, notes...) opens one case for a
+    person, so a "migrated" report does not hide lost data. Empty columns are listed, no case.
+    Lower risk than table_not_read: it does not block the import (handover.unread_guard)."""
+    by_file: dict[str, list[tuple[str, int, int]]] = defaultdict(list)
+    for name, col, filled, total in con.execute(
+            "SELECT f.name, c.source_field, c.filled, c.total FROM columns_not_carried c "
+            "JOIN raw_files f USING (run_id, file_id) WHERE c.run_id = ? ORDER BY f.file_id, c.rowid", (run_id,)):
+        by_file[name].append((col, filled, total))
+    out = []
+    for name, cols in by_file.items():
+        filled = [(c, n, t) for c, n, t in cols if n]
+        if not filled:
+            continue
+        empty = [c for c, n, _ in cols if not n]
+        listed = "; ".join(f"{c}: {n} of {t} rows filled" for c, n, t in filled)
+        out.append(Finding("columns_not_carried", [f"files:{name}"], [Evidence("row", f"files:{name}", listed)],
+                           conflicts=[f"{len(filled)} filled column(s) of {name} are not carried over: "
+                                      f"{', '.join(c for c, _, _ in filled)}; their data is not in this migration"],
+                           details={"columns": [{"column": c, "filled": n, "rows": t} for c, n, t in filled],
+                                    "empty": empty}))
+    return out
+
+
 def careful_without(findings: list[Finding], unread: list[tuple[str, str]]) -> list[Finding]:
     """When a document could not be read, the caution it might have added is missing: every
     decision a note could change goes to a person, with the reason; and the unread document is
@@ -695,5 +721,6 @@ def run(con, run_id: str, registry=None) -> list[Finding]:
                if registry is not None else [])
             + our_data.findings(landlords, tenants, properties, our_data.load_snapshot(con, run_id),
                                 export_date(con, run_id))   # SPEC §9 Our existing data
-            + unread_tables(con, run_id),   # SPEC §8: a table file not read blocks the import
+            + unread_tables(con, run_id)    # SPEC §8: a table file not read blocks the import
+            + columns_not_carried(con, run_id),   # SPEC §6: columns not carried over, for a person
             unread_documents(con, run_id))
