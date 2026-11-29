@@ -25,7 +25,7 @@ You need Python 3.12+, [`uv`](https://docs.astral.sh/uv/) and **one key: `DEEPSE
 git clone https://github.com/xirukmfc/lettings-migration-agent.git && cd lettings-migration-agent
 uv sync
 cp .env.example .env            # put your DeepSeek key in DEEPSEEK_API_KEY
-uv run python -m letmiga.generator --format format1 --out generated   # test packages, no model calls
+uv run python -m letmiga.generator --format format1 --out generated   # the seller's export and the buyer's clients (see The test data)
 ```
 
 Then use three terminals:
@@ -47,6 +47,37 @@ cp -r generated/format1/handover_B inbox/     # one extra ledger row: the run st
 shows the cost as it goes. Without the register keys, Companies House and EPC checks replay
 recorded answers (no key, no network). The data is generated, and every name, address and
 company in it is fictional.
+
+## The test data
+
+You need two things to run it: a seller's export to migrate, and a buyer's system with its own
+clients to migrate into. The generator makes both, from one seed. No real data is involved.
+`python -m letmiga.generator --format format1 --out generated` writes:
+
+| Path | What it is |
+|---|---|
+| `generated/format1/handover_A/` | the seller's export: 8 tables (landlords, properties, tenancies, tenants, deposits, ledger, bank and client balances) and 3 notes in `notes/`, with planted errors |
+| `generated/format1/handover_B/` | the same export with one extra ledger row: the money does not reconcile |
+| `generated/ours.json` | **the buyer's existing clients**: 36 landlords, 37 properties, 31 tenants. 12 of them overlap with the export on purpose (the same person with another phone number, other bank details, an older company name…) |
+| `generated/registry.json` | recorded Companies House and EPC answers, so no register key is needed |
+| `generated/answers.json` | what the evaluation expects; the agent never reads it |
+
+`letmiga sandbox --ours generated/ours.json` loads the buyer's clients into the sandbox
+(`state/sandbox.db`). It resets them each time it starts, so restarting it gives a clean buyer.
+
+To try your own:
+
+- **Another layout:** `--format crm_reapit`, `--format format2`, … (all 18 in
+  `docs/test-formats.md`). Each writes `generated/<format>/handover_A` and `handover_B`.
+- **Another portfolio:** add `--seed 123`.
+- **Your own change:** copy `generated/format1/handover_A`, edit a file, then drop the copy into
+  `inbox/`. Change a ledger amount and the run stops at the money gate. Give two landlords the
+  same email and it opens a duplicate case.
+- **Other clients of the buyer:** edit `generated/ours.json` and restart the sandbox. Every record
+  needs an `id` and an `updated_at`.
+
+The watcher skips a folder whose content it has already run. To run the same package again,
+change a file, or use `uv run letmiga run <folder>`.
 
 ## What you will see
 
