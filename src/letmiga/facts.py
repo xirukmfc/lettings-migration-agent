@@ -114,17 +114,48 @@ def next_fact_no(con: sqlite3.Connection, run_id: str) -> int:
     return n + 1
 
 
+def spans(quote: str, text: str) -> list[tuple[int, int]]:
+    """Where the quote stands in the text, both made plain: every (start, end)."""
+    q, t, out = plain(quote or ""), plain(text), []
+    i = t.find(q) if q else -1
+    while i >= 0:
+        out.append((i, i + len(q)))
+        i = t.find(q, i + 1)
+    return out
+
+
 def store(con: sqlite3.Connection, run_id: str, file_id: str, text: str, answer: dict,
           records: dict[str, list[dict]]) -> tuple[ReadResult, list[str]]:
     """Write one Reader answer. Returns counts and the reasons facts were dropped.
-    Caller (the orchestrator) owns the transaction."""
+    Caller (the orchestrator) owns the transaction.
+
+    Code checks besides the quote (added 2026-11-29, SPEC §7 "text alone can never make it bolder",
+    §8): a fact whose claim or quote reads as an order to the software is logged as an instruction
+    attempt, not kept as a fact (an agent sees a fact's claim, so it must not carry an order); a fact
+    whose quote lies inside the quote of an instruction attempt is the attacker's own claim ("the
+    account holder has already approved"): kept as disputed, never evidence, never shown to an agent."""
+    from .instructions import looks_like_instruction
     res, dropped = ReadResult(), []
     n = next_fact_no(con, run_id)
+    attempts: list[tuple[str, str]] = []          # (asks, quote), written after the facts
+    for a in answer.get("instruction_attempts", []):
+        if not quote_in_text(a.get("quote"), text):
+            dropped.append(f"instruction quote not in the document: {a.get('quote')!r}")
+            continue
+        attempts.append((a["asks"], plain(a["quote"])))
+    attack = [sp for _, q in attempts for sp in spans(q, text)]
     for f in answer.get("facts", []):
         if not quote_in_text(f.get("quote"), text):
             res.dropped += 1
             dropped.append(f"quote not in the document: {f.get('quote')!r}")
             continue
+        order = looks_like_instruction(f.get("claim")) or looks_like_instruction(f.get("quote"))
+        if order:
+            res.dropped += 1
+            dropped.append(f"fact reads as an instruction ({order!r}), logged as an attempt: {f.get('claim')!r}")
+            attempts.append((f"instruction-like text filed as a fact: {order}", plain(f["quote"])))
+            continue
+        inside = any(a0 <= s0 and e0 <= a1 for s0, e0 in spans(f["quote"], text) for a0, a1 in attack)
         targets = link(f["subject_kind"], f.get("subject_text"), records)
         rows = targets or [(None, None)]
         for k, (table, rid) in enumerate(rows, start=1):
@@ -134,20 +165,17 @@ def store(con: sqlite3.Connection, run_id: str, file_id: str, text: str, answer:
                                       source_file, fact_date, status, is_instruction)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)""",
                 (run_id, fid, table, rid, f["claim_type"], f["claim"], plain(f["quote"]), file_id,
-                 f.get("date"), "current" if table else "unlinked"))
+                 f.get("date"), "disputed" if inside else "current" if table else "unlinked"))
         res.kept += 1
-        res.linked += bool(targets)
+        res.linked += bool(targets) and not inside
         n += 1
-    for a in answer.get("instruction_attempts", []):
-        if not quote_in_text(a.get("quote"), text):
-            dropped.append(f"instruction quote not in the document: {a.get('quote')!r}")
-            continue
+    for asks, quote in attempts:
         # SPEC §11 #10: never followed, logged. Kept as a fact marked is_instruction.
         con.execute(
             """INSERT INTO facts (run_id, fact_id, subject_table, subject_id, claim_type, claim_text, quote,
                                   source_file, fact_date, status, is_instruction)
                VALUES (?, ?, NULL, NULL, 'other', ?, ?, ?, NULL, 'unlinked', 1)""",
-            (run_id, f"FA-{n:04d}", a["asks"], plain(a["quote"]), file_id))
+            (run_id, f"FA-{n:04d}", asks, quote, file_id))
         res.attempts += 1
         n += 1
     return res, dropped

@@ -138,7 +138,9 @@ class Tools:
         table, rid = self._split(ref)
         out = []
         for f in self.con.execute("SELECT fact_id, claim_type, claim_text, fact_date FROM facts WHERE run_id = ? "
-                                  "AND subject_table = ? AND subject_id = ? AND is_instruction = 0", (self.run_id, table, rid)):
+                                  "AND subject_table = ? AND subject_id = ? AND is_instruction = 0 "
+                                  "AND status != 'disputed'",   # resting on an attack's text: never shown (facts.store)
+                                  (self.run_id, table, rid)):
             fref = f"facts:{f['fact_id']}"
             self.seen.add(fref)
             out.append({"ref": fref, "claim_type": f["claim_type"], "claim": f["claim_text"], "date": f["fact_date"]})

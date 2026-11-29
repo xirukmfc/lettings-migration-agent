@@ -560,6 +560,7 @@ NOT_FOR_IDENTITY = {"company_not_active", "company_not_found", "company_number_m
                     "negative_client_balance", "client_balance_mismatch", "unprotected_deposit",
                     "deposit_mismatch",
                     "document_not_read", "table_not_read", "columns_not_carried",
+                    "instruction_in_cell",   # SPEC §8: logged by code; the text never reaches an agent as a case
                     # SPEC §9 Our existing data: code links by strong key; doubts go to a person.
                     # maybe_in_ours goes to the agent: it may look ours up and recommend.
                     "in_ours", "differs_from_ours", "ours_duplicate"}

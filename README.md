@@ -75,7 +75,10 @@ also a trace in LangFuse (sent in the background, keys removed); the run screen 
 
 The Mapper maps each table file; the Reader reads each note and email and returns facts and
 instruction attempts. Code checks every quote against the text, links facts to records,
-and logs instruction attempts without following them.
+and logs instruction attempts without following them. A fact that reads as an order is logged
+as an attempt, and one that rests on an attack's own text is kept as disputed, never shown to
+another agent. The checks also scan every table cell for instruction-like text: each file with a
+hit is a case for a person, logged and not followed.
 
 `--field-map tests/fixtures/format1_field_map.json` replaces the Mapper with saved
 answers and skips the Reader: no LLM call, no cost. The tests use it.

@@ -251,7 +251,10 @@ Columns not carried over (added 2026-11-29): every column of a table file that n
 `claim_type`: `identity_note`, `duplicate_note`, `tenancy_status`, `deposit_change`,
 `ownership_change`, `other`.
 Code checks: the quote must appear word for word in the source text. If not, the fact is
-dropped. Code links a fact to a record, not the Reader.
+dropped. Code links a fact to a record, not the Reader. Added 2026-11-29 (§7 text never makes it
+bolder, §8): a fact whose claim or quote reads as an order to the software is logged as an
+instruction attempt, not kept as a fact; a fact whose quote lies inside an instruction attempt's
+quote is kept as `disputed`: never evidence, never shown to an agent.
 
 ### Identity
 
@@ -348,7 +351,8 @@ extracted facts, never the original text.
 
 Table cells: the checks (phase 3, code) also scan cell text for instruction-like phrases.
 A hit is logged as an injection attempt and never followed. Added 2026-11-28, see
-`docs/decisions.md`.
+`docs/decisions.md`. Built 2026-11-29: one `instruction_in_cell` case per file for a person
+(seen, not followed); it does not block the import.
 
 ## 9. Target sandbox
 

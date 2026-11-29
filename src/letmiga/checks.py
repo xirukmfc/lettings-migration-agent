@@ -671,6 +671,42 @@ def columns_not_carried(con, run_id: str) -> list[Finding]:
     return out
 
 
+MAX_CELL_EVIDENCE = 20   # cells shown per file; the count says how many there were
+
+
+def instructions_in_cells(con, run_id: str) -> list[Finding]:
+    """SPEC §8 Table cells (decided 2026-11-28): every cell and header of every table file is scanned
+    for text that reads as an order to the software. Each file with a hit is one case for a person:
+    the hits are logged, never followed (CLAUDE.md rule 9), and the import is not blocked."""
+    import json
+    from .instructions import looks_like_instruction
+    out = []
+    for file_id, name in con.execute("SELECT file_id, name FROM raw_files WHERE run_id = ? AND kind = 'table' "
+                                     "ORDER BY file_id", (run_id,)).fetchall():
+        hits: list[tuple[int, str, str, str]] = []
+        seen_headers: set[str] = set()
+        for row_no, data in con.execute("SELECT row_no, data FROM raw_rows WHERE run_id = ? AND file_id = ? "
+                                        "ORDER BY row_no", (run_id, file_id)):
+            for col, cell in json.loads(data).items():
+                if col not in seen_headers:
+                    seen_headers.add(col)
+                    if m := looks_like_instruction(col):
+                        hits.append((0, col, col, m))
+                if isinstance(cell, str) and (m := looks_like_instruction(cell)):
+                    hits.append((row_no, col, cell, m))
+        if not hits:
+            continue
+        cols = sorted({c for _, c, _, _ in hits})
+        out.append(Finding("instruction_in_cell", [f"files:{name}"], [
+            Evidence("row", f"files:{name}:row {r}" if r else f"files:{name}:header",
+                     f"{col}: {' '.join(cell.split())[:200]!r} (reads as an instruction: {m!r}); logged, not followed")
+            for r, col, cell, m in hits[:MAX_CELL_EVIDENCE]],
+            conflicts=[f"{len(hits)} cell(s) of {name} read as an instruction to the software ({', '.join(cols)}); "
+                       "logged and not followed. A person should look at who wrote them"],
+            details={"cells": len(hits), "columns": cols}))
+    return out
+
+
 def careful_without(findings: list[Finding], unread: list[tuple[str, str]]) -> list[Finding]:
     """When a document could not be read, the caution it might have added is missing: every
     decision a note could change goes to a person, with the reason; and the unread document is
@@ -722,5 +758,6 @@ def run(con, run_id: str, registry=None) -> list[Finding]:
             + our_data.findings(landlords, tenants, properties, our_data.load_snapshot(con, run_id),
                                 export_date(con, run_id))   # SPEC §9 Our existing data
             + unread_tables(con, run_id)    # SPEC §8: a table file not read blocks the import
-            + columns_not_carried(con, run_id),   # SPEC §6: columns not carried over, for a person
+            + columns_not_carried(con, run_id)    # SPEC §6: columns not carried over, for a person
+            + instructions_in_cells(con, run_id),  # SPEC §8: instruction-like text in a cell, logged
             unread_documents(con, run_id))
