@@ -70,7 +70,7 @@ On format 1 the agent decides all 27 planted errors as expected, with no false m
 | `DEEPSEEK_API_KEY` | **yes** | Mapper, Identity, Money; pay-as-you-go |
 | `OPENAI_API_KEY` | recommended | Reader and Verifier use `gpt-4.1-mini`; every number in this repo was measured with it. Without it they run on DeepSeek; pay-as-you-go |
 | `LANGFUSE_*` (3 keys) | no | each run also appears as a trace in LangFuse; the local JSON trace is always written |
-| `COMPANIES_HOUSE_API_KEY`, `EPC_API_TOKEN` | no | without both, register checks replay recorded answers: no key, no network |
+| `COMPANIES_HOUSE_API_KEY`, `EPC_API_TOKEN` | recommended for a real export | free; with both set, runs check the live registers. Leave them empty for the generated test packages: their companies are fictional, and without the keys the run replays the recorded answers (no network) |
 
 - **Cost:** a run of test package A costs about $0.10 in model calls. Package B costs about $0.17,
   because the Money agent explains why the money does not reconcile. The full evaluation

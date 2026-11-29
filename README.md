@@ -24,7 +24,20 @@ You need Python 3.12+, [`uv`](https://docs.astral.sh/uv/) and model keys, both p
   `gpt-4.1-mini`, and the other roles use DeepSeek. Every number in this repo was measured this way.
 - **Minimum: `DEEPSEEK_API_KEY` alone.** Every role then runs on DeepSeek.
 
-The other keys (LangFuse, the registers) are optional (see `.env.example` and `AGENT.md`).
+**For the best quality on a real export, set four keys:** `DEEPSEEK_API_KEY`, `OPENAI_API_KEY`,
+`COMPANIES_HOUSE_API_KEY` and `EPC_API_TOKEN`. The two register keys are free. With both set, every
+run checks the live registers: Companies House says whether a landlord company is active and
+whether its number is really its own, and the EPC register says whether each home's certificate
+is valid.
+
+**For the generated test packages, leave the two register keys empty.** Their landlord companies
+are fictional, so the live Companies House does not know them, and each one would go to a person
+as a false alarm. Without the keys, a run replays the recorded register answers that match the
+test data. To try the live registers on test data, give the generator real companies with
+`--companies` (see `python -m letmiga.generator --help`). The test portfolio's addresses are
+real, so the live EPC check already works on them.
+
+LangFuse keys are optional, for tracing (see `.env.example` and `AGENT.md`).
 
 ```bash
 git clone https://github.com/xirukmfc/lettings-migration-agent.git && cd lettings-migration-agent
