@@ -1,0 +1,162 @@
+# Test format laid out like an agentOS (formerly LetMC) export: v4 Swagger at
+# https://live-api.letmc.com/swagger/ui/index (contacts, deposits, reporting) and the legacy v2
+# TenancyModel. PascalCase names as the API writes them, including its typo "TenancyPorpertyOID".
+# Research notes: docs/crm-export-structures.md.
+#
+# What makes it hard:
+# - tenancy status is a set of yes/no flags (IsSigned, IsTenancyEnded, ...), not one field
+# - no company field on a contact: a company landlord's name sits in Surname
+# - the deposit file holds both the agreed amount and the amount protected; the scheme
+#   enum has "Unprotected" and there is no registration number field
+# - ledger: one signed amount, no type; the person and property are also given as text
+# - dates as .NET datetimes: 2024-03-01T00:00:00
+# - no landlord bank details, no EPC
+
+name = "crm_agentos"
+
+[options]
+# Table files are written as export_1.csv, export_2.csv, ...: a real handover's file names
+# are unknown and say nothing reliable about the contents.
+neutral_names = true
+date_format = "%Y-%m-%dT00:00:00"
+money = "pounds_number"
+rent_period = "monthly"
+people = "separate"
+joint_tenants = "rows"
+joint_separator = " & "
+notes_dir = "Attachments"
+
+[not_representable]
+12 = "no company registration number in the contacts API"
+
+[[files]]
+name = "Landlords.csv"
+source = "landlords"
+columns = [
+  { header = "OID", field = "ref" },
+  { header = "PersonType", kind = "const", value = "Landlord" },
+  { header = "Title", kind = "const", value = "" },
+  { header = "Forename", field = "forename" },
+  { header = "Middlename", kind = "const", value = "" },
+  { header = "Surname", field = "surname_or_company" },
+  { header = "LandlordIsBusiness", field = "kind", map = { person = "false", company = "true" } },
+  { header = "Email", field = "email" },
+  { header = "Mobile", field = "mobile" },
+  { header = "Phone", field = "landline" },
+  { header = "Address1", field = "addr_line1" },
+  { header = "Address2", field = "addr_line2" },
+  { header = "Address3", field = "addr_line3" },
+  { header = "Address4", field = "addr_line4" },
+  { header = "Postcode", field = "postcode" },
+  { header = "Country", kind = "const", value = "United Kingdom" },
+  { header = "GDPRConsent", kind = "const", value = "true" },
+]
+
+[[files]]
+name = "Tenants.csv"
+source = "tenants"
+columns = [
+  { header = "OID", field = "ref" },
+  { header = "PersonType", kind = "const", value = "Tenant" },
+  { header = "Title", kind = "const", value = "" },
+  { header = "Forename", field = "forename" },
+  { header = "Surname", field = "surname" },
+  { header = "Email", field = "email" },
+  { header = "Mobile", field = "mobile" },
+  { header = "Phone", field = "landline" },
+]
+
+# Inspections TenancyModel: LinkedTenants[]{OID}; IsHeadTenant is on the tenant contact.
+[[files]]
+name = "TenancyTenants.csv"
+source = "tenants"
+columns = [
+  { header = "TenancyOID", field = "tenancy_ref" },
+  { header = "TenantOID", field = "ref" },
+  { header = "IsHeadTenant", field = "is_lead", map = { true = "true", false = "false" } },
+]
+
+[[files]]
+name = "Properties.csv"
+source = "properties"
+columns = [
+  { header = "OID", field = "ref" },
+  { header = "FlatRoomNumber", field = "unit" },
+  { header = "AddressNumber", field = "building" },
+  { header = "Address1", field = "street" },
+  { header = "Address2", field = "area" },
+  { header = "Address3", field = "town" },
+  { header = "Address4", kind = "const", value = "" },
+  { header = "Postcode", field = "postcode" },
+  { header = "LinkedLandlordOID", field = "landlord_ref" },
+  { header = "ManagedBy", kind = "const", value = "Fully Managed" },
+]
+
+# ReportingTenancyModel, with RentAmount / RentSchedule from the legacy v2 TenancyModel.
+[[files]]
+name = "Tenancies.csv"
+source = "tenancies"
+columns = [
+  { header = "OID", field = "ref" },
+  { header = "TenancyPorpertyOID", field = "property_ref" },
+  { header = "TermStartDate", field = "start", kind = "date" },
+  { header = "TermEndDate", field = "end", kind = "date" },
+  { header = "IsProposed", kind = "const", value = "false" },
+  { header = "IsSigned", field = "status", map = { current = "true", ended = "false" } },
+  { header = "IsPeriodic", kind = "const", value = "false" },
+  { header = "IsTenancyEnded", field = "status", map = { current = "false", ended = "true" } },
+  { header = "IsTenancyClosed", kind = "const", value = "false" },
+  { header = "RentAmount", field = "rent_monthly", kind = "rent" },
+  { header = "RentSchedule", kind = "rent_period", map = { monthly = "Monthly", weekly = "Weekly" } },
+]
+
+# TenancyDepositModel (v4 deposits). The OID is the deposit's.
+[[files]]
+name = "TenancyDeposits.csv"
+source = "deposits"
+columns = [
+  { header = "OID", field = "ref" },
+  { header = "TenancyOID", field = "tenancy_ref" },
+  { header = "TenancyStartDate", field = "tenancy.start", kind = "date" },
+  { header = "TenancyEndDate", field = "tenancy.end", kind = "date" },
+  { header = "DepositRequired", field = "tenancy.deposit_agreed", kind = "money" },
+  { header = "DepositAmountToProtect", field = "amount", kind = "money" },
+  { header = "DepositScheme", field = "scheme_held", map = { "TDS|agent" = "TDS", "mydeposits|agent" = "MyDeposits", "DPS|scheme" = "DPSCustodial", unprotected = "Unprotected" } },
+  { header = "DepositType", kind = "const", value = "CollectAndHoldForLandlord" },
+  { header = "NumberOfLandlords", kind = "const", value = "1" },
+]
+
+# FinanceEntryModel (v4 reporting). TenancyOID / LandlordOID are inferred: the documented model
+# names the person and the property only as text.
+[[files]]
+name = "FinanceEntries.csv"
+source = "ledger"
+columns = [
+  { header = "TransactionOID", field = "ref" },
+  { header = "TransactionAuthorisedDate", field = "entry_date", kind = "date" },
+  { header = "TransactionAmount", field = "amount", kind = "money" },
+  { header = "TransactionPerson", field = "landlord.name" },
+  { header = "TransactionProperty", field = "property.address_line" },
+  { header = "TenancyOID", field = "tenancy_ref" },
+  { header = "LandlordOID", field = "landlord_ref" },
+  { header = "Description", field = "description" },
+]
+
+# Legacy v2 LandlordAccountingModel.AccountBalance, one row per landlord.
+[[files]]
+name = "LandlordAccounts.csv"
+source = "client_balances"
+columns = [
+  { header = "LandlordOID", field = "landlord_ref" },
+  { header = "StatementDate", field = "statement_date", kind = "date" },
+  { header = "AccountBalance", field = "balance", kind = "money" },
+]
+
+[[files]]
+name = "Bank/statement.csv"
+source = "balances"
+columns = [
+  { header = "Account", field = "account" },
+  { header = "Date", field = "statement_date", kind = "date", date_format = "%d/%m/%Y" },
+  { header = "Balance", field = "closing_balance", kind = "money" },
+]

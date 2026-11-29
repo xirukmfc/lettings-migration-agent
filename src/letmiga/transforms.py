@@ -46,10 +46,15 @@ _MONTHS = {m: i for i, m in enumerate(
     ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], start=1)}
 
 
+# A time after the date, as exports of other systems write it: 09:00, 09:00:00, 09:00:00.123,
+# then Z or an offset. The date is kept as written; the time is dropped (a date field holds a day).
+_TIME = r"(?:[T ](?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?"
+
+
 def date_dmy(s: str) -> str:
     """Day first: 20/11/2026, 20-11-2026, 20.11.2026, or with the month in words:
-    20 Nov 2026, 20 November 2026, 20-Nov-2026."""
-    m = re.fullmatch(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})", s)
+    20 Nov 2026, 20 November 2026, 20-Nov-2026. A time after it is dropped."""
+    m = re.fullmatch(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})" + _TIME, s)
     if m:
         return date(int(m.group(3)), int(m.group(2)), int(m.group(1))).isoformat()
     m = re.fullmatch(r"(\d{1,2})(?:st|nd|rd|th)?[ -]([A-Za-z]{3,9})\.?[ -](\d{4})", s.strip())
@@ -64,7 +69,9 @@ def _full_month(word: str, month: int) -> bool:
 
 
 def date_iso(s: str) -> str:
-    m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", s)
+    """Year first: 2026-11-20, or a datetime 2026-11-20T09:00:00Z / 2024-03-01T00:00:00: the time
+    is dropped."""
+    m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})" + _TIME, s)
     if not m:
         raise ValueError(f"not a Y-m-d date: {s!r}")
     return date(int(m.group(1)), int(m.group(2)), int(m.group(3))).isoformat()
@@ -75,8 +82,19 @@ def negative_pounds_to_pence(s: str) -> int:
     return -pounds_to_pence(s)
 
 
+def company_flag(s: str) -> str:
+    """A yes/no column that says whether the party is a company ("is business: true")."""
+    key = s.strip().lower()
+    if key in _YES:
+        return "company"
+    if key in _NO:
+        return "person"
+    raise ValueError(f"not a yes/no value: {s!r}")
+
+
 TRANSFORMS = {
     "none": lambda s: s,
+    "company_flag": company_flag,
     "negative_pounds_to_pence": negative_pounds_to_pence,
     "date_dmy": date_dmy,
     "date_iso": date_iso,
@@ -97,6 +115,7 @@ _KIND = {
     "person": "person", "individual": "person", "private": "person", "sole trader": "person",
     "company": "company", "ltd": "company", "limited": "company", "limited company": "company",
     "plc": "company", "llp": "company", "corporate": "company",
+    "contact": "person", "business": "company", "organisation": "company", "organization": "company",
 }
 # Tenancy status words from different systems, to the two the checks know. Others stay as written.
 _STATUS = {

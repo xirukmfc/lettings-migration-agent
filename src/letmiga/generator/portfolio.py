@@ -372,6 +372,7 @@ class Builder:
         self.inject_15_unprotected_deposit()
         # error 16 lives in the format description (debit/credit columns, a TOTAL row)
         self.plant(16, "messy_accounting_export", ["ledger:*"], "reconcile", formats=["format2"],
+                   when={"ledger_total_row": True, "ledger_two_columns": True},
                    detail="money in and out in two columns and a TOTAL row: one signed amount, total skipped")
 
     def inject_1_duplicate_landlords(self) -> None:
@@ -478,13 +479,13 @@ class Builder:
             lead = next(x for x in self.tenants if x.tenancy_ref == t.ref and x.is_lead)
             partner = by_ref[lead.cell_partner]
             self.plant(5, "joint_tenants_in_one_cell", [f"tenants:{lead.ref}"], "split",
-                       formats=["format1"], tenancy=f"tenancies:{t.ref}",
+                       formats=["format1"], when={"joint_tenants": "cell"}, tenancy=f"tenancies:{t.ref}",
                        split_into=[{"ref": lead.ref, "name": lead.name},
                                    {"ref": partner.ref, "name": partner.name}])
 
     def inject_6_weekly_rent(self) -> None:
         self.plant(6, "weekly_rent", ["tenancies:*"], "convert", formats=["format2"],
-                   detail="rent_pw; monthly = weekly x 52 / 12, exact in pence")
+                   when={"rent_period": "weekly"}, detail="rent_pw; monthly = weekly x 52 / 12, exact in pence")
 
     def inject_7_deposit_mismatch(self) -> None:
         self.deposit_mismatch = []

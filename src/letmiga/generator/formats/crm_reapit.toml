@@ -1,0 +1,162 @@
+# Test format laid out like a Reapit Foundations export (public Swagger, API 2020-01-31:
+# https://platform.reapit.cloud/docs). Field names are the API's, flattened to CSV with "_"
+# for nesting. Research notes: docs/crm-export-structures.md.
+#
+# What makes it hard:
+# - a landlord is a role; the person is in `related_*` with forename / surname, three phone fields
+# - joint tenants: contacts in one file, the tenancy link in a relationships file
+# - no deposits file: the deposit sits inside the tenancy; the scheme is an ID, not a name
+# - money is a JSON number in pounds (650, 550.5); transactions are credit/debit + a net amount
+# - EPC has only the date it was made, not an expiry date
+# - property address: buildingName / buildingNumber / line1..line4
+
+name = "crm_reapit"
+
+[options]
+# Table files are written as export_1.csv, export_2.csv, ...: a real handover's file names
+# are unknown and say nothing reliable about the contents.
+neutral_names = true
+date_format = "%Y-%m-%d"
+money = "pounds_number"
+rent_period = "monthly"
+people = "separate"
+joint_tenants = "rows"
+joint_separator = " & "
+notes_dir = "documents"
+
+# Planted errors this layout cannot carry, and why. The evaluation skips them.
+[not_representable]
+12 = "no company registration number anywhere in the API: a dissolved company cannot be looked up by number"
+
+[[files]]
+name = "landlords.csv"
+source = "landlords"
+columns = [
+  { header = "id", field = "ref" },
+  { header = "active", kind = "const", value = "true" },
+  { header = "officeId", kind = "const", value = "BRS" },
+  { header = "related_type", field = "kind", map = { person = "contact", company = "company" } },
+  { header = "related_name", field = "name" },
+  { header = "related_title", kind = "const", value = "" },
+  { header = "related_forename", field = "forename" },
+  { header = "related_surname", field = "surname" },
+  { header = "related_email", field = "email" },
+  { header = "related_mobilePhone", field = "mobile" },
+  { header = "related_homePhone", field = "landline" },
+  { header = "related_workPhone", kind = "const", value = "" },
+  { header = "related_primaryAddress_line1", field = "addr_line1" },
+  { header = "related_primaryAddress_line2", field = "addr_line2" },
+  { header = "related_primaryAddress_line3", field = "addr_line3" },
+  { header = "related_primaryAddress_line4", field = "addr_line4" },
+  { header = "related_primaryAddress_postcode", field = "postcode" },
+  { header = "related_primaryAddress_countryId", kind = "const", value = "GB" },
+]
+
+[[files]]
+name = "contacts.csv"
+source = "tenants"
+columns = [
+  { header = "id", field = "ref" },
+  { header = "title", kind = "const", value = "" },
+  { header = "forename", field = "forename" },
+  { header = "surname", field = "surname" },
+  { header = "email", field = "email" },
+  { header = "mobilePhone", field = "mobile" },
+  { header = "homePhone", field = "landline" },
+  { header = "workPhone", kind = "const", value = "" },
+  { header = "active", kind = "const", value = "true" },
+  { header = "marketingConsent", kind = "const", value = "notAsked" },
+]
+
+[[files]]
+name = "tenancy_relationships.csv"
+source = "tenants"
+columns = [
+  { header = "id", field = "link_ref" },
+  { header = "tenancyId", field = "tenancy_ref" },
+  { header = "associatedType", kind = "const", value = "contact" },
+  { header = "associatedId", field = "ref" },
+  { header = "isMain", field = "is_lead", map = { true = "true", false = "false" } },
+]
+
+[[files]]
+name = "properties.csv"
+source = "properties"
+columns = [
+  { header = "id", field = "ref" },
+  { header = "marketingMode", kind = "const", value = "letting" },
+  { header = "address_buildingName", field = "unit_and_building_name" },
+  { header = "address_buildingNumber", field = "building_number" },
+  { header = "address_line1", field = "street" },
+  { header = "address_line2", field = "area" },
+  { header = "address_line3", field = "town" },
+  { header = "address_line4", kind = "const", value = "" },
+  { header = "address_postcode", field = "postcode" },
+  { header = "address_countryId", kind = "const", value = "GB" },
+  { header = "type", field = "addr.property_type", map = { F = "flat", T = "house", S = "house", D = "house" } },
+  { header = "style", field = "addr.property_type", map = { F = "", T = "terraced", S = "semiDetached", D = "detached" } },
+  { header = "letting_landlordId", field = "landlord_ref" },
+  { header = "letting_agentRole", kind = "const", value = "managed" },
+  { header = "epc_created", field = "epc_created", kind = "date" },
+]
+
+[[files]]
+name = "tenancies.csv"
+source = "tenancies"
+columns = [
+  { header = "id", field = "ref" },
+  { header = "propertyId", field = "property_ref" },
+  { header = "status", field = "status", map = { current = "current", ended = "finished" } },
+  { header = "startDate", field = "start", kind = "date" },
+  { header = "endDate", field = "end", kind = "date" },
+  { header = "isPeriodic", kind = "const", value = "false" },
+  { header = "agentRole", kind = "const", value = "managed" },
+  { header = "rent", field = "rent_monthly", kind = "rent" },
+  { header = "rentFrequency", kind = "rent_period", map = { monthly = "monthly", weekly = "weekly" } },
+  { header = "currency", kind = "const", value = "GBP" },
+  { header = "deposit_sum", field = "deposit_agreed", kind = "money" },
+  { header = "deposit_heldBy", field = "deposit.held_by", map = { agent = "landlordsAgent", scheme = "depositProtectionScheme" } },
+  { header = "depositProtection_scheme", field = "deposit.scheme", map = { TDS = "BRS24000001", mydeposits = "BRS24000002", DPS = "BRS24000003" } },
+  { header = "depositProtection_registrationNumber", field = "deposit.registration_no" },
+  { header = "depositProtection_registeredDate", field = "deposit.registered_on", kind = "date" },
+]
+
+[[files]]
+name = "transactions.csv"
+source = "ledger"
+columns = [
+  { header = "id", field = "ref" },
+  # TransactionModel has no transaction date, only `created` (documented)
+  { header = "created", field = "entry_date", kind = "date", date_format = "%Y-%m-%dT09:00:00Z" },
+  { header = "category", field = "entry_type", map = { rent_receipt = "rent", management_fee = "managementFee", landlord_payment = "landlordPayment", deposit_bf = "deposit", deposit_receipt = "deposit", deposit_to_scheme = "depositTransferToScheme", deposit_return = "depositRefund", other_receipt = "receipt" } },
+  { header = "type", field = "entry_type", map = { rent_receipt = "payment", management_fee = "invoice", landlord_payment = "payment", deposit_bf = "openingBalancingCr", deposit_receipt = "deposit", deposit_to_scheme = "transfer", deposit_return = "payment", other_receipt = "payment" } },
+  { header = "transactionType", field = "direction", map = { in = "credit", out = "debit" } },
+  { header = "description", field = "description" },
+  { header = "status", kind = "const", value = "posted" },
+  { header = "ledger", field = "ledger_kind", map = { tenant = "tenant", landlord = "landlord" } },
+  { header = "netAmount", field = "amount_abs", kind = "money" },
+  { header = "taxAmount", kind = "const", value = "0" },
+  { header = "grossAmount", field = "amount_abs", kind = "money" },
+  { header = "landlordId", field = "landlord_ref" },
+  { header = "tenancyId", field = "tenancy_ref" },
+]
+
+# Not in the public API (inferred): agencies print a client ledger report from the accounts screen.
+[[files]]
+name = "reports/landlord_balances.csv"
+source = "client_balances"
+columns = [
+  { header = "landlordId", field = "landlord_ref" },
+  { header = "reportDate", field = "statement_date", kind = "date" },
+  { header = "balance", field = "balance", kind = "money" },
+]
+
+# The bank statement comes from the bank, not from the CRM.
+[[files]]
+name = "bank/client_account_statement.csv"
+source = "balances"
+columns = [
+  { header = "Account", field = "account" },
+  { header = "Statement Date", field = "statement_date", kind = "date", date_format = "%d/%m/%Y" },
+  { header = "Closing Balance", field = "closing_balance", kind = "money" },
+]

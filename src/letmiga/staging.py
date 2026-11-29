@@ -237,6 +237,10 @@ def conservation(con: sqlite3.Connection, run_id: str) -> Conservation:
                 per_row[(f, r)].append(staged.get(i, "lost"))
         for i, f, r in created[t]:  # a created record belongs to the row it was split from
             per_row[(f, r)].append(staged.get(i, "lost"))
+        # a row assembled into a record of another file's row shares that record's fate (SPEC §6)
+        for f, r, i in con.execute("SELECT file_id, row_no, record_id FROM assembled WHERE run_id = ? AND table_name = ?",
+                                   (run_id, t)):
+            per_row[(f, r)].append("merged" if (t, i) in merged_ids else staged.get(i, "lost"))
         if n_norm - n_merged + len(created[t]) != len(staged):
             mismatch[t] = (n_norm, n_merged, len(staged))
 

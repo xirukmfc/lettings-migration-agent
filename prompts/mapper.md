@@ -27,9 +27,10 @@ Notes on the schema:
 - `balances.statement_date` is the date of the bank balance.
 - `tenancies.rent_monthly` is derived by code from rent_amount and rent_frequency;
   map it only if the file has a monthly figure that is not the rent amount itself.
-- Each target field is filled by at most one column. If two columns could fill the same
+- Each target field is filled by at most one mapping. If two columns could fill the same
   field (a postcode column and a full address that also contains the postcode), map only
-  the one that holds exactly that field and leave the other unmapped.
+  the one that holds exactly that field and leave the other unmapped. A field written over
+  several columns (see "Fields over several columns") is one mapping.
 - Leave a column unmapped when no field fits. Never invent a field.
 
 ## Transforms
@@ -41,6 +42,53 @@ Pick the transform from what the values look like: money written as pounds
 ("03/04/2026", "3 Apr 2026", "3 April 2026") need `date_dmy`; ISO dates ("2026-04-03") need `date_iso`;
 a weekly rent column that must become monthly pence uses `weekly_to_monthly`.
 Text, references, yes/no, person/company, status and frequency use `none`.
+
+## When one column and one transform are not enough
+
+Exports write the same facts in many shapes. Three extra keys on a mapping cover them; code
+checks each against every row, so list exactly what the file holds.
+
+**Fields over several columns.** A name in a first-name and a last-name column, an address in
+line 1 / line 2 / town: one mapping with `"source_fields": [<columns in reading order>]` and
+`"join"` (`" "` for name parts, `", "` for address lines) instead of `source_field`. Empty
+cells are skipped. Join only columns that together write one field; a column that has a field
+of its own (a building number, a street) is mapped there, not joined into another. Example: `{"source_fields": ["first_name", "last_name"], "join": " ",
+"target": "tenants.full_name", "transform": "none", "confidence": 0.9}`. Do not map only the
+first name to `full_name`.
+
+**The column's own words.** When a column's values are not the field's values, give
+`"values": {<every value the column holds>: <value for the field>}`. The profile lists the
+values. Examples: a status column `{"finished": "ended", "current": "current"}`; a yes/no
+"ended" flag mapped to `tenancies.status` as `{"true": "ended", "false": "current"}`; a
+party-type column `{"contact": "person", "company": "company"}`. Map a value to `""` to leave
+the field empty for it. Every value the column holds must be listed.
+
+**An amount and its direction.** Only when every amount is written as a positive size (no
+amount in the column has a minus sign) and another column says which way it went (credit /
+debit, in / out, receipt / payment), map the amount
+with `"sign_by": {"field": <direction column>, "negative": [<values for money out>],
+"positive": [<values for money in>]}`. Every value of the direction column must be listed.
+If the amounts already have signs (-250.00, (250.00)), use `pounds_to_pence` and no `sign_by`.
+
+## Records over several files
+
+A handover may split one kind of record over several files, by rows or by columns: one file
+with the landlord ref, name and email, another with the same ref and the bank account. Map
+each file to the fields it holds, with the ref in `.id` both times. Code joins the rows of the
+same id into one record. Do not leave a file unmapped because it holds only part of a record.
+
+A file of links only (a tenancy ref and a tenant ref per row, maybe a lead / main flag, and
+no names, emails or phones) is `file_kind: "tenancy_tenants"`. A file with the tenants'
+names or contact details is `file_kind: "tenants"`, even when it also gives each tenant's
+tenancy; it fills `tenants.*` and the links too. A links-only file: map the columns to `tenancy_tenants.tenancy_id`,
+`tenancy_tenants.tenant_id`, `tenancy_tenants.is_lead`. A ref that points at a record kept in
+another file goes to the `..._id` field that points there, never to that table's `.id`.
+
+A row may hold a second kind of record beside the first: a deposit beside its tenancy. Map
+those columns to the second table (`deposits.amount`, ...) and the row's own ref to the field
+that links them (`deposits.tenancy_id`). Rows where those columns are empty make no record.
+Do not create records of a table that has a file of its own (a landlord name in a properties
+file): map the ref to the link field (`properties.landlord_id`) and leave the rest.
 
 ## Tools
 
@@ -58,6 +106,8 @@ Reply with ONE JSON object and nothing else:
 {"file_kind": "<one of {{FILE_KINDS}}>",
  "mappings": [{"source_field": "<header exactly as given>", "target": "<table.field>",
                "transform": "<transform>", "confidence": <0..1>}],
+ (a mapping may use "source_fields" + "join" instead of "source_field", and add "values"
+  or "sign_by", as described above)
  "split_by": null,
  "unmapped_fields": ["<header>", ...]}
 

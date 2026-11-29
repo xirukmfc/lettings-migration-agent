@@ -1,0 +1,47 @@
+# Format 1 re-cut: the same records in other files (generator/reshape.py). Tests that the
+# product takes a handover whatever its set of files, not only one file per kind of record.
+#
+# - landlords split by columns: contact details in one file, company and bank in another,
+#   the landlord ref in both
+# - properties split by rows into two files
+# - deposits joined into the tenancies file (one row per tenancy, deposit columns beside it)
+# - the ledger split by rows into two files: the money is in both
+# - columns in a shuffled order in every file, file names say nothing (export_N.csv)
+
+name = "format1_reshaped"
+extends = "format1"
+
+[options]
+neutral_names = true
+
+[[reshape]]
+op = "split_columns"
+file = "landlords.csv"
+key = ["Landlord Ref"]
+parts = [
+  { name = "landlord_contacts.csv", columns = ["Landlord Type", "Landlord Name", "Email Address", "Phone Number", "Correspondence Address", "Postcode"] },
+  { name = "landlord_accounts.csv", columns = "rest" },
+]
+
+[[reshape]]
+op = "split_rows"
+file = "properties.csv"
+parts = ["properties_1.csv", "properties_2.csv"]
+
+[[reshape]]
+op = "join"
+left = "tenancies.csv"
+right = "deposits.csv"
+left_key = "Tenancy Ref"
+right_key = "Tenancy Ref"
+name = "tenancies_and_deposits.csv"
+rename = { "Deposit Amount" = "Deposit Held" }
+
+[[reshape]]
+op = "split_rows"
+file = "ledger.csv"
+parts = ["ledger_1.csv", "ledger_2.csv"]
+
+[[reshape]]
+op = "shuffle_columns"
+files = "all"

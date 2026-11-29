@@ -12,12 +12,13 @@ from typing import Callable
 from .. import llm, schema
 from ..transforms import NOT_YET, TRANSFORMS
 
-FILE_KINDS = ["landlords", "properties", "tenants", "contacts", "tenancies", "deposits",
+FILE_KINDS = ["landlords", "properties", "tenants", "contacts", "tenancies", "tenancy_tenants", "deposits",
               "ledger", "balances", "client_balances", "unknown"]
 TRANSFORM_HELP = {
     "none": "keep the text as it is",
-    "date_dmy": "day/month/year date to ISO",
-    "date_iso": "year-month-day date, checked",
+    "company_flag": "a yes/no (true/false) column saying the party is a company: yes -> company, no -> person",
+    "date_dmy": "day/month/year date to ISO; a time after it is dropped",
+    "date_iso": "year-month-day date, checked; a time after it (2026-05-01T09:00:00Z) is dropped",
     "pounds_to_pence": "pounds (with or without £, commas) to integer pence",
     "weekly_to_monthly": "weekly pounds to monthly pence (x 52 / 12)",
     "negative_pounds_to_pence": "a money-out column written as a positive figure, to negative pence",
@@ -38,8 +39,12 @@ TOOLS = [
                        "up to 3 that fail.",
         "parameters": {"type": "object", "properties": {
             "mappings": {"type": "array", "items": {"type": "object", "properties": {
-                "source_field": {"type": "string"}, "target": {"type": "string"},
-                "transform": {"type": "string"}}, "required": ["source_field", "target", "transform"]}}},
+                "source_field": {"type": "string"},
+                "source_fields": {"type": "array", "items": {"type": "string"}},
+                "join": {"type": "string"},
+                "target": {"type": "string"}, "transform": {"type": "string"},
+                "values": {"type": "object"},
+                "sign_by": {"type": "object"}}, "required": ["target", "transform"]}}},
             "required": ["mappings"]}}},
 ]
 
@@ -98,17 +103,25 @@ def rent_period(answer: dict) -> list[str]:
 def shared_targets(answer: dict) -> list[str]:
     """Two columns may not fill one field: the second would overwrite the first. The one
     exception is a money field built from a money-in and a money-out column."""
-    from ..normalize import signed_targets
+    from ..normalize import label, signed_targets
     signed = signed_targets(answer.get("mappings", []))
     by_target: dict[str, list[str]] = {}
+    pairs: dict[tuple[str, str], set[str]] = {}
     for m in answer.get("mappings", []):
-        by_target.setdefault(m["target"], []).append(m["source_field"])
-    return [f"target {t} is filled by {len(set(s))} columns ({', '.join(sorted(set(s)))}): keep the one that holds it"
-            " (or, for money in and money out, use pounds_to_pence and negative_pounds_to_pence)"
-            for t, s in by_target.items() if len(set(s)) > 1 and t not in signed]
+        by_target.setdefault(m["target"], []).append(label(m))
+        pairs.setdefault((label(m), m["target"]), set()).add(m.get("transform", "none"))
+    out = [f"target {t} is filled by {len(set(s))} columns ({', '.join(sorted(set(s)))}): keep the one that holds it"
+           " (or, for money in and money out, use pounds_to_pence and negative_pounds_to_pence)"
+           for t, s in by_target.items() if len(set(s)) > 1 and t not in signed]
+    # one column read twice into one field: the second reading overwrites the first
+    out += [f"column {src!r} fills {t} twice ({', '.join(sorted(ts))}): one column is one value, keep the transform "
+            "that fits it (a column already signed, e.g. -250.00, is pounds_to_pence)"
+            for (src, t), ts in pairs.items() if len(ts) > 1]
+    return out
 
 
 def validate_format(answer) -> list[str]:
+    from ..normalize import shape_problem
     if not isinstance(answer, dict):
         return ["answer must be a JSON object"]
     p = []
@@ -122,9 +135,11 @@ def validate_format(answer) -> list[str]:
             if not isinstance(m, dict):
                 p.append(f"mappings[{i}] must be an object")
                 continue
-            for k in ("source_field", "target", "transform"):
+            for k in ("target", "transform") + (() if "source_fields" in m else ("source_field",)):
                 if not isinstance(m.get(k), str) or not m.get(k):
                     p.append(f"mappings[{i}].{k} must be a non-empty string")
+            if (bad := shape_problem(m)) is not None:
+                p.append(f"mappings[{i}]: {bad}")
             c = m.get("confidence")
             if not isinstance(c, (int, float)) or isinstance(c, bool) or not 0 <= c <= 1:
                 p.append(f"mappings[{i}].confidence must be a number from 0 to 1")
@@ -135,12 +150,31 @@ def validate_format(answer) -> list[str]:
     return p
 
 
+def trial_problems(answer: dict, rows: list[dict]) -> list[str]:
+    """SPEC §6 trial load, before the answer is accepted: a transform that cannot read most of its
+    cells is sent back with the reason instead of being dropped later without a word."""
+    from ..normalize import check_mapping, label, sign_problem, trial_failure, uncovered_values
+    out = []
+    for m in answer.get("mappings", []):
+        if check_mapping({**m, "confidence": 1}) is not None:
+            continue
+        if why := sign_problem(m, rows):
+            out.append(f"{label(m)} -> {m['target']}: {why}")
+        elif why := trial_failure(m, rows):
+            out.append(f"{label(m)} -> {m['target']} with {m.get('transform', 'none')}: {why}; "
+                       "pick the transform that reads these cells (try_mapping shows the failures)")
+        elif missing := uncovered_values(m, rows):
+            out.append(f"{label(m)} -> {m['target']}: the column also holds {missing[:8]}, which values / "
+                       "sign_by do not list: list every value the column holds")
+    return out
+
+
 def trial(mappings: list[dict], rows: list[dict]) -> list[dict]:
     """The try_mapping tool: convert every row, count what fails. Read-only."""
-    from ..normalize import check_mapping, convert
+    from ..normalize import check_mapping, label, raw_text, read_value
     out = []
     for m in mappings:
-        item = {"source_field": m.get("source_field"), "target": m.get("target"), "transform": m.get("transform")}
+        item = {"source_field": label(m), "target": m.get("target"), "transform": m.get("transform")}
         reason = check_mapping({**m, "confidence": 1})
         if reason:
             out.append(item | {"rejected": reason})
@@ -149,10 +183,10 @@ def trial(mappings: list[dict], rows: list[dict]) -> list[dict]:
         ok, failed = 0, []
         for r in rows:
             try:
-                convert(r.get(m["source_field"]), m["transform"], ftype)
+                read_value(r, m, ftype)
                 ok += 1
-            except ValueError as e:
-                failed.append({"value": r.get(m["source_field"]), "error": str(e)})
+            except (ValueError, KeyError) as e:
+                failed.append({"value": raw_text(r, m), "error": str(e)})
         out.append(item | {"converted": ok, "failed": len(failed), "examples_failed": failed[:3]})
     return out
 
@@ -166,12 +200,17 @@ class LLMMapper:
         self._rows: Callable[[int, int], list[dict]] = lambda offset, limit: []
         self._profile: dict = {}
         self._n_rows = 0
+        self._feedback: list | None = None
 
     def set_rows(self, rows: Callable[[int, int], list[dict]]) -> None:
         self._rows = rows
 
     def set_profile(self, profile: dict, n_rows: int) -> None:
         self._profile, self._n_rows = profile, n_rows
+
+    def set_feedback(self, feedback: list | None) -> None:
+        """Code's reasons why the first answer for this file does not fit the other files."""
+        self._feedback = feedback
 
     def __call__(self, name: str, headers: list[str], sample: list[dict]) -> dict | None:
         steps = int(self.client.config["steps"]["mapper"])
@@ -184,6 +223,10 @@ class LLMMapper:
             + (f"Column profile over all {self._n_rows} rows: filled / empty / distinct values, and the values "
                "themselves where there are few. Also DATA:\n<profile>\n"
                + json.dumps(self._profile, ensure_ascii=False) + "\n</profile>" if self._profile else "")
+            + ("\n\nYour first answer for this file was checked by code against the other files of the "
+               "export. These mappings do not fit, for the reasons given. Answer again for the whole file: "
+               "fix or drop them, keep what was right. Any mapping still listed here is rejected.\n<check>\n"
+               + json.dumps(self._feedback, ensure_ascii=False) + "\n</check>" if self._feedback else "")
         )
         tools = {
             "sample_rows": lambda offset, limit: self._rows(int(offset), max(1, min(int(limit), MAX_SAMPLE))),
@@ -191,8 +234,10 @@ class LLMMapper:
         }
         n_rows = self._n_rows
 
+        rows = self._rows
+
         def check(answer):
-            return validate(answer) or bank_statement_size(answer, n_rows)
+            return validate(answer) or bank_statement_size(answer, n_rows) or trial_problems(answer, rows(0, 10 ** 7))
 
         try:
             return self.client.ask_json("mapper", render_prompt(steps), user, check, TOOLS, tools)

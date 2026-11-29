@@ -49,6 +49,16 @@ ok = lambda a: [] if isinstance(a, dict) and a.get("x") == 1 else ["x must be 1"
 
 # --- config, keys, models ---------------------------------------------------------------
 
+def test_config_file_roles():
+    """config/models.toml as shipped: the Mapper on DeepSeek flash (decisions 2026-11-29), and every
+    role's model has a price, so the cost of a run is never under-reported."""
+    import tomllib
+    with open(llm.CONFIG, "rb") as f:
+        cfg = tomllib.load(f)
+    assert cfg["roles"]["mapper"] == "deepseek:deepseek-flash"
+    assert all(m in cfg["prices"] for m in list(cfg["roles"].values()) + [cfg["fallback"]])
+
+
 def test_roles_use_their_configured_models():
     c = client(Fake())
     assert c.model_for("mapper") == ("openai", "gpt-4.1-mini")
@@ -381,3 +391,41 @@ def test_a_client_report_still_mapped_as_the_bank_after_the_retry_is_not_used():
 
 def test_client_balances_is_a_file_kind_the_mapper_can_name():
     assert "client_balances" in mapper_role.FILE_KINDS
+
+
+def test_mapper_second_round_carries_code_reasons_as_data():
+    """SPEC §6 cross-file check: the reasons go to the Mapper with its first answer, then are cleared."""
+    good = {"file_kind": "properties", "split_by": None, "unmapped_fields": [], "mappings": [
+        {"source_field": "id", "target": "properties.id", "transform": "none", "confidence": 1},
+        {"source_field": "pc", "target": "properties.postcode", "transform": "none", "confidence": 1}]}
+    fake = Fake(reply(json.dumps(good)), reply(json.dumps(good)))
+    m = mapper_role.LLMMapper(llm.LLMClient(env=dict(ENV), transport=fake, trace_dir=None))
+    m.set_feedback([{"your_answer": good}, {"source_field": "block", "target": "properties.landlord_id",
+                                            "reason": "only 0 of 2 values are ids of landlords"}])
+    assert m("units.csv", ["id", "pc"], []) == good
+    sent = json.dumps(fake.requests[0]["body"])
+    assert "<check>" in sent and "only 0 of 2 values are ids of landlords" in sent
+    m.set_feedback(None)
+    m("units.csv", ["id", "pc"], [])
+    assert "<check>" not in json.dumps(fake.requests[1]["body"])
+
+
+def test_one_column_read_twice_into_one_field_is_sent_back():
+    """Eval 2026-11-29: Amount -> ledger.amount as pounds_to_pence and as negative_pounds_to_pence;
+    the second overwrote the first and every amount came out negative."""
+    a = {"file_kind": "ledger", "split_by": None, "unmapped_fields": [], "mappings": [
+        {"source_field": "Ref", "target": "ledger.id", "transform": "none", "confidence": 1},
+        {"source_field": "Amount", "target": "ledger.amount", "transform": "pounds_to_pence", "confidence": 1},
+        {"source_field": "Amount", "target": "ledger.amount", "transform": "negative_pounds_to_pence",
+         "confidence": 1}]}
+    assert any("fills ledger.amount twice" in p for p in mapper_role.validate(a))
+
+
+def test_a_transform_that_cannot_read_the_cells_is_sent_back():
+    a = {"file_kind": "balances", "mappings": [
+        {"source_field": "Balance", "target": "balances.closing_balance", "transform": "none", "confidence": 1}]}
+    rows = [{"Balance": "123456.78"}, {"Balance": "10.00"}]
+    got = mapper_role.trial_problems(a, rows)
+    assert got and "trial load failed: 2 of 2" in got[0]
+    a["mappings"][0]["transform"] = "pounds_to_pence"
+    assert mapper_role.trial_problems(a, rows) == []

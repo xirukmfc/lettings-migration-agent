@@ -172,3 +172,14 @@ def test_reliability_summary_shows_unsteady_items():
     assert "found: min 1, max 2, mean 1.5 of 2" in out
     assert "E04-3: found 1/2  (got: flag, unchanged)" in out
     assert "every planted error found in every run: 1/2 runs" in out and "per run $0.2500" in out
+
+
+def test_a_deposit_without_its_own_id_is_known_by_its_tenancy():
+    """Many systems give a deposit no ID: the run names it by file and row. The answers still find it."""
+    con = fake_run([("C1", "flagged", ["deposits:F05-row12"], [])])
+    con.execute("INSERT INTO norm_deposits (run_id, id, tenancy_id, source_file, source_row) "
+                "VALUES ('run-0001', 'F05-row12', 'T-9', 'F05', 12)")
+    flag = {"id": "E15-1", "records": ["deposits:D-4"], "expected": "flag", "expected_without_notes": "flag"}
+    assert not judge(flag, con, "run-0001", case_outcomes(con, "run-0001")).found
+    aliases = {"deposits": evaluate.deposit_aliases(con, "run-0001", {"T-9": "D-4"})}
+    assert judge(flag, con, "run-0001", case_outcomes(con, "run-0001", aliases)).found

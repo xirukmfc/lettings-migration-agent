@@ -19,6 +19,21 @@ def offline(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(llm, "TRACE_DIR", tmp_path_factory.mktemp("traces"))
 
 
+@pytest.fixture(autouse=True)
+def pinned_models(monkeypatch):
+    """Tests check how the client works (retries, fallback, cost), not which model a role runs on
+    today. The Mapper role is pinned to the two-provider setup those tests were written for; the
+    real choice in config/models.toml is checked by test_llm.test_config_file_roles."""
+    real = llm.load_config
+
+    def pinned(path=llm.CONFIG):
+        cfg = real(path)
+        if path == llm.CONFIG:
+            cfg["roles"] = {**cfg["roles"], "mapper": "openai:gpt-4.1-mini"}
+        return cfg
+    monkeypatch.setattr(llm, "load_config", pinned)
+
+
 @pytest.fixture
 def sandbox_url(tmp_path):
     """A real target sandbox on a free local port, for tests of the HTTP handover."""

@@ -1,0 +1,154 @@
+# Test format laid out like a Street (street.co.uk) export. People, properties and tenancies use
+# the Open API names (OpenAPI 3.1, https://developers.street.co.uk/open-api/api-reference),
+# flattened, arrays reduced to the primary item. Deposits and the ledger are the CSV exports
+# from the help centre: the ledger uses the exact columns of "Detailed Account Activity";
+# the deposit export's documented columns are Reference Number, Tenant Names, Registration
+# Date, Certificate, Prescribed Information; the rest of its headers are inferred.
+# Research notes: docs/crm-export-structures.md.
+#
+# What makes it hard:
+# - snake_case API files next to Title Case CSV reports, UK dates in the reports
+# - a flat has no field of its own: it sits in building_name
+# - scheme and protection type in one value ("DPS - Custodial"); an unprotected deposit reads
+#   "Held by Agent" with no reference
+# - deposits are known by their tenancy, not by an ID
+# - ledger: Type is only Receipt / Charge / Payment / Journal, "Posted to" is a tenancy or a
+#   landlord, so a rent receipt names no landlord
+
+name = "crm_street"
+
+[options]
+# Table files are written as export_1.csv, export_2.csv, ...: a real handover's file names
+# are unknown and say nothing reliable about the contents.
+neutral_names = true
+date_format = "%d/%m/%Y"
+money = "pounds_2dp"
+rent_period = "monthly"
+people = "separate"
+joint_tenants = "rows"
+joint_separator = " & "
+notes_dir = "handover"
+
+[not_representable]
+12 = "a Street company record has name, address, phone and email, no registration number"
+
+[[files]]
+name = "landlords.csv"
+source = "landlords"
+columns = [
+  { header = "id", field = "ref" },
+  { header = "is_company", field = "kind", map = { person = "false", company = "true" } },
+  { header = "full_name", field = "name" },
+  { header = "title", kind = "const", value = "" },
+  { header = "first_name", field = "forename" },
+  { header = "last_name", field = "surname" },
+  { header = "email_address", field = "email" },
+  { header = "telephone_number", field = "phone" },
+  { header = "address_line_1", field = "addr_line1" },
+  { header = "address_line_2", field = "addr_line2" },
+  { header = "address_line_3", field = "addr_line3" },
+  { header = "address_line_4", field = "addr_line4" },
+  { header = "address_postcode", field = "postcode" },
+  { header = "landlord_status", kind = "const", value = "Current" },
+]
+
+[[files]]
+name = "tenants.csv"
+source = "tenants"
+columns = [
+  { header = "id", field = "ref" },
+  { header = "tenancy_reference", field = "tenancy_ref" },
+  { header = "tenant_type", kind = "const", value = "person" },
+  { header = "full_name", field = "name" },
+  { header = "first_name", field = "forename" },
+  { header = "last_name", field = "surname" },
+  { header = "email_address", field = "email" },
+  { header = "telephone_number", field = "phone" },
+  { header = "lead_tenant", field = "is_lead", map = { true = "Yes", false = "No" } },
+  { header = "tenant_status", kind = "const", value = "current" },
+]
+
+[[files]]
+name = "properties.csv"
+source = "properties"
+columns = [
+  { header = "id", field = "ref" },
+  { header = "owner_id", field = "landlord_ref" },
+  { header = "building_name", field = "unit_and_building_name" },
+  { header = "building_number", field = "building_number" },
+  { header = "street", field = "street" },
+  { header = "line_2", field = "area" },
+  { header = "town", field = "town" },
+  { header = "postcode", field = "postcode" },
+  { header = "country", kind = "const", value = "United Kingdom" },
+  { header = "is_lettings", kind = "const", value = "true" },
+  { header = "property_type", field = "addr.property_type", map = { F = "Flat", T = "Terraced House", S = "Semi-Detached House", D = "Detached House" } },
+  # EPC is an included object in the API; its expiry field name is inferred
+  { header = "epc_expiry_date", field = "epc_valid_until", kind = "date", date_format = "%Y-%m-%d" },
+]
+
+[[files]]
+name = "tenancies.csv"
+source = "tenancies"
+columns = [
+  { header = "reference", field = "ref" },
+  { header = "property_id", field = "property_ref" },
+  { header = "status", field = "status", map = { current = "active", ended = "ended" } },
+  { header = "start_date", field = "start", kind = "date", date_format = "%Y-%m-%dT00:00:00Z" },
+  { header = "end_date", field = "end", kind = "date", date_format = "%Y-%m-%dT00:00:00Z" },
+  { header = "tenancy_type", kind = "const", value = "Assured Shorthold" },
+  { header = "tenancy_term_type", kind = "const", value = "Fixed" },
+  { header = "rent_amount", field = "rent_monthly", kind = "rent" },
+  { header = "rent_frequency", kind = "rent_period", map = { monthly = "Per Calendar Month", weekly = "Per Week" } },
+  { header = "deposit_amount", field = "deposit_agreed", kind = "money" },
+  { header = "service_level_type", kind = "const", value = "Fully Managed" },
+  { header = "management_fee", kind = "const", value = "10%" },
+]
+
+[[files]]
+name = "exports/Deposits.csv"
+source = "deposits"
+columns = [
+  { header = "Tenancy Reference", field = "tenancy_ref" },
+  { header = "Property", field = "tenancy.property.address_line" },
+  { header = "Tenant Names", field = "tenant_names" },
+  { header = "Amount", field = "amount", kind = "money" },
+  { header = "Scheme", field = "scheme_held", map = { "TDS|agent" = "TDS - Insured", "mydeposits|agent" = "My Deposits - Insured", "DPS|scheme" = "DPS - Custodial", unprotected = "Held by Agent" } },
+  { header = "Reference Number", field = "registration_no" },
+  { header = "Registration Date", field = "registered_on", kind = "date" },
+  { header = "Certificate", field = "protected", map = { true = "Yes", false = "No" } },
+  { header = "Prescribed Information", field = "protected", map = { true = "Yes", false = "No" } },
+]
+
+[[files]]
+name = "exports/Detailed Account Activity.csv"
+source = "ledger"
+columns = [
+  { header = "Date", field = "entry_date", kind = "date" },
+  { header = "Type", field = "entry_type", map = { rent_receipt = "Receipt", deposit_receipt = "Receipt", other_receipt = "Receipt", deposit_bf = "Journal", management_fee = "Charge", landlord_payment = "Payment", deposit_to_scheme = "Payment", deposit_return = "Payment" } },
+  { header = "Reference", field = "ref" },
+  { header = "Description", field = "description" },
+  { header = "Posted to", field = "posted_to" },
+  { header = "Created by", kind = "const", value = "System" },
+  { header = "Ledger type", field = "ledger_kind", map = { tenant = "Tenant", landlord = "Landlord" } },
+  { header = "Amount", field = "amount", kind = "money" },
+]
+
+# Inferred: the landlord balances report (columns not published).
+[[files]]
+name = "exports/Landlord Balances.csv"
+source = "client_balances"
+columns = [
+  { header = "Landlord", field = "landlord_ref" },
+  { header = "As At", field = "statement_date", kind = "date" },
+  { header = "Balance", field = "balance", kind = "money" },
+]
+
+[[files]]
+name = "bank/statement.csv"
+source = "balances"
+columns = [
+  { header = "Account", field = "account" },
+  { header = "Statement Date", field = "statement_date", kind = "date" },
+  { header = "Closing Balance", field = "closing_balance", kind = "money" },
+]

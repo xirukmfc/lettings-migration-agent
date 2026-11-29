@@ -1,0 +1,159 @@
+# Test format: an agency that ran Arthur Online for properties and tenancies and PayProp for
+# client money, so the handover is two systems' exports in two folders.
+# Arthur: API v2 Postman collection, https://developer.arthuronline.co.uk
+# PayProp: agency API v1.1 OpenAPI, https://uk.payprop.com/api/docs/agency?version=v1.1
+# Research notes: docs/crm-export-structures.md.
+#
+# What makes it hard:
+# - landlords come from the money system (PayProp beneficiaries), properties from the CRM
+# - a property is a unit inside a block (Arthur property + unit); the block has its own ID
+# - bank details split into sort code digits and account number
+# - deposits are known by their tenancy; required and registered amounts side by side;
+#   scheme names written out ("Tenancy Deposit Scheme (TDS)", "N/A")
+# - ledger: PayProp statement style, debit and credit columns with "0.00" in the unused one;
+#   the tenancy is only in the payment reference (inferred)
+
+name = "crm_arthur_payprop"
+
+[options]
+# Table files are written as export_1.csv, export_2.csv, ...: a real handover's file names
+# are unknown and say nothing reliable about the contents.
+neutral_names = true
+date_format = "%Y-%m-%d"
+money = "pounds_2dp"
+rent_period = "monthly"
+people = "separate"
+joint_tenants = "rows"
+joint_separator = " & "
+notes_dir = "correspondence"
+
+[not_representable]
+12 = "neither Arthur entities nor PayProp beneficiaries carry a company registration number"
+
+[[files]]
+name = "payprop/beneficiaries.csv"
+source = "landlords"
+columns = [
+  { header = "id", field = "ref" },
+  { header = "account_type", field = "kind", map = { person = "individual", company = "business" } },
+  { header = "first_name", field = "forename" },
+  { header = "last_name", field = "surname" },
+  { header = "business_name", field = "company_name" },
+  { header = "email_address", field = "email" },
+  { header = "mobile_number", field = "mobile" },
+  { header = "phone", field = "landline" },
+  { header = "billing_address_first_line", field = "addr_line1" },
+  { header = "billing_address_second_line", field = "addr_line2" },
+  { header = "billing_address_third_line", field = "addr_line3" },
+  { header = "billing_address_city", field = "addr_line4" },
+  { header = "billing_address_postal_code", field = "postcode" },
+  { header = "billing_address_country_code", kind = "const", value = "UK" },
+  { header = "bank_account_account_name", field = "name" },
+  { header = "bank_account_branch_code", field = "sort_code" },
+  { header = "bank_account_account_number", field = "account_number" },
+  { header = "payment_method", kind = "const", value = "local" },
+  { header = "is_active_owner", kind = "const", value = "true" },
+]
+
+[[files]]
+name = "arthur/units.csv"
+source = "properties"
+columns = [
+  { header = "id", field = "ref" },
+  { header = "property_id", field = "building_ref" },
+  { header = "unit_ref", field = "unit" },
+  { header = "unit_type", field = "addr.property_type", map = { F = "Flat", T = "House", S = "House", D = "House" } },
+  { header = "address_line_1", field = "building" },
+  { header = "address_line_2", field = "street" },
+  { header = "area", field = "area" },
+  { header = "city", field = "town" },
+  { header = "county", kind = "const", value = "" },
+  { header = "postcode", field = "postcode" },
+  { header = "owner_id", field = "landlord_ref" },
+  { header = "owner_full_name", field = "landlord.name" },
+  { header = "unit_status", kind = "const", value = "Let" },
+]
+
+[[files]]
+name = "arthur/tenancies.csv"
+source = "tenancies"
+columns = [
+  { header = "ref", field = "ref" },
+  { header = "unit_id", field = "property_ref" },
+  { header = "property_id", field = "property.building_ref" },
+  { header = "status", field = "status", map = { current = "Current", ended = "Past" } },
+  { header = "tenancy_type", kind = "const", value = "Residential" },
+  { header = "start_date", field = "start", kind = "date" },
+  { header = "end_date", field = "end", kind = "date" },
+  { header = "rent_amount", field = "rent_monthly", kind = "rent" },
+  { header = "rent_frequency", kind = "rent_period", map = { monthly = "Monthly", weekly = "Weekly" } },
+  { header = "main_tenant_name", field = "lead_tenant_name" },
+  { header = "default_rent_payment_method", kind = "const", value = "Bank Transfer" },
+]
+
+[[files]]
+name = "arthur/tenants.csv"
+source = "tenants"
+columns = [
+  { header = "id", field = "ref" },
+  { header = "tenancy_id", field = "tenancy_ref" },
+  { header = "title", kind = "const", value = "" },
+  { header = "first_name", field = "forename" },
+  { header = "last_name", field = "surname" },
+  { header = "email", field = "email" },
+  { header = "mobile", field = "mobile" },
+  { header = "phone_home", field = "landline" },
+  { header = "main_tenant", field = "is_lead", map = { true = "true", false = "false" } },
+]
+
+# Arthur /tenancies/{id}/register_deposit, one row per tenancy.
+[[files]]
+name = "arthur/deposits.csv"
+source = "deposits"
+columns = [
+  { header = "tenancy_id", field = "tenancy_ref" },
+  { header = "deposit_required", field = "tenancy.deposit_agreed", kind = "money" },
+  { header = "deposit_registered_amount", field = "amount", kind = "money" },
+  { header = "deposit_scheme", field = "scheme_held", map = { "TDS|agent" = "Tenancy Deposit Scheme (TDS)", "mydeposits|agent" = "MyDeposits", "DPS|scheme" = "Deposit Protection Service (DPS)", unprotected = "N/A" } },
+  { header = "deposit_held_by", field = "held_by", map = { agent = "Agent", scheme = "Scheme" } },
+  { header = "deposit_registered", field = "protected", map = { true = "true", false = "false" } },
+  { header = "certificate_no", field = "registration_no" },
+  { header = "date_registered", field = "registered_on", kind = "date" },
+]
+
+# PayProp statement transactions: debit / credit columns. `reference` = the tenancy (inferred).
+[[files]]
+name = "payprop/transactions.csv"
+source = "ledger"
+columns = [
+  { header = "id", field = "ref" },
+  { header = "date", field = "entry_date", kind = "date" },
+  { header = "transaction_type", field = "entry_type", map = { rent_receipt = "payment", management_fee = "invoice", landlord_payment = "posted payment", deposit_bf = "credit note", deposit_receipt = "payment", deposit_to_scheme = "posted payment", deposit_return = "posted payment", other_receipt = "payment" } },
+  { header = "income_category", field = "entry_type", map = { rent_receipt = "Rent", management_fee = "Commission", landlord_payment = "Owner", deposit_bf = "Deposit", deposit_receipt = "Deposit", deposit_to_scheme = "Deposit", deposit_return = "Deposit", other_receipt = "Other" } },
+  { header = "description", field = "description" },
+  { header = "credit_amount", field = "amount", kind = "money_in", empty = "0.00" },
+  { header = "debit_amount", field = "amount", kind = "money_out", empty = "0.00" },
+  { header = "beneficiary_id", field = "landlord_ref" },
+  { header = "reference", field = "tenancy_ref" },
+  { header = "status", kind = "const", value = "processed" },
+]
+
+# PayProp beneficiary balances report.
+[[files]]
+name = "payprop/beneficiary_balances.csv"
+source = "client_balances"
+columns = [
+  { header = "beneficiary_id", field = "landlord_ref" },
+  { header = "beneficiary_name", field = "landlord.name" },
+  { header = "balance", field = "balance", kind = "money" },
+  { header = "report_date", field = "statement_date", kind = "date" },
+]
+
+[[files]]
+name = "bank/statement.csv"
+source = "balances"
+columns = [
+  { header = "Account", field = "account" },
+  { header = "Date", field = "statement_date", kind = "date", date_format = "%d/%m/%Y" },
+  { header = "Closing Balance", field = "closing_balance", kind = "money" },
+]

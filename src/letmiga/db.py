@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS field_map (
     transform    TEXT,
     confidence   REAL,
     status       TEXT NOT NULL CHECK (status IN ('accepted', 'rejected')),
+    detail       TEXT,  -- JSON: columns joined, value map, sign column (SPEC §6, added 2026-11-29)
     FOREIGN KEY (run_id, file_id) REFERENCES raw_files(run_id, file_id)
 );
 
@@ -133,6 +134,17 @@ CREATE TABLE IF NOT EXISTS parse_problems (
     source_field TEXT,
     value        TEXT,
     error        TEXT NOT NULL
+);
+
+-- SPEC §6 assembly (added 2026-11-29): a source row whose fields went into a record made from a
+-- row of another file (one landlord over two files). Phase 2 writes it; the conservation check
+-- counts the row with that record.
+CREATE TABLE IF NOT EXISTS assembled (
+    run_id       TEXT NOT NULL,
+    file_id      TEXT NOT NULL,
+    row_no       INTEGER NOT NULL,
+    table_name   TEXT NOT NULL,
+    record_id    TEXT NOT NULL
 );
 
 -- SPEC §4 Journal and result. Written only by the orchestrator (CLAUDE.md rule 6).
@@ -335,6 +347,7 @@ ADDED_COLUMNS = [
     ("handovers", "ours_linked", "INTEGER"),
     ("handovers", "ours_filled", "INTEGER"),
     ("review_decisions", "imported_at", "TEXT"),   # SPEC §13 To review: sent by an import
+    ("field_map", "detail", "TEXT"),   # SPEC §6 joined columns, value map, sign column
 ]
 
 

@@ -174,11 +174,30 @@ The model returns only these fields. Code adds run id, time and model name.
 }
 ```
 
-`file_kind`: `landlords`, `properties`, `tenants`, `contacts`, `tenancies`, `deposits`,
-`ledger`, `balances`, `unknown`.
+`file_kind`: `landlords`, `properties`, `tenants`, `contacts`, `tenancies`, `tenancy_tenants`
+(a file of links only, added 2026-11-29), `deposits`, `ledger`, `balances`, `client_balances`, `unknown`.
 `transform`: `none`, `date_dmy`, `date_iso`, `pounds_to_pence`, `weekly_to_monthly`,
 `split_names`, `split_address`.
+`company_flag` (added 2026-11-29): a yes/no column that says the party is a company.
+`date_iso` and `date_dmy` also read a date with a time after it; the time is dropped.
+A mapping may also carry (added 2026-11-29), each checked by code against every row:
+`source_fields` + `join` (a field written over several columns: first and last name, address
+lines), `values` (the column's own words for the field's values, every value it holds listed:
+`{"finished": "ended"}`, `{"true": "company"}`), `sign_by` (an amount written as a size, its
+direction in another column: `{"field": "type", "negative": ["debit"], "positive": ["credit"]}`).
+A value not listed is never guessed: the cell is left empty and reported.
+
+Records over several files (added 2026-11-29): rows of one table with the same id in different
+files are one record, assembled field by field. If both files fill a field with different values,
+the rows are kept apart and reported (two branches may number alike). A record of a second table
+beside the first in a row (a deposit beside its tenancy) is made only when the row fills it.
+Required fields are judged over all the files of a table.
+
 Code checks: target exists in schema, required fields are covered, trial load passes.
+Across files (added 2026-11-29): a reference column must point at records another file holds
+(at least 80% of its values are ids of that table); a table with a file of its own is filled
+only from that file, others only point at it. A file that fails is sent back to the Mapper
+once with the reasons; a mapping that still fails is rejected: an empty field, never a wrong link.
 
 ### Reader
 
@@ -398,6 +417,10 @@ Size: 60 landlords (8 companies), 120 properties, 110 tenancies, 150 tenants,
 
 Export is driven by a format description, not by hard-coded writers.
 
+A description may extend another and re-cut its files (added 2026-11-29): split a file by
+columns (the key repeated) or by rows, join one file into another by key, shuffle columns,
+give files neutral names (`export_N.csv`). The same records then arrive in another set of files;
+nothing is lost (`tests/test_reshape.py`). `format1_reshaped` is format 1 re-cut this way.
 | | Format 1 | Format 2 | Format 3 |
 |---|---|---|---|
 | Use | development | test, shown in the video | final exam, run once |

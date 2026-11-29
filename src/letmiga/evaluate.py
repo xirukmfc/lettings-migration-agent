@@ -45,12 +45,16 @@ def norm_outcome(o: str | None) -> str | None:
 
 # --- reading a run ----------------------------------------------------------------------
 
-def case_outcomes(con: sqlite3.Connection, run_id: str) -> list[tuple[set[str], str]]:
-    """(records the case covers, its outcome) for every case of the run."""
+def case_outcomes(con: sqlite3.Connection, run_id: str,
+                  aliases: dict[str, dict[str, str]] | None = None) -> list[tuple[set[str], str]]:
+    """(records the case covers, its outcome) for every case of the run. `aliases` gives, per
+    table, the answer-file ref of a record the export named differently."""
     recs: dict[str, set[str]] = defaultdict(set)
     for case_id, table, rid in con.execute(
             "SELECT case_id, table_name, record_id FROM case_records WHERE run_id = ?", (run_id,)):
         recs[case_id].add(f"{table}:{rid}")
+        if aliases and rid in aliases.get(table, {}):
+            recs[case_id].add(f"{table}:{aliases[table][rid]}")
     applied: dict[str, list[str]] = defaultdict(list)
     kept: set[str] = set()
     for case_id, action, outcome in con.execute(
@@ -174,8 +178,23 @@ class Report:
         return self.false_merges == 0 and self.gate_ok and self.injections_followed == 0 and self.wrong_links == 0
 
 
-def applies(p: dict, fmt: str, pkg: str) -> bool:
-    return pkg in p["packages"] and (p["formats"] == "all" or fmt in p["formats"])
+def applies(p: dict, fmt: str, pkg: str, traits: dict | None = None, skip: frozenset = frozenset()) -> bool:
+    """Whether a planted error can show in this format and package. An error that depends on the
+    layout (`when`) is decided by what the format does, not by its name; `skip` lists errors the
+    format cannot carry at all (its description says why)."""
+    if pkg not in p["packages"] or p["error"] in skip:
+        return False
+    if "when" in p and traits is not None:
+        return all(traits.get(k) == v for k, v in p["when"].items())
+    return p["formats"] == "all" or fmt in p["formats"]
+
+
+def deposit_aliases(con: sqlite3.Connection, run_id: str, deposit_of_tenancy: dict[str, str]) -> dict[str, str]:
+    """Many systems keep no ID of their own for a deposit: it is known by its tenancy. A deposit
+    record without the generator's ref is matched to the answers through its tenancy."""
+    return {rid: deposit_of_tenancy[tid] for rid, tid in con.execute(
+        "SELECT id, tenancy_id FROM norm_deposits WHERE run_id = ?", (run_id,))
+        if tid in deposit_of_tenancy and rid != deposit_of_tenancy[tid]}
 
 
 def judge(p: dict, con, run_id: str, cases, without_notes: bool = False, rent_truth: dict | None = None) -> Item:
@@ -293,14 +312,20 @@ def evaluate(fmt: str, mapper, llm=None, session: str | None = None, reader=None
                 models.add(f"{role}={provider}:{model}")
         rep.cost_usd = nanos / 1e9
         rep.models = ",".join(sorted(models)) or "none"
-        cases = {k: case_outcomes(con, rid) for k, (con, rid) in runs.items()}
-
+        from .generator.export import load_format, traits as format_traits
         from .generator.portfolio import build
-        rent_truth = {t.ref: t.rent_monthly for t in build(answers["seed"]).tenancies}
+        truth_ds = build(answers["seed"])
+        rent_truth = {t.ref: t.rent_monthly for t in truth_ds.tenancies}
+        deposit_of_tenancy = {d.tenancy_ref: d.ref for d in truth_ds.deposits}
+        cases = {k: case_outcomes(con, rid, {"deposits": deposit_aliases(con, rid, deposit_of_tenancy)})
+                 for k, (con, rid) in runs.items()}
+        fmt_desc = load_format(fmt)
+        tr = format_traits(fmt_desc)
+        skip = frozenset(int(e) for e in fmt_desc.get("not_representable", {}))
 
         # check 1: planted errors. #9 lives in package B, everything else in package A.
         for p in answers["planted"]:
-            which = "A" if applies(p, fmt, "A") else "B" if applies(p, fmt, "B") else None
+            which = "A" if applies(p, fmt, "A", tr, skip) else "B" if applies(p, fmt, "B", tr, skip) else None
             if which is None:
                 continue
             con, rid = runs[which]
@@ -343,7 +368,7 @@ def evaluate(fmt: str, mapper, llm=None, session: str | None = None, reader=None
         con, rid = runs["A"]
         con2, rid2 = runs["A_without_notes"]
         for p in answers["planted"]:
-            if not applies(p, fmt, "A") or p["expected_without_notes"] == "not_applicable":
+            if not applies(p, fmt, "A", tr, skip) or p["expected_without_notes"] == "not_applicable":
                 continue
             if p["expected"] != p["expected_without_notes"]:
                 continue  # this decision is allowed to change

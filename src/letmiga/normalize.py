@@ -64,10 +64,155 @@ class Problem:
 
 @dataclass
 class Mapping:
-    source_field: str
+    source_field: str                  # the column, or "a + b" for columns joined
     target_table: str
     target_field: str
     transform: str
+    sources: tuple[str, ...] = ()      # columns read; empty means (source_field,)
+    join: str = " "
+    values: dict | None = None         # cell value -> value, before the transform
+    sign_by: dict | None = None        # {"field", "negative": [...], "positive": [...]}
+
+    def as_dict(self) -> dict:
+        d = {"source_field": self.source_field, "target": f"{self.target_table}.{self.target_field}",
+             "transform": self.transform}
+        if self.sources:
+            d |= {"source_fields": list(self.sources), "join": self.join}
+        if self.values is not None:
+            d["values"] = self.values
+        if self.sign_by is not None:
+            d["sign_by"] = self.sign_by
+        return d
+
+
+# --- what one mapping reads (SPEC §6) ----------------------------------------------------
+# Three ways a field can be written that one column and one transform do not cover. They are
+# generic: each is checked against every value of the file, nothing is guessed.
+#  - source_fields + join: a field written over several columns (forename + surname, address lines)
+#  - values: the column's own words for the field's values ("finished" -> ended, "true" -> company);
+#    every value the column holds must be listed
+#  - sign_by: an amount written as a size, its direction in another column (credit / debit)
+
+def sources(m: dict) -> list[str]:
+    """The columns a mapping reads, in order."""
+    fs = m.get("source_fields")
+    if isinstance(fs, list) and fs:
+        return [str(f) for f in fs]
+    return [m.get("source_field")] if m.get("source_field") else []
+
+
+def label(m: dict) -> str:
+    """How a mapping is named in messages and in field_map: the column, or "a + b"."""
+    return " + ".join(sources(m)) or str(m.get("source_field"))
+
+
+def raw_text(row: dict, m: dict) -> str | None:
+    cols = sources(m)
+    if len(cols) == 1:
+        return row.get(cols[0])
+    parts = [clean(row.get(c)) for c in cols]
+    parts = [p for p in parts if p]
+    return (m.get("join") if isinstance(m.get("join"), str) else " ").join(parts) if parts else None
+
+
+def _value_map(m: dict) -> dict[str, str] | None:
+    vm = m.get("values")
+    if not isinstance(vm, dict):
+        return None
+    return {(clean(str(k)) or "").lower(): ("" if v is None else str(v)) for k, v in vm.items()}
+
+
+def read_value(row: dict, m: dict, ftype: str):
+    """One cell (or joined cells) through the mapping to a typed value. Raises ValueError when
+    it cannot be read: a value not in the value map, a direction not listed in sign_by."""
+    s = clean(raw_text(row, m))
+    if s is None:
+        return None
+    vm = _value_map(m)
+    if vm is not None:
+        if s.lower() not in vm:
+            raise ValueError(f"value {s!r} is not in the mapping's values")
+        s = clean(vm[s.lower()])
+        if s is None:
+            return None
+    v = to_type(TRANSFORMS[m.get("transform", "none")](s), ftype)
+    sign = m.get("sign_by")
+    if isinstance(sign, dict) and v is not None:
+        d = (clean(row.get(sign.get("field"))) or "").lower()
+        neg = {(clean(str(x)) or "").lower() for x in sign.get("negative", [])}
+        pos = {(clean(str(x)) or "").lower() for x in sign.get("positive", [])}
+        if d in neg:
+            v = -abs(v)
+        elif d in pos:
+            v = abs(v)
+        else:
+            raise ValueError(f"direction {row.get(sign.get('field'))!r} in {sign.get('field')!r} is neither "
+                             "positive nor negative in sign_by")
+    return v
+
+
+def uncovered_values(m: dict, rows: list[dict]) -> list[str]:
+    """Values of the column a value map or a sign_by does not list. Every value must be listed."""
+    out: list[str] = []
+    vm = _value_map(m)
+    if vm is not None:
+        out += sorted({s for r in rows if (s := clean(raw_text(r, m))) and s.lower() not in vm})
+    sign = m.get("sign_by")
+    if isinstance(sign, dict):
+        known = {(clean(str(x)) or "").lower() for x in sign.get("negative", []) + sign.get("positive", [])}
+        out += sorted({d for r in rows if clean(raw_text(r, m)) and (d := clean(r.get(sign.get("field"))) or "")
+                       .lower() not in known})
+    return out
+
+
+def sign_problem(m: dict, rows: list[dict]) -> str | None:
+    """sign_by is for an amount written without a sign. A column that already holds negative
+    amounts carries its own sign: a direction column on top could only flip it wrongly."""
+    sign = m.get("sign_by")
+    if not isinstance(sign, dict):
+        return None
+    if sign.get("field") in sources(m):
+        return "sign_by.field is the amount column itself: it must name the column that says the direction"
+    for r in rows:
+        s = clean(raw_text(r, m))
+        if s and (s.startswith("-") or s.startswith("(") or "-" in s.replace(" ", "")[:2]):
+            return (f"the amount column already carries its sign (e.g. {s!r}): sign_by is only for an amount "
+                    "written without one; drop sign_by")
+    return None
+
+
+def shape_problem(m: dict, headers: list[str] | None = None) -> str | None:
+    """A mapping whose extra parts are malformed or name columns the file does not have."""
+    fs = m.get("source_fields")
+    if fs is not None and (not isinstance(fs, list) or len(fs) < 2 or not all(isinstance(f, str) and f for f in fs)):
+        return "source_fields must list two or more columns (one column goes in source_field)"
+    if "join" in m and not isinstance(m["join"], str):
+        return "join must be a string, e.g. \" \" or \", \""
+    if "values" in m and (not isinstance(m["values"], dict) or not m["values"]):
+        return "values must map each cell value of the column to the value for the field"
+    sign = m.get("sign_by")
+    if sign is not None:
+        if not isinstance(sign, dict) or not isinstance(sign.get("field"), str) \
+                or not isinstance(sign.get("negative", []), list) or not isinstance(sign.get("positive", []), list) \
+                or not (sign.get("negative") or sign.get("positive")):
+            return 'sign_by must be {"field": <column>, "negative": [values], "positive": [values]}'
+        if schema.field_type(m.get("target", "")) != "pence":
+            return "sign_by is only for an amount (a pence field)"
+    if headers is not None:
+        for c in sources(m) + ([sign["field"]] if isinstance(sign, dict) else []):
+            if c not in headers:
+                return f"source field not in file: {c!r}"
+    return None
+
+
+def to_mapping(m: dict) -> Mapping:
+    table, _, field = m.get("target", "").partition(".")
+    fs = m.get("source_fields")
+    return Mapping(label(m), table, field, m.get("transform", "none"),
+                   tuple(fs) if isinstance(fs, list) and fs else (),
+                   m.get("join") if isinstance(m.get("join"), str) else " ",
+                   m.get("values") if isinstance(m.get("values"), dict) else None,
+                   m.get("sign_by") if isinstance(m.get("sign_by"), dict) else None)
 
 
 # --- field map --------------------------------------------------------------------------
@@ -77,6 +222,8 @@ def check_mapping(m: dict) -> str | None:
     target = m.get("target", "")
     if schema.field_type(target) is None:
         return f"target not in schema: {target!r}"
+    if (bad := shape_problem(m)) is not None:
+        return bad
     t = m.get("transform", "none")
     if t in NOT_YET:
         return f"transform not supported yet: {t!r}"
@@ -95,7 +242,7 @@ def signed_targets(mappings: list[dict]) -> set[str]:
     for m in mappings:
         cols.setdefault(m.get("target", ""), []).append(m)
     return {t for t, ms in cols.items()
-            if len({m.get("source_field") for m in ms}) > 1 and schema.field_type(t) == "pence"
+            if len({label(m) for m in ms}) > 1 and schema.field_type(t) == "pence"
             and all(m.get("transform") in SIGNED for m in ms)
             and any(m.get("transform") == "negative_pounds_to_pence" for m in ms)}
 
@@ -120,27 +267,32 @@ def trial_failure(m: dict, rows: list[dict]) -> str | None:
     """SPEC §6 Mapper code check: the trial load passes. Unreadable single cells are kept and
     reported per row; a transform that fails on most non-empty cells is rejected."""
     ftype = schema.field_type(m["target"])
-    filled = [r.get(m["source_field"]) for r in rows if clean(r.get(m["source_field"])) is not None]
+    filled = [r for r in rows if clean(raw_text(r, m)) is not None]
     if not filled:
         return None
     bad = 0
-    for v in filled:
+    for r in filled:
         try:
-            convert(v, m.get("transform", "none"), ftype)
-        except ValueError:
+            read_value(r, m, ftype)
+        except (ValueError, KeyError):
             bad += 1
     if bad / len(filled) > TRIAL_MAX_FAIL:
         return f"trial load failed: {bad} of {len(filled)} cells unreadable"
     return None
 
 
-def missing_required(file_id: str, mappings: list[Mapping]) -> list[Problem]:
-    """SPEC §6 Mapper code check: required fields are covered, per table the file fills."""
+def missing_required(file_id: str, mappings: list[Mapping],
+                     elsewhere: dict[str, set[str]] | None = None) -> list[Problem]:
+    """SPEC §6 Mapper code check: required fields are covered, per table the file fills. A record
+    may be assembled from several files (assemble): a field another file of the run fills for the
+    same table counts (`elsewhere`)."""
     have: dict[str, set[str]] = defaultdict(set)
     for m in mappings:
         have[m.target_table].add(m.target_field)
+    more = elsewhere or {}
     out = [Problem(file_id, None, None, f"{t}.{f}", "required field not covered")
-           for t, fields in sorted(have.items()) for f in schema.REQUIRED.get(t, ()) if f not in fields]
+           for t, fields in sorted(have.items()) for f in schema.REQUIRED.get(t, ())
+           if f not in fields and f not in more.get(t, set())]
     t = have.get("tenancies", set())
     if "rent_amount" in t and not t & {"rent_frequency", "rent_monthly"}:
         out.append(Problem(file_id, None, None, "tenancies.rent_monthly",
@@ -152,39 +304,50 @@ def store_field_map(con: sqlite3.Connection, run_id: str, file_id: str, headers:
                     response: dict, rows: list[dict] | None = None) -> tuple[list[Mapping], list[Problem]]:
     """Write one Mapper response to `field_map`; return the accepted mappings."""
     accepted, problems = [], []
+    ms = [m for m in response.get("mappings", []) if isinstance(m, dict)]
     # One column per target field: of columns aimed at the same field, the most confident one
     # (then the first) is kept; the others are rejected, never left to overwrite it.
     best: dict[str, tuple[float, int]] = {}
-    signed = signed_targets(response.get("mappings", []))
-    for i, m in enumerate(response.get("mappings", [])):
+    signed = signed_targets(ms)
+    for i, m in enumerate(ms):
         conf = m.get("confidence") if isinstance(m.get("confidence"), (int, float)) else 0
         key = m.get("target", "")
         if key in signed:
             continue  # money in + money out into one signed amount: every column is kept
         if key not in best or conf > best[key][0]:
             best[key] = (conf, i)
-    srcs = {i: m.get("source_field") for i, m in enumerate(response.get("mappings", []))}
-    for i, m in enumerate(response.get("mappings", [])):
-        src = m.get("source_field")
+    srcs = {i: label(m) for i, m in enumerate(ms)}
+    rejected = {(x["source_field"], x["target"]): x["reason"] for x in response.get("code_rejected", [])}
+    for i, m in enumerate(ms):
+        src = label(m)
         reason = check_mapping(m)
+        if reason is None and (src, m.get("target")) in rejected:  # checked against the other files
+            reason = rejected[(src, m.get("target"))]
         winner = best.get(m.get("target", ""), (0, i))[1]
-        if reason is None and winner != i and srcs[winner] != src:
-            reason = f"target {m.get('target')} already filled by {srcs[winner]!r}"
-        if reason is None and src not in headers:
-            reason = f"source field not in file: {src!r}"
+        if reason is None and winner != i:  # one value per field, even when one column is read twice
+            reason = (f"target {m.get('target')} already filled by {srcs[winner]!r}" if srcs[winner] != src
+                      else f"column {src!r} already fills {m.get('target')} with another transform")
+        if reason is None:
+            reason = shape_problem(m, headers)
         if reason is None and rows:
             reason = trial_failure(m, rows)
+        if reason is None and rows and (why := sign_problem(m, rows)):
+            # the amounts carry their own sign: read them as written, without the direction column
+            m = {k: v for k, v in m.items() if k != "sign_by"}
+            problems.append(Problem(file_id, None, src, None, f"sign_by not used: {why}"))
         table, _, field = m.get("target", "").partition(".")
+        mp = to_mapping(m)
+        detail = {k: v for k, v in mp.as_dict().items() if k in ("source_fields", "join", "values", "sign_by")}
         con.execute(
             """INSERT INTO field_map (run_id, file_id, source_field, target_table, target_field,
-                                      transform, confidence, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                                      transform, confidence, status, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (run_id, file_id, src, table, field, m.get("transform", "none"), m.get("confidence"),
-             "rejected" if reason else "accepted"),
+             "rejected" if reason else "accepted", json.dumps(detail, ensure_ascii=False) if detail else None),
         )
         if reason:
             problems.append(Problem(file_id, None, src, None, f"mapping rejected: {reason}"))
         else:
-            accepted.append(Mapping(src, table, field, m.get("transform", "none")))
+            accepted.append(mp)
     return accepted, problems
 
 
@@ -244,15 +407,18 @@ def tables_for(role_table: str, role_tables: set[str], mapped: set[str]) -> set[
 
 
 def normalise_file(con: sqlite3.Connection, run_id: str, file_id: str, headers: list[str],
-                   mappings: list[Mapping], split: dict | None = None) -> tuple[dict[str, int], list[Problem]]:
+                   mappings: list[Mapping], split: dict | None = None,
+                   home: set[str] | None = None) -> tuple[dict[str, int], list[Problem]]:
+    """Carry out a file's mappings, row by row. `home`: the tables the file is about; a record of
+    another table (a deposit beside its tenancy) is made only when the row fills it."""
     by_table: dict[str, list[Mapping]] = defaultdict(list)
     for m in mappings:
         by_table[m.target_table].append(m)
+    spec = {id(m): m.as_dict() for m in mappings}
     routes = {str(k).strip().lower(): v for k, v in (split or {}).get("values", {}).items()}
     role_tables = set(routes.values())
-    id_fields = [m.source_field for m in mappings if m.target_field == "id"]
-    combined = signed_targets([{"source_field": m.source_field, "target": f"{m.target_table}.{m.target_field}",
-                                "transform": m.transform} for m in mappings])
+    id_fields = [(m.sources or (m.source_field,))[0] for m in mappings if m.target_field == "id"]
+    combined = signed_targets([spec[id(m)] for m in mappings])
 
     counts: dict[str, int] = defaultdict(int)
     problems: list[Problem] = []
@@ -283,12 +449,13 @@ def normalise_file(con: sqlite3.Connection, run_id: str, file_id: str, headers: 
                 continue
             types = schema.TABLES[table]
             rec: dict = {}
+            row_problems: list[Problem] = []
             for m in ms:
                 try:
-                    v = convert(data.get(m.source_field), m.transform, types[m.target_field])
+                    v = read_value(data, spec[id(m)], types[m.target_field])
                 except ValueError as e:
                     v = None
-                    problems.append(Problem(file_id, row_no, m.source_field, data.get(m.source_field), str(e)))
+                    row_problems.append(Problem(file_id, row_no, m.source_field, raw_text(data, spec[id(m)]), str(e)))
                 if f"{table}.{m.target_field}" in combined:  # money in + money out: one signed amount
                     if v is not None:
                         rec[m.target_field] = (rec.get(m.target_field) or 0) + v
@@ -296,12 +463,65 @@ def normalise_file(con: sqlite3.Connection, run_id: str, file_id: str, headers: 
                         rec.setdefault(m.target_field, None)
                 else:
                     rec[m.target_field] = v
+            if home is not None and table not in home and _empty_beside(table, rec):
+                continue  # e.g. a tenancy with no deposit: no empty deposit record
             derive(table, rec)
-            rec["id"] = unique_id(con, run_id, table, rec.get("id") or f"{file_id}:{row_no}",
-                                  file_id, row_no, problems)
+            wanted = rec.get("id")
+            other = _from_other_file(con, run_id, table, wanted, file_id) if wanted else None
+            if other is not None:
+                conflicts = _conflicts(table, other, rec)
+                if not conflicts:  # SPEC §6 assembly: the same record, its fields in several files
+                    _assemble(con, run_id, table, other, rec)
+                    con.execute("INSERT INTO assembled (run_id, file_id, row_no, table_name, record_id) "
+                                "VALUES (?, ?, ?, ?, ?)", (run_id, file_id, row_no, table, other["id"]))
+                    problems += [Problem(other["source_file"], other["source_row"], f"{file_id}: {p.source_field}",
+                                         p.value, p.error) for p in row_problems]
+                    continue
+                row_problems.append(Problem(
+                    file_id, row_no, None, wanted,
+                    f"{table} {wanted!r} is also in {other['source_file']} with other values "
+                    f"({'; '.join(conflicts)}): kept apart, not assembled"))
+            problems += row_problems
+            rec["id"] = unique_id(con, run_id, table, wanted or f"{file_id}:{row_no}", file_id, row_no, problems)
             insert(con, run_id, table, rec, file_id, row_no)
             counts[table] += 1
     return dict(counts), problems
+
+
+def _empty_beside(table: str, rec: dict) -> bool:
+    """A record of a second table in the row (a deposit beside its tenancy) with nothing in it but
+    references. A link table holds only references, so it is never empty in this sense."""
+    refs = {f for (t, f) in schema.REFERENCES if t == table} | {"id"}
+    content = [f for f in rec if f not in refs]
+    return bool(content) and all(rec[f] is None for f in content)
+
+
+def _from_other_file(con, run_id: str, table: str, rid: str, file_id: str) -> dict | None:
+    cols = ["source_file", "source_row"] + list(schema.TABLES[table])
+    row = con.execute(f"SELECT {', '.join(cols)} FROM norm_{table} WHERE run_id = ? AND id = ? AND source_file != ?",
+                      (run_id, rid, file_id)).fetchone()
+    return dict(zip(cols, row)) if row else None
+
+
+def _same(a, b) -> bool:
+    return " ".join(str(a).lower().split()) == " ".join(str(b).lower().split())
+
+
+def _conflicts(table: str, old: dict, new: dict) -> list[str]:
+    """Fields both files fill with different values. Then the two rows may be two records that
+    share an id (two branches numbered alike): never assembled, a person looks."""
+    return [f"{f}: {old[f]!r} / {v!r}" for f, v in new.items()
+            if f != "id" and f in old and v is not None and old[f] is not None and not _same(old[f], v)]
+
+
+def _assemble(con, run_id: str, table: str, old: dict, new: dict) -> None:
+    fill = {f: v for f, v in new.items() if f != "id" and v is not None and old.get(f) is None}
+    merged = {**{f: old[f] for f in schema.TABLES[table]}, **fill}
+    derive(table, merged)  # a field computed from parts that came from two files (rent and its period)
+    fill |= {f: v for f, v in merged.items() if old.get(f) is None and v is not None and f not in fill}
+    if fill:
+        con.execute(f"UPDATE norm_{table} SET {', '.join(f'{f} = ?' for f in fill)} WHERE run_id = ? AND id = ?",
+                    [*fill.values(), run_id, old["id"]])
 
 
 def unique_id(con, run_id, table, wanted, file_id, row_no, problems) -> str:
@@ -322,6 +542,172 @@ def insert(con, run_id, table, rec, file_id, row_no) -> None:
     con.execute(f"INSERT INTO norm_{table} ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", vals)
 
 
+# --- checks across files ---------------------------------------------------------------
+# SPEC §6 Mapper code checks, across files. The Mapper sees one file; whether a column really
+# points at records held in another file can only be seen once every file has an answer.
+
+LINK_TABLES = {"tenancy_tenants"}
+KIND_TABLES = {"contacts": {"landlords", "tenants"}, "balances": {"balances", "client_balances"},
+               "tenancy_tenants": {"tenancy_tenants"}}
+REF_MIN_MATCH = 0.8  # share of a reference column's values that must be ids held by another file
+
+
+def home_tables(response: dict) -> set[str]:
+    """The tables a file is about (by its kind), among those it fills."""
+    kind = response.get("file_kind") or ""
+    targets = {m.get("target", "").partition(".")[0] for m in response.get("mappings", [])}
+    return KIND_TABLES.get(kind, {kind}) & targets
+
+
+def _column(rows: list[dict], m: dict) -> list[str]:
+    out = []
+    for r in rows:
+        try:
+            v = read_value(r, m, "ref")
+        except (ValueError, KeyError):
+            continue
+        if v is not None:
+            out.append(v.strip())
+    return out
+
+
+def pounds_to_pence_or_none(raw: str | None) -> int | None:
+    s = clean(raw)
+    if s is None:
+        return None
+    try:
+        return TRANSFORMS["pounds_to_pence"](s)
+    except ValueError:
+        return None
+
+
+def cross_file_problems(answers: list[tuple], rows_of: Callable[[str], list[dict]]) -> dict[str, list[dict]]:
+    """Per file: mappings that do not fit with the other files, each with the reason in words the
+    Mapper can act on. answers: (file_id, name, headers, response). An item marked `advice` goes to
+    the Mapper's second round only: code rejects nothing for it (a required field not covered, a
+    money column left out, a link to records no file holds)."""
+    live = [(fid, name, r) for fid, name, _, r in answers
+            if r and r.get("file_kind") != "unknown" and isinstance(r.get("mappings"), list)]
+    owner: dict[str, list[str]] = defaultdict(list)          # table -> files it comes from
+    ids: dict[str, set[str]] = defaultdict(set)              # table -> ids those files hold
+    for fid, name, r in live:
+        for t in home_tables(r):
+            owner[t].append(name)
+            for m in r["mappings"]:
+                if m.get("target") == f"{t}.id":
+                    ids[t] |= set(_column(rows_of(fid), m))
+    has_bank = any(m.get("target", "").startswith("balances.") for _, _, r in live for m in r["mappings"])
+
+    out: dict[str, list[dict]] = defaultdict(list)
+    by_id = {fid: set() for fid, _, _ in live}
+    for fid, _, r in live:
+        for m in r["mappings"]:
+            t, _, f = m.get("target", "").partition(".")
+            if f == "id":
+                by_id[fid].add(t)
+    for fid, name, r in live:
+        home = home_tables(r)
+        rows = rows_of(fid)
+        mine = defaultdict(set)
+        for m in r["mappings"]:
+            t, _, f = m.get("target", "").partition(".")
+            mine[t].add(f)
+        # required fields of the tables the file is about (other files count only when the record
+        # is assembled by its id from both)
+        for t in sorted(home):
+            have = set(mine[t])
+            if "id" in have:
+                for ofid, _, o in live:
+                    if ofid != fid and t in by_id[ofid]:
+                        have |= {m.get("target", "").partition(".")[2] for m in o["mappings"]
+                                 if m.get("target", "").startswith(t + ".")}
+            missing = [f for f in schema.REQUIRED.get(t, ()) if f not in have]
+            if missing:
+                hint = ("; if the lines name a bank account rather than a client, this file is the bank "
+                        "statement and belongs in balances.*" if t == "client_balances" and not has_bank else "")
+                out[fid].append({"source_field": "", "target": f"{t}.{missing[0]}", "advice": True,
+                                 "reason": f"{t} needs {', '.join(missing)}, and no column of this file is mapped "
+                                           f"there{hint}"})
+        # an amount column read, and another money column left out beside it (money in / money out)
+        if "ledger" in home:
+            amount = [m for m in r["mappings"] if m.get("target") == "ledger.amount"]
+            used = {c for m in r["mappings"] for c in sources(m)} | \
+                   {m["sign_by"]["field"] for m in amount if isinstance(m.get("sign_by"), dict)}
+            for col in (rows[0].keys() if rows else []):
+                if col in used or not amount:
+                    continue
+                beside = 0
+                for row in rows:
+                    try:
+                        here = pounds_to_pence_or_none(row.get(col))
+                        got = sum((read_value(row, m, "pence") or 0) for m in amount)
+                    except (ValueError, KeyError):
+                        continue
+                    if here and not got:
+                        beside += 1
+                if beside >= max(1, len(rows) // 20):
+                    out[fid].append({"source_field": col, "target": "ledger.amount", "advice": True, "reason":
+                                     f"column {col!r} holds amounts in {beside} rows where the mapped amount is empty "
+                                     "or zero, and is not mapped: if it is money out, map it to ledger.amount with "
+                                     "negative_pounds_to_pence beside the money-in column (no sign_by)"})
+        # a column joined into one field and also filling another field of the same table
+        for m in r["mappings"]:
+            if len(sources(m)) < 2:
+                continue
+            t = m.get("target", "").partition(".")[0]
+            for o in r["mappings"]:
+                if o is m or o.get("target", "").partition(".")[0] != t:
+                    continue
+                both = set(sources(m)) & set(sources(o))
+                if both:
+                    out[fid].append({"source_field": label(m), "target": m["target"], "reason":
+                                     f"column {sorted(both)[0]!r} is joined into {m['target']} and also fills "
+                                     f"{o['target']}: a column is one value; join only the columns that together "
+                                     "write this one field"})
+                    break
+        for m in r["mappings"]:
+            table, _, field = m.get("target", "").partition(".")
+            if table not in schema.TABLES:
+                continue
+            # a table with a file of its own is filled only from that file
+            others = [n for n in owner.get(table, []) if n != name]
+            if table not in home and table not in LINK_TABLES and others:
+                refs = [f"{t}.{f}" for (t, f), to in schema.REFERENCES.items() if to == table and t in home]
+                hint = (f"; if this column names a {table} record, map it to {' or '.join(refs)}" if refs
+                        else "; leave it unmapped")
+                out[fid].append({"source_field": label(m), "target": m["target"],
+                                 "reason": f"{table} records come from {', '.join(others)}: this file must not "
+                                           f"create {table} records of its own{hint}"})
+                continue
+            # a reference points at records another file holds
+            to = schema.REFERENCES.get((table, field))
+            if to is None or (table not in home and table not in LINK_TABLES):
+                continue
+            if not owner.get(to):  # a reference to records no file holds
+                if table in LINK_TABLES and to in {"tenants", "tenancies"}:
+                    out[fid].append({"source_field": label(m), "target": m["target"], "advice": True, "reason":
+                                     f"this points at {to}, but no file holds {to}: if this file holds the {to} "
+                                     f"themselves (names, emails, phones), use file_kind {to!r}, map them to "
+                                     f"{to}.* and keep the links in {table}.*"})
+                continue
+            if not ids.get(to):
+                continue
+            values = _column(rows_of(fid), m)
+            if not values:
+                continue
+            hit = sum(1 for v in values if v in ids[to])
+            if hit / len(values) >= REF_MIN_MATCH:
+                continue
+            miss = next(v for v in values if v not in ids[to])
+            reason = (f"only {hit} of {len(values)} values are ids of {to} held in "
+                      f"{', '.join(owner[to])} (e.g. {miss!r} is not): this column points at something else")
+            if table == "client_balances" and not has_bank:
+                reason += ("; no file is mapped to balances.*: if these lines name a bank account rather than "
+                           "a client, this file is the bank statement and belongs in balances.*")
+            out[fid].append({"source_field": label(m), "target": m["target"], "reason": reason})
+    return dict(out)
+
+
 # --- phase entry point ------------------------------------------------------------------
 
 @dataclass
@@ -332,14 +718,24 @@ class ParseResult:
 
 def ask_mapper(con: sqlite3.Connection, run_id: str, mapper: MapperFn) -> list[tuple]:
     """Phase 2, first half: ask the Mapper about every table file. Reads only, so no write
-    transaction is open while the model works (the run screen sees each call as it ends)."""
+    transaction is open while the model works (the run screen sees each call as it ends).
+
+    Then the answers are checked across files (cross_file_problems). A file with problems is
+    sent back to the Mapper once, with the reasons. What still does not fit is rejected by code:
+    an empty field is safer than a link to the wrong record."""
     files = con.execute(
         "SELECT file_id, name FROM raw_files WHERE run_id = ? AND kind = 'table' ORDER BY file_id", (run_id,)
     ).fetchall()
-    answers = []
-    for file_id, name in files:
-        all_rows = [json.loads(d) for (d,) in con.execute(
-            "SELECT data FROM raw_rows WHERE run_id = ? AND file_id = ? ORDER BY row_no", (run_id, file_id))]
+    cache: dict[str, list[dict]] = {}
+
+    def rows_of(file_id: str) -> list[dict]:
+        if file_id not in cache:
+            cache[file_id] = [json.loads(d) for (d,) in con.execute(
+                "SELECT data FROM raw_rows WHERE run_id = ? AND file_id = ? ORDER BY row_no", (run_id, file_id))]
+        return cache[file_id]
+
+    def ask(file_id: str, name: str, feedback: list[dict] | None = None) -> tuple:
+        all_rows = rows_of(file_id)
         sample = spread_sample(all_rows)
         headers = list(dict.fromkeys(k for row in all_rows[:SAMPLE_ROWS] + sample for k in row
                                      if not k.startswith(EXTRA_PREFIX)))
@@ -349,7 +745,24 @@ def ask_mapper(con: sqlite3.Connection, run_id: str, mapper: MapperFn) -> list[t
             mapper.set_rows(lambda offset, limit, f=file_id: [json.loads(d) for (d,) in con.execute(
                 "SELECT data FROM raw_rows WHERE run_id = ? AND file_id = ? ORDER BY row_no LIMIT ? OFFSET ?",
                 (run_id, f, limit, offset))])
-        answers.append((file_id, name, headers, mapper(name, headers, sample)))
+        if hasattr(mapper, "set_feedback"):
+            mapper.set_feedback(feedback)
+        return (file_id, name, headers, mapper(name, headers, sample))
+
+    answers = [ask(file_id, name) for file_id, name in files]
+    problems = cross_file_problems(answers, rows_of)
+    if problems and hasattr(mapper, "set_feedback"):  # one more try per file, with the reasons
+        for i, (file_id, name, _, response) in enumerate(answers):
+            if file_id in problems:
+                second = ask(file_id, name, [{"your_answer": response}] + problems[file_id])
+                if second[3]:
+                    answers[i] = second
+        mapper.set_feedback(None)
+        problems = cross_file_problems(answers, rows_of)
+    for i, (file_id, name, headers, response) in enumerate(answers):
+        hard = [x for x in problems.get(file_id, []) if not x.get("advice")]  # advice is only for the Mapper
+        if hard:
+            answers[i] = (file_id, name, headers, {**response, "code_rejected": hard})
     return answers
 
 
@@ -359,9 +772,12 @@ def run(con: sqlite3.Connection, run_id: str, mapper: MapperFn) -> ParseResult:
 
 
 def write(con: sqlite3.Connection, run_id: str, answers: list[tuple]) -> ParseResult:
-    """Phase 2, second half: check and store each answer, normalise. Caller owns the transaction."""
+    """Phase 2, second half: check and store each answer, normalise. Caller owns the transaction.
+    Two passes: every file's mappings are checked first, so a record whose fields come from several
+    files is judged complete over all of them; then the rows are carried out, file by file."""
     counts: dict[str, int] = defaultdict(int)
     problems: list[Problem] = []
+    ready = []
     for file_id, name, headers, response in answers:
         if not response or response.get("file_kind") == "unknown":
             problems.append(Problem(file_id, None, None, name, "file not mapped"))
@@ -370,14 +786,30 @@ def write(con: sqlite3.Connection, run_id: str, answers: list[tuple]) -> ParseRe
             "SELECT data FROM raw_rows WHERE run_id = ? AND file_id = ? ORDER BY row_no", (run_id, file_id))]
         mappings, p = store_field_map(con, run_id, file_id, headers, response, rows)
         problems += p
-        problems += missing_required(file_id, mappings)
         split = response.get("split_by") or None
         bad_split = check_split(split, headers)
         if bad_split:  # without a sound split every row would land in every table: map nothing
             problems.append(Problem(file_id, None, None, json.dumps(split), f"file not mapped: {bad_split}"))
             con.execute("UPDATE field_map SET status = 'rejected' WHERE run_id = ? AND file_id = ?", (run_id, file_id))
             continue
-        c, p = normalise_file(con, run_id, file_id, headers, mappings, split)
+        ready.append((file_id, headers, response, mappings, split))
+    covered: dict[str, dict[str, set[str]]] = {}
+    for file_id, _, _, mappings, _ in ready:
+        mine: dict[str, set[str]] = defaultdict(set)
+        for m in mappings:
+            mine[m.target_table].add(m.target_field)
+        covered[file_id] = mine
+    for file_id, headers, response, mappings, split in ready:
+        # a field another file fills counts only when both files give the record's id: then the
+        # rows are assembled into one record (normalise_file); without an id nothing joins them
+        elsewhere: dict[str, set[str]] = defaultdict(set)
+        for other, fields in covered.items():
+            if other != file_id:
+                for t, fs in fields.items():
+                    if "id" in fs and "id" in covered[file_id].get(t, set()):
+                        elsewhere[t] |= fs
+        problems += missing_required(file_id, mappings, elsewhere)
+        c, p = normalise_file(con, run_id, file_id, headers, mappings, split, home_tables(response))
         problems += p
         for t, n in c.items():
             counts[t] += n
