@@ -24,9 +24,11 @@ curl http://127.0.0.1:8765/summary            # what arrived
 uv run letmiga ui                             # run screen: http://127.0.0.1:8700
 ```
 
-Import is manual by default: a finished run waits at staging, and the Import button on the
-run screen (or `uv run letmiga import run-0001`) sends it to the sandbox. `--import auto` on
-`watch` or `run` sends it at the end of the run instead.
+Import is automatic: at the end of a run the clean records go to the sandbox and each flagged
+record goes as a review task with its reason, behind the money and conservation guards. If
+something blocks it (a table file not read waits for a person) or the sandbox does not answer,
+the run is still done and the Import button on the run screen (or `uv run letmiga import run-0001`)
+tries again. `--import manual` on `watch` or `run` stops at staging and waits for Import instead.
 
 Our existing clients: the run looks the export's keys up in our data (never reads it whole),
 links what is already ours, and the import adds the rest under our IDs; it never overwrites a

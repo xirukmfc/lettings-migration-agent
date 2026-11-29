@@ -309,27 +309,17 @@ def _run_folder(con: sqlite3.Connection, folder: Path, now: str,
             con.execute("UPDATE runs SET status = 'reverted', stop_reason = ? WHERE run_id = ?", (reason, run_id))
         return RunResult(run_id, "reverted", files, parsed, gate, reason, staged, cons, case_list(con, run_id))
 
-    # SPEC §3 phase 6: handover, behind the SPEC §8 guard. Without a target, or in manual import
-    # mode (SPEC §3 Import mode), the run ends at staging and waits for `import_run`.
-    if target is not None and auto_import:
-        why = handover.guard(gate.passed, cons.ok, killed()) + handover.our_guard(con, run_id) + handover.unread_guard(con, run_id)
-        if why:
-            reason = "handover blocked: " + "; ".join(why)
-            save_handover(con, run_id, target, "blocked", handover.Sent(), reason)
-            stop(con, run_id, reason)
-            return RunResult(run_id, "stopped", files, parsed, gate, reason, staged, cons, case_list(con, run_id))
-        try:
-            sent = handover.send(con, run_id, target, killed, now)
-        except handover.HandoverFailed as e:
-            reason = f"handover failed: {e}"
-            save_handover(con, run_id, target, "failed", handover.Sent(), reason)
-            stop(con, run_id, reason)
-            return RunResult(run_id, "stopped", files, parsed, gate, reason, staged, cons, case_list(con, run_id))
-        save_handover(con, run_id, target, "sent", sent,
-                      sent_line(sent))
-
     with con:
         con.execute("UPDATE runs SET status = 'done' WHERE run_id = ?", (run_id,))
+    # SPEC §3 phase 6, Import mode auto (the default): the import a person starts with Import, run
+    # here at the end, through the same SPEC §8 guard. A blocked or failed import is recorded on the
+    # handover and the run stays done, so it can be tried again (a person decides an unread file,
+    # the target comes back). The kill switch forbids any further write: the run stops.
+    if target is not None and auto_import:
+        out = import_run(con, run_id, target, now, killed)
+        if killed():
+            stop(con, run_id, out["detail"])
+            return RunResult(run_id, "stopped", files, parsed, gate, out["detail"], staged, cons, case_list(con, run_id))
     return RunResult(run_id, "done", files, parsed, gate, None, staged, cons, case_list(con, run_id))
 
 

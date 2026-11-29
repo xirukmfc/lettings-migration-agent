@@ -266,3 +266,53 @@ def test_a_table_file_not_read_blocks_the_import_until_a_person_decides(generate
 def test_a_run_with_every_table_read_has_no_such_case(waiting):
     con, run = waiting
     assert not con.execute("SELECT 1 FROM cases WHERE run_id = ? AND case_type = 'table_not_read'", (run,)).fetchone()
+
+
+# --- SPEC §3 Import mode auto (the default): the same import as the Import button -----------------
+
+def test_auto_import_keeps_our_ids_so_later_decisions_import_too(generated):
+    store = Store()
+    store.load_ours(build_ours(build())[0])
+    con = db.connect(":memory:")
+    res = orchestrator.run_folder(con, generated / "format1" / "handover_A", NOW, normalize.fixture_mapper(FIXTURE),
+                                  target=local_target(store))
+    assert res.status == "done" and res.handover["status"] == "sent"
+    assert con.execute("SELECT COUNT(*) FROM import_ids WHERE run_id = ?", (res.run_id,)).fetchone()[0] > 0
+    risk = case_of(con, res.run_id, "negative_client_balance")
+    orchestrator.review_decide(con, res.run_id, risk, "accept", "Pavel", NOW)
+    assert orchestrator.import_reviewed(con, res.run_id, local_target(store), NOW)["decisions"] == 1
+
+
+def test_auto_import_blocked_for_a_person_leaves_the_run_done_to_import_later(generated):
+    """A table file not read: the run is done, the import waits for the person's decision."""
+    import json
+    saved = json.loads(FIXTURE.read_text())
+    saved.pop("tenancies.csv")
+    store = Store()
+    store.load_ours(build_ours(build())[0])
+    con = db.connect(":memory:")
+    res = orchestrator.run_folder(con, generated / "format1" / "handover_A", NOW,
+                                  lambda name, h, s: saved.get(name), target=local_target(store))
+    assert res.status == "done" and res.handover["status"] == "blocked"
+    assert "tenancies.csv was not read" in res.handover["detail"]
+    orchestrator.review_decide(con, res.run_id, case_of(con, res.run_id, "table_not_read"), "accept", "Pavel", NOW)
+    assert orchestrator.import_run(con, res.run_id, local_target(store), NOW)["status"] == "sent"
+
+
+def test_auto_import_that_fails_is_tried_again_by_import(generated):
+    """The target answers lookups of our data but refuses the import once: recorded, the run done."""
+    from letmiga.handover import Target
+    store, down = Store(), {"on": True}
+    store.load_ours(build_ours(build())[0])
+
+    def send(method, path, body):
+        if down["on"] and method == "POST" and path != "/ours/lookup":
+            return 503, {"error": "busy"}
+        return store.handle(method, path, body)
+
+    con = db.connect(":memory:")
+    res = orchestrator.run_folder(con, generated / "format1" / "handover_A", NOW, normalize.fixture_mapper(FIXTURE),
+                                  target=Target("t", send))
+    assert res.status == "done" and res.handover["status"] == "failed" and "503" in res.handover["detail"]
+    down["on"] = False
+    assert orchestrator.import_run(con, res.run_id, Target("t", send), NOW)["status"] == "sent"

@@ -60,8 +60,8 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--target", default=None,
                        help=f"target sandbox URL (default $LETMIGA_TARGET or http://127.0.0.1:{DEFAULT_PORT})")
         p.add_argument("--db", type=Path, default=DEFAULT_DB)
-        p.add_argument("--import", dest="import_mode", choices=["manual", "auto"], default="manual",
-                       help="manual (default): the run waits at staging for Import; auto: import at the end of the run")
+        p.add_argument("--import", dest="import_mode", choices=["manual", "auto"], default="auto",
+                       help="auto (default): import at the end of the run; manual: the run waits at staging for Import")
         p.add_argument("--field-map", type=Path,
                        help="saved Mapper responses (JSON); stand-in until the Mapper exists")
     e.add_argument("--field-map", type=Path,
@@ -288,6 +288,8 @@ def report(res: orchestrator.RunResult) -> int:
         h = res.handover
         print(f"handover to {h['target']}: {h['status']}, {h['records_sent']} records, "
               f"{h['tasks_sent']} review tasks")
+        if h["status"] != "sent":  # the run is done; Import on the run screen tries again
+            print(f"  {h['detail']}")
     # The result goes last, where it is seen. Exit code 1 when the run did not finish.
     print()
     if res.status in ("stopped", "reverted"):
