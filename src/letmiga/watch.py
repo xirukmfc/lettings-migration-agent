@@ -34,11 +34,14 @@ def folder_fingerprint(folder: Path) -> str:
 
 
 def known_fingerprints(con: sqlite3.Connection) -> set[str]:
-    """Fingerprints of every folder already taken in, from raw_files."""
-    by_run: dict[str, list[tuple[str, str]]] = {}
+    """Fingerprints of every folder already taken in, from raw_files. A file with several tables
+    (workbook sheets, JSON record lists) is stored once per table as "<file> [<part>]" with the
+    file's own sha256: it counts once, under the file's name."""
+    by_run: dict[str, set[tuple[str, str]]] = {}
     for run_id, name, sha in con.execute("SELECT run_id, name, sha256 FROM raw_files"):
-        by_run.setdefault(run_id, []).append((name, sha))
-    return {fingerprint(v) for v in by_run.values()}
+        base = intake.PART.sub("", name)
+        by_run.setdefault(run_id, set()).add((base, sha))
+    return {fingerprint(list(v)) for v in by_run.values()}
 
 
 def snapshot(folder: Path) -> tuple:

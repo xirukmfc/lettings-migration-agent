@@ -139,6 +139,15 @@ CREATE TABLE IF NOT EXISTS parse_problems (
 -- SPEC §6 assembly (added 2026-11-29): a source row whose fields went into a record made from a
 -- row of another file (one landlord over two files). Phase 2 writes it; the conservation check
 -- counts the row with that record.
+-- SPEC §6 (added 2026-11-29): another identifier of a record in the export (a system number
+-- beside the agency's reference). A reference by it is re-pointed to the record's id.
+CREATE TABLE IF NOT EXISTS id_aliases (
+    run_id       TEXT NOT NULL,
+    table_name   TEXT NOT NULL,
+    alias        TEXT NOT NULL,
+    record_id    TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS assembled (
     run_id       TEXT NOT NULL,
     file_id      TEXT NOT NULL,

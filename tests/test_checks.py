@@ -736,3 +736,31 @@ def test_deposit_mismatch_end_to_end_flags_both_records_changes_nothing(tmp_path
     assert (t["deposit_amount"], t["review_status"]) == (150000, "flagged")   # amount not changed
     assert "SPEC §7 Money" in t["review_reason"] and "recommendation: deposit held is 145000p" in t["review_reason"]
     assert con.execute("SELECT review_status FROM stg_deposits").fetchone()[0] == "flagged"
+
+
+import pytest as _pt
+
+
+@_pt.mark.parametrize("kind,deposit", [
+    ("Deposit B/F", True), ("deposit_received", True), ("DEP_BF", True), ("DEP received", True),
+    ("depositTransferToScheme", True), ("depositRefund", True), ("DepositReturned", True),
+    ("Rent Receipt", False), ("landlordPayment", False), ("managementFee", False), ("Dependants", False)])
+def test_deposit_entries_are_known_in_any_spelling(kind, deposit):
+    """Eval 2026-11-29 (Reapit as JSON): 'depositTransferToScheme' was counted as landlord money."""
+    from letmiga.checks import is_deposit_entry
+    assert is_deposit_entry({"entry_type": kind}) is deposit
+
+
+def test_unprotected_deposit_counts_only_while_it_is_held():
+    """SPEC §7 Deposit protection (decided 2026-11-29): an ended tenancy with no deposit money
+    left in the ledger is not flagged; a current one, or an ended one still holding it, is."""
+    from letmiga.checks import unprotected_deposits
+    deps = [{"id": d, "tenancy_id": t, "amount": 100000, "scheme": "", "registration_no": ""}
+            for d, t in (("D1", "T1"), ("D2", "T2"), ("D3", "T3"), ("D4", "T9"))]
+    tens = [{"id": "T1", "status": "current"}, {"id": "T2", "status": "ended"}, {"id": "T3", "status": "ended"}]
+    led = [{"tenancy_id": "T3", "amount": 100000, "entry_type": "Deposit B/F"},
+           {"tenancy_id": "T2", "amount": 100000, "entry_type": "Deposit Received"},
+           {"tenancy_id": "T2", "amount": -100000, "entry_type": "Deposit Returned"}]
+    flagged = sorted(f.records[0] for f in unprotected_deposits(deps, tens, led))
+    assert flagged == ["deposits:D1", "deposits:D3", "deposits:D4"]  # D2: ended and returned
+    assert len(unprotected_deposits(deps)) == 4  # without tenancies nothing is ruled out

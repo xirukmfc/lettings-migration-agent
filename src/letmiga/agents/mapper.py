@@ -52,6 +52,7 @@ TOOLS = [
 
 def render_prompt(steps: int) -> str:
     lines = [f"- {t}.{f} ({ty})" for t, fields in schema.TABLES.items() for f, ty in fields.items()]
+    lines += [f"- {t}.{schema.ALT_ID} (ref: a second identifier of the record, see the notes)" for t in schema.ALIAS_TABLES]
     transforms = [f"- `{k}`: {TRANSFORM_HELP[k]}" for k in TRANSFORMS]
     return (llm.prompt("mapper")
             .replace("{{SCHEMA}}", "\n".join(lines))

@@ -216,3 +216,15 @@ def test_fields_added_by_id_to_another_files_records_pass():
     dep[2]["mappings"] = [x for x in dep[2]["mappings"] if x["target"] != "tenancies.id"]
     reason = cross_file_problems(answers(dep, ten), rows_of([dep, ten]))["dep.csv"][0]["reason"]
     assert "tenancies.id as well" in reason
+
+
+def test_a_column_of_two_kinds_of_ref_mapped_to_one_field_is_told_to_use_both():
+    led = ("led.csv", [{"id": "E1", "to": "T-1"}, {"id": "E2", "to": "L-1"}, {"id": "E3", "to": "L-2"}],
+           {"file_kind": "ledger", "mappings": [m("id", "ledger.id"), m("to", "ledger.tenancy_id")]})
+    ten = ("ten.csv", [{"id": "T-1", "s": "x"}], {"file_kind": "tenancies", "mappings": [
+        m("id", "tenancies.id"), m("s", "tenancies.status")]})
+    files = [LL_FILE, ten, led]
+    got = [x for x in cross_file_problems(answers(*files), rows_of(files))["led.csv"] if not x.get("advice")]
+    assert "both ledger.tenancy_id and ledger.landlord_id" in got[0]["reason"]
+    led[2]["mappings"].append(m("to", "ledger.landlord_id"))
+    assert not [x for x in cross_file_problems(answers(*files), rows_of(files)).get("led.csv", []) if not x.get("advice")]

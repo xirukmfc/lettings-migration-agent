@@ -305,6 +305,9 @@ def test_an_amount_in_a_rejected_column_is_reported_on_every_row(tmp_path):
     ("Flat 15, Felix Court, 23A", "Flat 15", "Felix Court, 23A"),
     ("Apartment 2003, The Robinson Building", "Apartment 2003", "The Robinson Building"),
     ("Flat 2A", "Flat 2A", None),
+    ("2003, The Robinson Building", "2003", "The Robinson Building"),   # a bare number before a name
+    ("7A, Coopers Court", "7A", "Coopers Court"),
+    ("Felix Court, 23A", None, "Felix Court, 23A"),                     # a name, then its street number
     ("Raphael Court", None, "Raphael Court"),
     ("53", None, "53"),
 ])
@@ -318,3 +321,85 @@ def test_a_unit_column_is_never_overwritten():
     rec = {"building_no": "Flat 9, Court", "unit": "Flat 2"}
     normalize.derive("properties", rec)
     assert rec == {"building_no": "Flat 9, Court", "unit": "Flat 2"}
+
+
+def test_a_column_naming_a_tenancy_or_a_landlord_fills_each_field_where_it_points(tmp_path):
+    """A ledger "Posted to" column with tenancy refs and landlord refs mixed."""
+    files = {"ll.csv": "ref,name\nL-1,Ann Lee\n", "ten.csv": "id,start\nT-1,2026-01-01\n",
+             "led.csv": "id,date,to,amt\nE1,2026-05-01,T-1,900.00\nE2,2026-05-02,L-1,-800.00\n"}
+    ans = {"ll.csv": {"file_kind": "landlords", "mappings": [m("ref", "landlords.id"), m("name", "landlords.full_name")]},
+           "ten.csv": TERMS_ANS | {"mappings": [m("id", "tenancies.id"), m("start", "tenancies.start_date", "date_iso")]},
+           "led.csv": {"file_kind": "ledger", "mappings": [
+               m("id", "ledger.id"), m("date", "ledger.entry_date", "date_iso"),
+               m("amt", "ledger.amount", "pounds_to_pence"),
+               m("to", "ledger.tenancy_id"), m("to", "ledger.landlord_id")]}}
+    con, res = run_files(tmp_path, files, ans)
+    assert [tuple(r) for r in rows(con, "ledger", "id", "tenancy_id", "landlord_id")] == [
+        ("E1", "T-1", None), ("E2", None, "L-1")]
+    assert not [p for p in res.problems if "rejected" in p.error]
+
+
+# --- two identifiers of one record (SPEC §6 alt_id) -------------------------------------
+
+LL_TWO = "LandlordID,LandlordRef,Name\n1623328,L-1,Ann Lee\n6891364,L-2,Bob Ray\n"
+LL_TWO_ANS = {"file_kind": "landlords", "mappings": [m("LandlordRef", "landlords.id"), m("LandlordID", "landlords.alt_id"),
+                                                     m("Name", "landlords.full_name")]}
+
+
+def test_a_reference_by_the_other_identifier_is_repointed(tmp_path):
+    files = {"ll.csv": LL_TWO, "pr.csv": "id,owner\nP-1,1623328\nP-2,L-2\nP-3,9999999\nP-4,6891364\nP-5,L-1\n"}
+    ans = {"ll.csv": LL_TWO_ANS, "pr.csv": {"file_kind": "properties", "mappings": [
+        m("id", "properties.id"), m("owner", "properties.landlord_id")]}}
+    con, res = run_files(tmp_path, files, ans)
+    assert [tuple(r) for r in rows(con, "properties", "id", "landlord_id")] == [
+        ("P-1", "L-1"), ("P-2", "L-2"), ("P-3", "9999999"),     # an unknown number is left as written
+        ("P-4", "L-2"), ("P-5", "L-1")]
+    assert not [p for p in res.problems if "rejected" in p.error]  # both names count as ids of landlords
+    assert con.execute("SELECT COUNT(*) FROM norm_landlords").fetchone()[0] == 2  # alt_id made no column, no record
+
+
+def test_a_file_keyed_by_the_other_identifier_joins_the_same_record(tmp_path):
+    """The bank file knows the landlord only by the system number; it is listed first on purpose."""
+    files = {"a_bank.csv": "LandlordID,Bank\n1623328,11-22-33 12345678\n6891364,44-55-66 87654321\n",
+             "b_ll.csv": LL_TWO}
+    ans = {"b_ll.csv": LL_TWO_ANS, "a_bank.csv": {"file_kind": "landlords", "mappings": [
+        m("LandlordID", "landlords.id"), m("Bank", "landlords.bank_key")]}}
+    con, _ = run_files(tmp_path, files, ans)
+    assert [tuple(r) for r in rows(con, "landlords", "id", "full_name", "bank_key")] == [
+        ("L-1", "Ann Lee", "11-22-33 12345678"), ("L-2", "Bob Ray", "44-55-66 87654321")]
+
+
+def test_alt_id_exists_only_where_a_record_can_be_pointed_at():
+    assert schema.field_type("landlords.alt_id") == "ref" and schema.field_type("tenancies.alt_id") == "ref"
+    assert schema.field_type("ledger.alt_id") is None and schema.field_type("deposits.alt_id") is None
+    assert "landlords.alt_id" in mapper_role.render_prompt(6)
+
+
+def two_ids_mapper(saved: dict):
+    """Format 1's mappings, with the system-number column of each record as its other identifier
+    and the links that use the number mapped to the reference fields."""
+    extra = {"Landlord ID": {"landlords": "landlords.alt_id", "properties": "properties.landlord_id",
+                             "balances": "client_balances.client_id"},
+             "Property ID": {"properties": "properties.alt_id", "tenancies": "tenancies.property_id"},
+             "Tenancy ID": {"tenancies": "tenancies.alt_id", "deposits": "deposits.tenancy_id"}}
+
+    def answer(name, headers, sample):
+        a = saved[name]
+        ms = [x for x in a["mappings"] if x["source_field"] in headers]
+        kind = "balances" if name == "client_balances.csv" else a["file_kind"]
+        ms += [m(h, extra[h][kind]) for h in headers if h in extra and kind in extra[h]]
+        return {"file_kind": a["file_kind"], "mappings": ms, "split_by": None}
+    return answer
+
+
+def test_format1_with_two_identifiers_parses_into_the_same_records(tmp_path_factory):
+    out = tmp_path_factory.mktemp("two")
+    for f in ("format1", "format1_two_ids"):
+        assert generate(["--format", f, "--out", str(out)]) == 0
+    saved = json.loads(FIXTURE.read_text())
+    plain = load_run(out / "format1" / "handover_A", normalize.fixture_mapper(FIXTURE))
+    two = load_run(out / "format1_two_ids" / "handover_A", two_ids_mapper(saved))
+    a, b = norm_state(plain, "r"), norm_state(two, "r")
+    for t in schema.TABLES:
+        assert a[t] == b[t], t
+    assert two.execute("SELECT COUNT(*) FROM id_aliases").fetchone()[0] == 60 + 120 + 110

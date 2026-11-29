@@ -154,7 +154,7 @@ def test_history_row_is_appended(tmp_path):
     evaluate.append_history(rep, path)
     rows = list(csv.reader(open(path)))
     assert rows[0] == evaluate.HISTORY_COLUMNS and len(rows) == 3
-    assert rows[1][1:] == ["format1", "0", "0", "0", "0/9", "0.0000", "ok", "0", "0/0", "0"]
+    assert rows[1][1:] == ["format1", "0", "0", "0", "0/9", "0.0000", "ok", "0", "0/0", "0", "0"]
 
 
 def test_documents_match_by_file_name_in_any_folder():
@@ -183,3 +183,15 @@ def test_a_deposit_without_its_own_id_is_known_by_its_tenancy():
     assert not judge(flag, con, "run-0001", case_outcomes(con, "run-0001")).found
     aliases = {"deposits": evaluate.deposit_aliases(con, "run-0001", {"T-9": "D-4"})}
     assert judge(flag, con, "run-0001", case_outcomes(con, "run-0001", aliases)).found
+
+
+def test_extra_flags_are_flagged_cases_on_records_nothing_was_planted_in():
+    con = fake_run([("C1", "flagged", ["landlords:L-1"], []),           # planted: not extra
+                    ("C2", "flagged", ["deposits:D-9"], []),            # nothing planted there: extra
+                    ("C3", "applied", ["tenants:TN-9"], [("merge", "applied")]),  # not a flag
+                    ("C4", "flagged", ["landlords:L-5", "properties:P-2"], [])])  # one record planted
+    answers = {"planted": [{"records": ["landlords:L-1", "ledger:*"]}, {"records": ["x:1"], "repointed": ["properties:P-2"]}],
+               "ours": {"expected": []}}
+    got = evaluate.extra_flags(con, "run-0001", case_outcomes(con, "run-0001"), answers)
+    assert got == ["C2 test: deposits:D-9"]
+    assert evaluate.HISTORY_COLUMNS[-1] == "extra_flags"

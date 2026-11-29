@@ -78,6 +78,10 @@ SQLite. Every table has `run_id`. All money is stored in pence as integers.
 - `raw_docs`: `file_id`, `text`
 
 One generic row table, not one table per file. The format is unknown in advance.
+Tables are read from delimited text (CSV, TSV, ...), Excel workbooks (.xlsx: every sheet a table,
+date cells as ISO dates, numbers as their digits) and JSON (a list of records, or lists under the
+keys of an API page; nested objects become columns joined by "_"). A file with several tables is
+stored as one raw file per table, named "<file> [<part>]". Added 2026-11-29; standard library only.
 
 ### Mapping
 
@@ -198,6 +202,13 @@ ids are another table's ids is sent back (it holds more fields of those records)
 column whose mapping was rejected is reported on every row that held it. A flat written inside
 the building cell ("Flat 29, Raphael Court") is moved to `unit` when the file has no unit column
 (this is `split_address`). `epc_issued_to_expiry`: the day an EPC was made, plus ten years.
+A bare number before a named building ("2003, The Robinson Building") is the flat. A column that
+names a record of one of two tables (a ledger line posted to a tenancy or a landlord) may be
+mapped to both reference fields; each value is kept in the field whose table holds it.
+A record may have a second identifier in the export (a system number beside the agency's
+reference): a mapping to `<table>.alt_id` (landlords, properties, tenants, tenancies) makes it
+another name of the record, kept in `id_aliases`, not a field. A reference by either name finds
+the record; a file that names records by the other identifier is assembled into the same records.
 
 Code checks: target exists in schema, required fields are covered, trial load passes.
 Across files (added 2026-11-29): a reference column must point at records another file holds
@@ -293,7 +304,7 @@ A full run revert belongs to code: it fires when the conservation check fails.
 | Too many doubts | share of flagged cases above a threshold | stop and report |
 | Client balance | a landlord's client ledger balance is below zero | flag as top risk (one client's money used for another) |
 | Three-way | bank, cashbook and the total of client ledgers do not agree | bank vs cashbook: stop (Reconciliation); a client ledger that disagrees: flag that client with both figures |
-| Deposit protection | an agent-held or listed deposit has no scheme registration | flag as top risk |
+| Deposit protection | an agent-held or listed deposit has no scheme registration, while it is still held: its tenancy is not ended, or the ledger still holds deposit money for it (2026-11-29) | flag as top risk |
 
 Text can make the agent more careful. Text alone can never make it bolder.
 
@@ -495,6 +506,8 @@ Notes and emails that affect decisions:
 Compares a finished run with the answer file and prints one line:
 planted errors found, missed, false merges, facts extracted, cost of the run, model per role.
 
+It also counts extra flags (added 2026-11-29): flagged cases about records nothing was planted
+in. Each sends a person to a record that was fine; the found / missed count alone does not show it.
 Three checks: Reader facts against expected facts; case outcomes against expected
 outcomes; a run with notes against a run without notes (only the listed decisions may
 change).

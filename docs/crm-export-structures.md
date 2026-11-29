@@ -106,9 +106,16 @@ of every format is read back by hand in `tests/test_crm_formats.py`, so we know 
 The planted errors each format cannot carry are listed in its `[not_representable]` table, and
 the evaluation skips them. Today that is #12 in all four.
 
-Simplifications, to make harder later:
+More test formats built on these (2026-11-29):
 
-- Every ID is the generator's ref. Real systems use opaque IDs (`OXF190060`, hashids), sometimes
-  next to an agency reference, so the key column has to be picked.
-- No JSON or XLSX files. Intake reads tables from CSV/TSV only (decision 2026-11-29).
-- No titles (Mr / Ms). Monthly rent only. One landlord per property.
+| Format | What it adds |
+|---|---|
+| `format1_reshaped`, `format2_reshaped`, `crm_street_reshaped`, `crm_reapit_reshaped` | the same records re-cut into other files: split by columns or rows, joined by key, columns shuffled |
+| `format1_xlsx` | format 1 as one Excel workbook, a sheet per table, typed date and number cells |
+| `crm_street_xlsx` | each table its own Excel file |
+| `crm_reapit_json` | Reapit as the API returns it: JSON pages, nested objects, typed values |
+| `crm_alto` | laid out like an Alto API export (JSON, `items` pages): every id a system number, owners as a link file, a person nested in its contact. **From a third-party mirror of Alto's OpenAPI files, not a primary source** |
+| `format1_two_ids` | two identifiers per record (system number and agency reference), files pointing by one or the other |
+
+Still not covered: Jupix, Vebra, Acquaint, AgentPro (no public field lists); old binary .xls;
+4-weekly rent; shared ownership; a real Alto export to check `crm_alto` against.

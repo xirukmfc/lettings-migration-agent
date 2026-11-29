@@ -365,13 +365,18 @@ _UNIT_FIRST = re.compile(r"^\s*((?:flat|apartment|apt|unit|room|studio|suite|mai
                          re.I)
 
 
+# "2003, The Robinson Building": a bare number before a named building is the flat in it. A name
+# before a number ("Felix Court, 23A") is a building and its street number: left as it is.
+_NUMBER_THEN_NAME = re.compile(r"^\s*(\d+[A-Za-z]?)\s*,\s*([A-Za-z].*)$")
+
+
 def derive(table: str, rec: dict) -> None:
     """Fields computed from other fields of the same record."""
     # SPEC §4 rent_monthly; SPEC §11 #6 weekly rent x 52 / 12
     # SPEC §6 split_address: a flat written inside the building cell ("Flat 29, Raphael Court",
     # "Flat 3, 7") when the file has no unit column: the leading unit goes to `unit`
     if table == "properties" and not rec.get("unit") and rec.get("building_no"):
-        m = _UNIT_FIRST.match(rec["building_no"])
+        m = _UNIT_FIRST.match(rec["building_no"]) or _NUMBER_THEN_NAME.match(rec["building_no"])
         if m:
             rec["unit"], rec["building_no"] = m.group(1).strip(), (m.group(2) or "").strip() or None
     if table == "tenancies" and rec.get("rent_monthly") is None:
@@ -461,12 +466,11 @@ def normalise_file(con: sqlite3.Connection, run_id: str, file_id: str, headers: 
         for table, ms in by_table.items():
             if table not in tables:
                 continue
-            types = schema.TABLES[table]
             rec: dict = {}
             row_problems: list[Problem] = []
             for m in ms:
                 try:
-                    v = read_value(data, spec[id(m)], types[m.target_field])
+                    v = read_value(data, spec[id(m)], schema.field_type(f"{table}.{m.target_field}"))
                 except ValueError as e:
                     v = None
                     row_problems.append(Problem(file_id, row_no, m.source_field, raw_text(data, spec[id(m)]), str(e)))
@@ -479,8 +483,12 @@ def normalise_file(con: sqlite3.Connection, run_id: str, file_id: str, headers: 
                     rec[m.target_field] = v
             if home is not None and table not in home and _empty_beside(table, rec):
                 continue  # e.g. a tenancy with no deposit: no empty deposit record
+            alias = rec.pop(schema.ALT_ID, None)
             derive(table, rec)
             wanted = rec.get("id")
+            known = _by_alias(con, run_id, table, wanted) if wanted else None
+            if known is not None:  # this file names the record by its other identifier
+                wanted = rec["id"] = known
             other = _from_other_file(con, run_id, table, wanted, file_id) if wanted else None
             if other is not None:
                 conflicts = _conflicts(table, other, rec)
@@ -506,8 +514,37 @@ def normalise_file(con: sqlite3.Connection, run_id: str, file_id: str, headers: 
             problems += row_problems
             rec["id"] = unique_id(con, run_id, table, wanted or f"{file_id}:{row_no}", file_id, row_no, problems)
             insert(con, run_id, table, rec, file_id, row_no)
+            if alias and alias != rec["id"]:
+                con.execute("INSERT INTO id_aliases (run_id, table_name, alias, record_id) VALUES (?, ?, ?, ?)",
+                            (run_id, table, alias, rec["id"]))
             counts[table] += 1
     return dict(counts), problems
+
+
+def _by_alias(con, run_id: str, table: str, name: str) -> str | None:
+    """The id of the record this name is another identifier of, when exactly one record has it."""
+    if table not in schema.ALIAS_TABLES:
+        return None
+    rows = con.execute("SELECT DISTINCT record_id FROM id_aliases WHERE run_id = ? AND table_name = ? AND alias = ?",
+                       (run_id, table, name)).fetchall()
+    return rows[0][0] if len(rows) == 1 else None
+
+
+def _repoint_aliases(con, run_id: str) -> None:
+    """A reference written with a record's other identifier is re-pointed to the record's id.
+    Only where the value is not itself an id of that table, and the alias names one record."""
+    for (table, field), to in schema.REFERENCES.items():
+        if to not in schema.ALIAS_TABLES:
+            continue
+        con.execute(
+            f"""UPDATE norm_{table} SET {field} = (
+                    SELECT MIN(a.record_id) FROM id_aliases a WHERE a.run_id = norm_{table}.run_id
+                    AND a.table_name = ? AND a.alias = norm_{table}.{field})
+                WHERE run_id = ? AND {field} IS NOT NULL
+                AND {field} NOT IN (SELECT id FROM norm_{to} WHERE run_id = ?)
+                AND (SELECT COUNT(DISTINCT a.record_id) FROM id_aliases a WHERE a.run_id = norm_{table}.run_id
+                     AND a.table_name = ? AND a.alias = norm_{table}.{field}) = 1""",
+            (to, run_id, run_id, to))
 
 
 def _empty_beside(table: str, rec: dict) -> bool:
@@ -616,7 +653,7 @@ def cross_file_problems(answers: list[tuple], rows_of: Callable[[str], list[dict
         for t in home_tables(r):
             owner[t].append(name)
             for m in r["mappings"]:
-                if m.get("target") == f"{t}.id":
+                if m.get("target") in (f"{t}.id", f"{t}.{schema.ALT_ID}"):  # either name of the record
                     ids[t] |= set(_column(rows_of(fid), m))
     has_bank = any(m.get("target", "").startswith("balances.") for _, _, r in live for m in r["mappings"])
 
@@ -752,6 +789,26 @@ def cross_file_problems(answers: list[tuple], rows_of: Callable[[str], list[dict
             hit = sum(1 for v in values if v in ids[to])
             if hit / len(values) >= REF_MIN_MATCH:
                 continue
+            # one column that names a record of one of two tables (a ledger line posted to a tenancy
+            # or to a landlord): fine when it is mapped to both reference fields; code then keeps
+            # each value only in the field whose table holds it (write: _clear_shared_refs)
+            shared = None
+            for (t2, f2), to2 in schema.REFERENCES.items():
+                if t2 != table or f2 == field or not ids.get(to2):
+                    continue
+                hit2 = sum(1 for v in values if v not in ids[to] and v in ids[to2])
+                if (hit + hit2) / len(values) >= REF_MIN_MATCH:
+                    shared = (f2, to2, hit2)
+                    break
+            if shared:
+                f2, to2, hit2 = shared
+                if any(x.get("target") == f"{table}.{f2}" and sources(x) == sources(m) for x in r["mappings"]):
+                    continue
+                out[fid].append({"source_field": label(m), "target": m["target"], "reason":
+                                 f"{hit} of {len(values)} values are ids of {to} and {hit2} are ids of {to2}: this "
+                                 f"column names one or the other. Map it to both {table}.{field} and {table}.{f2}; "
+                                 "code keeps each value in the field whose table holds it"})
+                continue
             miss = next(v for v in values if v not in ids[to])
             reason = (f"only {hit} of {len(values)} values are ids of {to} held in "
                       f"{', '.join(owner[to])} (e.g. {miss!r} is not): this column points at something else")
@@ -847,6 +904,9 @@ def write(con: sqlite3.Connection, run_id: str, answers: list[tuple]) -> ParseRe
             con.execute("UPDATE field_map SET status = 'rejected' WHERE run_id = ? AND file_id = ?", (run_id, file_id))
             continue
         ready.append((file_id, headers, response, mappings, split))
+    # a file that gives a record both of its identifiers goes first: the files that name the record
+    # by the other one then find it (normalise_file: _by_alias)
+    ready.sort(key=lambda x: not any(m.target_field == schema.ALT_ID for m in x[3]))
     problems += lost_amounts(con, run_id, ready, answers)
     later: list[tuple] = []
     covered: dict[str, dict[str, set[str]]] = {}
@@ -881,8 +941,29 @@ def write(con: sqlite3.Connection, run_id: str, answers: list[tuple]) -> ParseRe
             ms = [m for m in mappings if m.target_table in adds]
             _, p = normalise_file(con, run_id, file_id, headers, ms, None, home, enrich=adds)
             problems += p
+    _repoint_aliases(con, run_id)
+    for file_id, _, _, mappings, _ in ready:
+        _clear_shared_refs(con, run_id, file_id, mappings)
     save_problems(con, run_id, problems)
     return ParseResult(dict(counts), problems)
+
+
+def _clear_shared_refs(con, run_id: str, file_id: str, mappings: list[Mapping]) -> None:
+    """A column mapped to two reference fields of one table (it names a tenancy or a landlord):
+    each value stays only in the field whose table holds that id (cross_file_problems let the
+    pair through on that condition). The value itself is kept in the raw row."""
+    by_source: dict[tuple, list[Mapping]] = defaultdict(list)
+    for m in mappings:
+        if (m.target_table, m.target_field) in schema.REFERENCES:
+            by_source[(m.target_table, m.sources or (m.source_field,))].append(m)
+    for (table, _), ms in by_source.items():
+        if len(ms) < 2:
+            continue
+        for m in ms:
+            to = schema.REFERENCES[(table, m.target_field)]
+            con.execute(f"UPDATE norm_{table} SET {m.target_field} = NULL WHERE run_id = ? AND source_file = ? "
+                        f"AND {m.target_field} IS NOT NULL AND {m.target_field} NOT IN "
+                        f"(SELECT id FROM norm_{to} WHERE run_id = ?)", (run_id, file_id, run_id))
 
 
 def lost_amounts(con, run_id: str, ready: list[tuple], answers: list[tuple]) -> list[Problem]:

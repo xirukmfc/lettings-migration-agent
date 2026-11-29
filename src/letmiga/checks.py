@@ -291,8 +291,10 @@ def joint_tenants(tenants: list[dict]) -> list[Finding]:
 
 def is_deposit_entry(e: dict) -> bool:
     """A ledger entry about a deposit: a word of its type says so, in any export
-    ('Deposit B/F', 'deposit_received', 'DEP received', 'DEP_BF' ...)."""
-    words = re.split(r"[^a-z]+", (e.get("entry_type") or "").lower())
+    ('Deposit B/F', 'deposit_received', 'DEP received', 'DEP_BF', 'depositTransferToScheme' ...).
+    Words written together in camel case are split first."""
+    text = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", e.get("entry_type") or "")
+    words = re.split(r"[^a-z]+", text.lower())
     return any(w in ("dep", "deposit", "deposits") for w in words)
 
 
@@ -392,11 +394,23 @@ def client_money(ledger: list[dict], report: list[dict], as_of: str | None) -> l
     return out
 
 
-def unprotected_deposits(deposits: list[dict]) -> list[Finding]:
+def unprotected_deposits(deposits: list[dict], tenancies: list[dict] | None = None,
+                         ledger: list[dict] | None = None) -> list[Finding]:
     """SPEC §7 Deposit protection, §11 #15: a deposit with no scheme registration is not shown
-    to be protected; the landlord can owe the tenant up to three times the deposit."""
+    to be protected; the landlord can owe the tenant up to three times the deposit.
+    Only a deposit still held counts (decided 2026-11-29): its tenancy is not ended, or the ledger
+    still holds deposit money for it. An ended tenancy with no deposit money left in the ledger
+    had its deposit returned (or never took one): nothing to protect."""
+    status = {t["id"]: t.get("status") for t in (tenancies or [])}
+    held: dict[str, int] = {}
+    for e in ledger or []:
+        if e.get("tenancy_id") and e.get("amount") is not None and is_deposit_entry(e):
+            held[e["tenancy_id"]] = held.get(e["tenancy_id"], 0) + e["amount"]
     out = []
     for d in deposits:
+        t = d.get("tenancy_id")
+        if tenancies is not None and status.get(t) == "ended" and held.get(t, 0) <= 0:
+            continue
         if not (d.get("registration_no") or "").strip():
             out.append(Finding("unprotected_deposit", [f"deposits:{d['id']}"], [Evidence(
                 "row", f"deposits:{d['id']}", f"deposit {d.get('amount')}p, scheme {d.get('scheme') or 'none'}, "
@@ -602,7 +616,7 @@ def run(con, run_id: str, registry=None) -> list[Finding]:
             + expired_tenancies(tenancies, ledger, export_date(con, run_id), facts)
             + deposit_mismatches(tenancies, deposits, ledger, facts)
             + client_money(ledger, report, export_date(con, run_id))
-            + unprotected_deposits(deposits)
+            + unprotected_deposits(deposits, tenancies, ledger)
             + (company_findings(landlords, registry) + epc_findings(properties, registry, export_date(con, run_id))
                if registry is not None else [])
             + our_data.findings(landlords, tenants, properties, our_data.load_snapshot(con, run_id),

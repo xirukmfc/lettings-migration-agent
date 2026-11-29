@@ -101,7 +101,11 @@ def test_names_in_parts_join_back(out, fmt, first, last, company, ds):
             if company:
                 assert r[company] == ll.name
         else:
-            assert f"{r[first]} {r[last]}".strip() == " ".join(ll.name.split())
+            words = " ".join(ll.name.split())
+            if "," in words:  # "SMITH, Karen" is held as Karen / SMITH
+                a, _, b = words.partition(",")
+                words = f"{b.strip()} {a.strip()}"
+            assert f"{r[first]} {r[last]}".strip() == words
 
 
 def test_agentos_company_name_sits_in_surname(out, ds):
@@ -179,3 +183,13 @@ def test_layout_dependent_errors_follow_the_format_not_its_name(out):
     assert applies(by_error[5], "format1", "A", traits(load_format("format1")))
     assert applies(by_error[6], "format2", "A", traits(load_format("format2")))
     assert applies(by_error[16], "format2", "A", traits(load_format("format2")))
+
+
+def test_payprop_bank_is_six_and_eight_digits_however_the_portfolio_wrote_it(out, ds):
+    """Eval 2026-11-29: a bank written "81 49 55 84513624" was cut into "81" and "49"."""
+    rows = {r["id"]: r for r in read(out, "crm_arthur_payprop", "payprop/beneficiaries.csv")}
+    for ll in ds.landlords:
+        digits = "".join(c for c in ll.bank if c.isdigit())
+        r = rows[ll.ref]
+        assert r["bank_account_branch_code"] + r["bank_account_account_number"] == digits
+        assert len(r["bank_account_branch_code"]) == 6 and len(r["bank_account_account_number"]) == 8

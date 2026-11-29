@@ -107,7 +107,17 @@ def stg_table_sql() -> str:
     return "\n".join(out)
 
 
+# SPEC §6 (added 2026-11-29): a record may have a second identifier in the export (a system
+# number beside the agency's reference). It is not a field of the record: a mapping to
+# `<table>.alt_id` makes it another name of the record, kept in `id_aliases`, so a reference by
+# either name finds it.
+ALIAS_TABLES = ("landlords", "properties", "tenants", "tenancies")
+ALT_ID = "alt_id"
+
+
 def field_type(target: str) -> str | None:
     """'tenancies.rent_amount' -> 'pence'; None when the target is not in the schema."""
     table, _, field = target.partition(".")
+    if field == ALT_ID and table in ALIAS_TABLES:
+        return "ref"
     return TABLES.get(table, {}).get(field)

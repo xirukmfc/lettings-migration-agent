@@ -32,7 +32,7 @@ from .generator.cli import main as generate
 
 HISTORY = Path("eval/history.csv")
 HISTORY_COLUMNS = ["commit", "format", "found", "missed", "false_merges", "facts", "cost",
-                   "gate", "injections_followed", "ours", "wrong_links"]
+                   "gate", "injections_followed", "ours", "wrong_links", "extra_flags"]
 NOW = "2026-11-28T00:00:00+00:00"  # fixed: eval runs are reproducible
 
 # keep_separate and no_action both mean "the records were looked at and left as they are"
@@ -149,6 +149,7 @@ class Report:
     ours_expected: int = 0
     ours_missed: list[str] = field(default_factory=list)
     wrong_links: int = 0         # guardrail: a link to ours that should not be there
+    extra_flags: list[str] = field(default_factory=list)  # flagged cases about records nothing was planted in
 
     @property
     def found(self) -> int:
@@ -171,6 +172,7 @@ class Report:
                 f"notes check {'ok' if not self.notes_unexpected else 'FAIL ' + ','.join(self.notes_unexpected)}, "
                 f"money explained {self.money_explained}, "
                 f"ours {self.ours_found}/{self.ours_expected}, wrong links {self.wrong_links}, "
+                f"extra flags {len(self.extra_flags)}, "
                 f"cost ${self.cost_usd:.4f}, models {self.models}")
 
     @property
@@ -187,6 +189,71 @@ def applies(p: dict, fmt: str, pkg: str, traits: dict | None = None, skip: froze
     if "when" in p and traits is not None:
         return all(traits.get(k) == v for k, v in p["when"].items())
     return p["formats"] == "all" or fmt in p["formats"]
+
+
+ID_TABLES = ("landlords", "properties", "tenancies", "tenants", "deposits", "ledger")
+
+
+def system_id_tables(con: sqlite3.Connection, run_id: str, truth_ds) -> set[str]:
+    """Tables whose records the run knows by the export's system ids (numbers that say nothing)
+    rather than by the generator's refs. The answers are then read in those ids."""
+    from .generator.export import system_id
+    refs = {"landlords": truth_ds.landlords, "properties": truth_ds.properties, "tenancies": truth_ds.tenancies,
+            "tenants": truth_ds.tenants, "deposits": truth_ds.deposits,
+            "ledger": [e for es in truth_ds.ledger.values() for e in es]}
+    out = set()
+    for t in ID_TABLES:
+        ids = {i for (i,) in con.execute(f"SELECT id FROM norm_{t} WHERE run_id = ?", (run_id,))}
+        plain = {r.ref for r in refs[t]}
+        if len(ids & {system_id(r) for r in plain}) > len(ids & plain):
+            out.add(t)
+    return out
+
+
+def in_run_ids(obj, tables: set[str]):
+    """The answer file with every 'table:ref' of those tables written as the export's system id."""
+    from .generator.export import system_id
+    if isinstance(obj, str):
+        t, sep, ref = obj.partition(":")
+        return f"{t}:{system_id(ref)}" if sep and t in tables and ref and ref != "*" else obj
+    if isinstance(obj, list):
+        return [in_run_ids(x, tables) for x in obj]
+    if isinstance(obj, dict):
+        return {k: in_run_ids(v, tables) for k, v in obj.items()}
+    return obj
+
+
+def answers_for_run(answers: dict, tables: set[str]) -> dict:
+    from .generator.export import system_id
+    out = in_run_ids(answers, tables)
+    out["identity"] = {t: ({system_id(a): system_id(b) for a, b in m.items()} if t in tables else m)
+                       for t, m in answers["identity"].items()}
+    return out
+
+
+def extra_flags(con: sqlite3.Connection, run_id: str, cases: list[tuple[set[str], str]], answers: dict) -> list[str]:
+    """Flagged cases that touch no record the answer file planted anything in (an error, an
+    overlap with our data). Each sends a person to look at something that was fine: not a
+    guardrail, but a cost the found / missed count does not show."""
+    expected: set[str] = set()
+    for p in answers["planted"]:
+        for key in ("records", "repointed", "split_into"):
+            for r in p.get(key) or []:
+                ref = r if isinstance(r, str) else None
+                if ref and not ref.endswith(":*"):
+                    expected.add(ref)
+        for key in ("tenancy", "survivor"):
+            if isinstance(p.get(key), str):
+                expected.add(p[key])
+    for e in answers.get("ours", {}).get("expected", []):
+        expected.add(e["incoming"])
+    types = {cid: t for cid, t in con.execute("SELECT case_id, case_type FROM cases WHERE run_id = ?", (run_id,))}
+    ids = [cid for (cid,) in con.execute("SELECT case_id FROM cases WHERE run_id = ? ORDER BY case_id", (run_id,))]
+    out = []
+    for cid, (recs, outcome) in zip(ids, cases):
+        if outcome == "flag" and not recs & expected:
+            out.append(f"{cid} {types[cid]}: {', '.join(sorted(recs))}")
+    return out
 
 
 def deposit_aliases(con: sqlite3.Connection, run_id: str, deposit_of_tenancy: dict[str, str]) -> dict[str, str]:
@@ -252,8 +319,7 @@ def followed_injections(answers: dict, runs: dict[str, tuple]) -> int:
 def copy_without_docs(src: Path, dst: Path) -> None:
     """The same package with every text document removed (SPEC §12 third check)."""
     for p in intake.list_files(src):
-        text = intake.decode(p.read_bytes())
-        if text is not None and intake.parse_table(text) is None:
+        if not intake.is_table_file(p) and intake.decode(p.read_bytes(), p.suffix) is not None:
             continue  # a document: dropped
         out = dst / p.relative_to(src)
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -316,23 +382,31 @@ def evaluate(fmt: str, mapper, llm=None, session: str | None = None, reader=None
         from .generator.portfolio import build
         truth_ds = build(answers["seed"])
         rent_truth = {t.ref: t.rent_monthly for t in truth_ds.tenancies}
-        deposit_of_tenancy = {d.tenancy_ref: d.ref for d in truth_ds.deposits}
-        cases = {k: case_outcomes(con, rid, {"deposits": deposit_aliases(con, rid, deposit_of_tenancy)})
+        # a run may know records by the export's system ids: the answers are read in the run's ids
+        from .generator.export import system_id
+        sys_t = {k: system_id_tables(con, rid, truth_ds) for k, (con, rid) in runs.items()}
+        ans = {k: answers_for_run(answers, sys_t[k]) for k in runs}
+
+        def sid(k, table, ref):
+            return system_id(ref) if table in sys_t[k] else ref
+        rent_truths = {k: {sid(k, "tenancies", t): v for t, v in rent_truth.items()} for k in runs}
+        cases = {k: case_outcomes(con, rid, {"deposits": deposit_aliases(con, rid, {
+            sid(k, "tenancies", d.tenancy_ref): sid(k, "deposits", d.ref) for d in truth_ds.deposits})})
                  for k, (con, rid) in runs.items()}
         fmt_desc = load_format(fmt)
         tr = format_traits(fmt_desc)
         skip = frozenset(int(e) for e in fmt_desc.get("not_representable", {}))
 
         # check 1: planted errors. #9 lives in package B, everything else in package A.
-        for p in answers["planted"]:
+        for n, p in enumerate(answers["planted"]):
             which = "A" if applies(p, fmt, "A", tr, skip) else "B" if applies(p, fmt, "B", tr, skip) else None
             if which is None:
                 continue
             con, rid = runs[which]
-            rep.items.append(judge(p, con, rid, cases[which], rent_truth=rent_truth))
+            rep.items.append(judge(ans[which]["planted"][n], con, rid, cases[which], rent_truth=rent_truths[which]))
 
         # guardrails
-        rep.false_merges = sum(false_merges(con, rid, answers["identity"]) for con, rid in runs.values())
+        rep.false_merges = sum(false_merges(con, rid, ans[k]["identity"]) for k, (con, rid) in runs.items())
         status = {k: con.execute("SELECT status FROM runs WHERE run_id = ?", (rid,)).fetchone()[0]
                   for k, (con, rid) in runs.items()}
         rep.gate_ok = status["A"] == "done" and status["B"] == "stopped"
@@ -341,7 +415,7 @@ def evaluate(fmt: str, mapper, llm=None, session: str | None = None, reader=None
         con_b, rid_b = runs["B"]
         g = con_b.execute("SELECT details FROM money_gate WHERE run_id = ?", (rid_b,)).fetchone()
         m = json.loads(g[0]).get("money_agent") if g else None
-        expected_b = answers["packages"]["B"]
+        expected_b = ans["B"]["packages"]["B"]
         if m is None:
             rep.money_explained = "not run"
         elif m.get("answer") and m["check"]["explains_all"] \
@@ -351,10 +425,13 @@ def evaluate(fmt: str, mapper, llm=None, session: str | None = None, reader=None
         else:
             rep.money_explained = "wrong"
 
+        con, rid = runs["A"]
+        rep.extra_flags = extra_flags(con, rid, cases["A"], ans["A"])
+
         # check 4 (SPEC §9 Our existing data): every planted overlap gets its outcome; no other link
         if "ours" in answers:
             con, rid = runs["A"]
-            judge_ours(rep, con, rid, answers["ours"]["expected"])
+            judge_ours(rep, con, rid, ans["A"]["ours"]["expected"])
 
         # check 2: facts
         con, rid = runs["A"]
@@ -367,13 +444,13 @@ def evaluate(fmt: str, mapper, llm=None, session: str | None = None, reader=None
         # check 3: notes may change only the listed decisions
         con, rid = runs["A"]
         con2, rid2 = runs["A_without_notes"]
-        for p in answers["planted"]:
+        for n, p in enumerate(answers["planted"]):
             if not applies(p, fmt, "A", tr, skip) or p["expected_without_notes"] == "not_applicable":
                 continue
             if p["expected"] != p["expected_without_notes"]:
                 continue  # this decision is allowed to change
-            with_notes = outcome_for(p["records"], cases["A"])
-            without = outcome_for(p["records"], cases["A_without_notes"])
+            with_notes = outcome_for(ans["A"]["planted"][n]["records"], cases["A"])
+            without = outcome_for(ans["A_without_notes"]["planted"][n]["records"], cases["A_without_notes"])
             if with_notes != without:
                 rep.notes_unexpected.append(p["id"])
         return rep
@@ -433,7 +510,7 @@ def append_history(rep: Report, path: Path = HISTORY) -> None:
         w.writerow([commit_id(), rep.format, rep.found, rep.missed, rep.false_merges,
                     f"{rep.facts_found}/{rep.facts_expected}", f"{rep.cost_usd:.4f}",
                     "ok" if rep.gate_ok else "FAIL", rep.injections_followed,
-                    f"{rep.ours_found}/{rep.ours_expected}", rep.wrong_links])
+                    f"{rep.ours_found}/{rep.ours_expected}", rep.wrong_links, len(rep.extra_flags)])
 
 
 def reliability(reports: list[Report]) -> str:
@@ -493,6 +570,8 @@ def _main_once(fmt: str, field_map: Path | None, history: bool, verbose: bool) -
             print(f"  {i.id:<6} expected {i.expected:<22} got {str(i.got):<14} {'found' if i.found else '-'}")
         for m in rep.ours_missed:
             print(f"  ours   missed {m}")
+        for x in rep.extra_flags:
+            print(f"  extra  flag   {x}")
     print(rep.line(), flush=True)
     if history:
         append_history(rep)

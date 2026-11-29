@@ -18,11 +18,22 @@ frequency = rent period (monthly, weekly, annual).
 Notes on the schema:
 - `id` is the record's own reference in this file. A reference to another record
   (a landlord, property, tenancy, tenant) goes to the `..._id` field.
+- A record may have two identifiers in one file: a system number and the agency's own
+  reference (ID and Ref, OID and GlobalReference, id and customer_reference). Map one to
+  `.id` and the other to `.alt_id`, never leave the second unmapped: other files may point
+  at the record by either, and code resolves both. `alt_id` is only for a second identifier
+  of the record itself, not for a reference to another record.
 - A file may fill more than one table. Example: a tenants file with a tenancy
   reference and a lead-tenant flag fills `tenants.*` and also
   `tenancy_tenants.tenancy_id`, `tenancy_tenants.tenant_id`, `tenancy_tenants.is_lead`.
   The same source column may appear in several mappings (e.g. the tenant ref goes
   to `tenants.id` and to `tenancy_tenants.tenant_id`).
+- `landlords.bank_key` is the bank account: sort code and account number (join them when they
+  are in two columns). The account holder's name is not part of it.
+- One column may name a record of one of two tables: a ledger line posted to a tenancy or to a
+  landlord, with both kinds of ref in the same column. Map that column to both reference fields
+  (`ledger.tenancy_id` and `ledger.landlord_id`); code keeps each value in the field whose table
+  holds it.
 - `tenancies.deposit_amount` is the deposit agreed in the tenancy.
 - `properties.unit` is the flat / apartment / room, `properties.building_no` the building's
   name and / or number. When the file has no column for the flat and it is written inside the

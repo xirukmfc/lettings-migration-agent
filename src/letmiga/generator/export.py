@@ -13,7 +13,7 @@ import re
 import tomllib
 from pathlib import Path
 
-from . import reshape
+from . import reshape, writers
 from .model import Dataset
 from .reshape import Table
 
@@ -33,12 +33,16 @@ def load_format(name_or_path: str) -> dict:
         base = load_format(fmt["extends"])
         fmt = {**base, **{k: v for k, v in fmt.items() if k not in ("options", "files")},
                "options": {**base["options"], **fmt.get("options", {})},
-               "files": base["files"] + fmt.get("files", []),
+               # a file of the same name replaces the base's; a new name is added
+               "files": [next((f for f in fmt.get("files", []) if f["name"] == b["name"]), b) for b in base["files"]]
+                        + [f for f in fmt.get("files", []) if f["name"] not in {b["name"] for b in base["files"]}],
                "reshape": base.get("reshape", []) + fmt.get("reshape", []),
                "not_representable": {**base.get("not_representable", {}), **fmt.get("not_representable", {})}}
     opts = fmt["options"]
+    opts.setdefault("file_type", "csv")
     for key, allowed in {"money": {"pounds_2dp", "pounds_number"}, "rent_period": {"monthly", "weekly"},
-                         "people": {"separate", "contacts"}, "joint_tenants": {"cell", "rows"}}.items():
+                         "people": {"separate", "contacts"}, "joint_tenants": {"cell", "rows"},
+                         "file_type": {"csv", "xlsx", "json"}}.items():
         if opts[key] not in allowed:
             raise NotImplementedError(f"{fmt['name']}: {key} = {opts[key]!r} is not supported yet")
     return fmt
@@ -66,6 +70,25 @@ def _opaque(*parts: str) -> str:
     return hashlib.sha256("|".join(parts).encode()).hexdigest()[:6].upper()
 
 
+def system_id(ref: str) -> str:
+    """The id a system gives a record by itself: a number that says nothing (a database key).
+    Fixed for a ref, so every file of an export names the record the same way, and the evaluation
+    can tell which record of the portfolio it is."""
+    if not ref:
+        return ""
+    return str(1_000_000 + int(hashlib.sha256(f"sys|{ref}".encode()).hexdigest()[:12], 16) % 8_999_999)
+
+
+class _Sys:
+    """`sys.<field>` in a description: the system id of the record that field names."""
+
+    def __init__(self, view):
+        self.view = view
+
+    def __getattr__(self, name):
+        return system_id(getattr(self.view, name) or "")
+
+
 _MOBILE = re.compile(r"^(\+44|0044|0)\s*7")
 
 
@@ -78,6 +101,8 @@ class View:
     def __getattr__(self, name):
         if name in ("rec", "ds"):
             raise AttributeError(name)
+        if name == "sys":
+            return _Sys(self)
         derived = getattr(type(self), "d_" + name, None)
         if derived is not None:
             return derived(self)
@@ -88,7 +113,15 @@ class View:
         return getattr(self.rec, "kind", "person") == "company"
 
     def _parts(self) -> list[str]:
-        return [] if self._is_company() else self.rec.name.split()
+        """Name words in reading order. "SMITH, Karen" is surname first: a system with a forename
+        and a surname field holds it as Karen / SMITH."""
+        if self._is_company():
+            return []
+        name = self.rec.name
+        if "," in name:
+            last, _, first = name.partition(",")
+            name = f"{first} {last}"
+        return name.split()
 
     def d_forename(self):
         return " ".join(self._parts()[:-1])
@@ -189,12 +222,14 @@ class View:
     def d_scheme_held(self):  # scheme and who holds the money, or no protection at all
         return f"{self.rec.scheme}|{self.rec.held_by}" if self.rec.registration_no else "unprotected"
 
-    def d_sort_code(self):
-        return (self.rec.bank or "").split(" ")[0].replace("-", "")
+    def _bank_digits(self) -> str:
+        return "".join(c for c in (self.rec.bank or "") if c.isdigit())
+
+    def d_sort_code(self):  # however the export wrote it (20-45-77, 20 45 77): six digits, then eight
+        return self._bank_digits()[:6]
 
     def d_account_number(self):
-        parts = (self.rec.bank or "").split(" ")
-        return parts[1] if len(parts) > 1 else ""
+        return self._bank_digits()[6:]
 
     def d_link_ref(self):
         return f"R-{self.rec.tenancy_ref}-{self.rec.ref}"
@@ -327,10 +362,18 @@ def file_names(fmt: dict) -> dict[str, str]:
     file's name, place and position say nothing about what it holds. Documents keep their names."""
     empty = [Table(f["name"], [c["header"] for c in f["columns"]]) for f in fmt["files"]]
     names = [t.name for t in reshape.apply(empty, fmt.get("reshape", []), fmt["name"])]
+    ext = "." + fmt["options"].get("file_type", "csv")
     if not fmt["options"].get("neutral_names"):
-        return {n: n for n in names}
+        return {n: str(Path(n).with_suffix(ext)) for n in names}
     order = sorted(names, key=lambda n: hashlib.sha256(f"{fmt['name']}|{n}".encode()).hexdigest())
-    return {n: f"export_{i}{Path(n).suffix}" for i, n in enumerate(order, start=1)}
+    return {n: f"export_{i}{ext}" for i, n in enumerate(order, start=1)}
+
+
+def date_formats(fmt: dict) -> list[str]:
+    """The date-only formats a format writes: its own and its columns' (for typed Excel cells)."""
+    out = [fmt["options"]["date_format"]] + [c["date_format"] for f in fmt["files"] for c in f["columns"]
+                                             if "date_format" in c]
+    return [f for f in dict.fromkeys(out) if "%H" not in f and "T" not in f]
 
 
 def export(ds: Dataset, fmt: dict, out_dir: Path) -> list[Path]:
@@ -340,13 +383,25 @@ def export(ds: Dataset, fmt: dict, out_dir: Path) -> list[Path]:
     for package in sorted(ds.ledger):
         folder = Path(out_dir) / fmt["name"] / f"handover_{package}"
         folder.mkdir(parents=True, exist_ok=True)
-        for t in tables(ds, fmt, package):
+        made = tables(ds, fmt, package)
+        if opts["file_type"] == "xlsx" and opts.get("one_workbook"):
+            # every table a sheet of one workbook; a sheet is named after the file it would have been
+            sheets = [(Path(written[t.name]).stem, t) for t in made]
+            (folder / "export.xlsx").write_bytes(writers.xlsx_bytes(sheets, date_formats(fmt)))
+            made = []
+        for t in made:
             path = folder / written[t.name]
             path.parent.mkdir(parents=True, exist_ok=True)  # exports of two systems
-            with open(path, "w", newline="", encoding="utf-8") as f:
-                w = csv.writer(f)
-                w.writerow(t.headers)
-                w.writerows(t.rows)
+            if opts["file_type"] == "xlsx":
+                path.write_bytes(writers.xlsx_bytes([("Sheet1", t)], date_formats(fmt)))
+            elif opts["file_type"] == "json":
+                path.write_text(writers.json_text(t, opts.get("json_nest", "_"), opts.get("json_envelope", "_embedded")),
+                                encoding="utf-8")
+            else:
+                with open(path, "w", newline="", encoding="utf-8") as f:
+                    w = csv.writer(f)
+                    w.writerow(t.headers)
+                    w.writerows(t.rows)
         notes = folder / opts["notes_dir"]
         notes.mkdir(exist_ok=True)
         for name, text in ds.notes.items():

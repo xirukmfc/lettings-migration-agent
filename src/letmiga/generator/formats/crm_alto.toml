@@ -1,0 +1,146 @@
+# Test format laid out like an Alto (Zoopla) API export, as JSON pages {"items": [...]}.
+#
+# PROVENANCE: Alto's own API docs are behind its Partner Hub (login). The field names here come
+# from a third-party mirror of its OpenAPI files (artifacts.apis.io/alto-vebra/openapi/), not
+# from a primary source. Treat this as "plausibly Alto", not as verified. The ledger and the
+# landlord balances are inferred: Alto publishes charges only.
+# Research notes: docs/crm-export-structures.md.
+#
+# What makes it hard:
+# - every id is a system number that says nothing (1623328); no agency reference anywhere
+# - a property has no landlord field: an owners file links a property to a contact
+# - a contact holds its person nested (people.forename), a company in companyName
+# - address: subDwelling / nameNo / street / locality / town / postcode
+# - dates as datetimes with an offset: 2020-01-01T00:00:00+00:00
+# - the deposit sits inside the tenancy: requested amount, scheme type, registration number
+# - no lead-tenant flag, no bank details, no company number, no EPC date
+
+name = "crm_alto"
+
+[options]
+date_format = "%Y-%m-%dT00:00:00+00:00"
+money = "pounds_number"
+rent_period = "monthly"
+people = "separate"
+joint_tenants = "rows"
+joint_separator = " & "
+notes_dir = "documents"
+neutral_names = true
+file_type = "json"
+json_envelope = "items"
+
+[not_representable]
+12 = "no company registration number in the contacts API"
+
+[[files]]
+name = "contacts.json"
+source = "landlords"
+columns = [
+  { header = "id", field = "sys.ref" },
+  { header = "branch_id", kind = "const", value = "1" },
+  { header = "category", kind = "const", value = "Client" },
+  { header = "companyName", field = "company_name" },
+  { header = "people_title", kind = "const", value = "" },
+  { header = "people_forename", field = "forename" },
+  { header = "people_surname", field = "surname" },
+  { header = "people_emailAddresses_address", field = "email" },
+  { header = "people_phoneNumbers_number", field = "phone" },
+  { header = "address_street", field = "addr_line1" },
+  { header = "address_town", field = "addr_line2" },
+  { header = "address_county", field = "addr_line3" },
+  { header = "address_postcode", field = "postcode" },
+  { header = "potentialLandlord", kind = "const", value = "true" },
+  { header = "archived", kind = "const", value = "false" },
+]
+
+[[files]]
+name = "tenants.json"
+source = "tenants"
+columns = [
+  { header = "id", field = "sys.ref" },
+  { header = "tenancyId", field = "sys.tenancy_ref" },
+  { header = "title", kind = "const", value = "" },
+  { header = "forename", field = "forename" },
+  { header = "surname", field = "surname" },
+  { header = "phone", field = "phone" },
+  { header = "email", field = "email" },
+]
+
+[[files]]
+name = "inventory.json"
+source = "properties"
+columns = [
+  { header = "id", field = "sys.ref" },
+  { header = "branchId", kind = "const", value = "1" },
+  { header = "address_subDwelling", field = "unit" },
+  { header = "address_nameNo", field = "building" },
+  { header = "address_street", field = "street" },
+  { header = "address_locality", field = "area" },
+  { header = "address_town", field = "town" },
+  { header = "address_postcode", field = "postcode" },
+  { header = "propertyType", field = "addr.property_type", map = { F = "Flat", T = "Terraced", S = "SemiDetached", D = "Detached" } },
+  { header = "inventoryStatus", kind = "const", value = "Let" },
+  { header = "managementType", kind = "const", value = "FullyManaged" },
+]
+
+# /owners: the property-to-landlord link
+[[files]]
+name = "owners.json"
+source = "properties"
+columns = [
+  { header = "property_id", field = "sys.ref" },
+  { header = "contact_id", field = "sys.landlord_ref" },
+  { header = "type", kind = "const", value = "Landlord" },
+  { header = "percentageShare", kind = "const", value = "100" },
+  { header = "active", kind = "const", value = "true" },
+]
+
+[[files]]
+name = "tenancies.json"
+source = "tenancies"
+columns = [
+  { header = "id", field = "sys.ref" },
+  { header = "propertyId", field = "sys.property_ref" },
+  { header = "status", field = "status", map = { current = "Active", ended = "Vacated" } },
+  { header = "startDate", field = "start", kind = "date" },
+  { header = "endDate", field = "end", kind = "date" },
+  { header = "rent", field = "rent_monthly", kind = "rent" },
+  { header = "rentalFrequency", kind = "rent_period", map = { monthly = "Monthly", weekly = "Weekly" } },
+  { header = "currencyCode", kind = "const", value = "GBP" },
+  { header = "depositRequested", field = "deposit_agreed", kind = "money" },
+  { header = "depositSchemeType", field = "deposit.scheme_held", map = { "TDS|agent" = "DisputeServiceInsured", "mydeposits|agent" = "MyDepositsInsured", "DPS|scheme" = "DepositProtectionServiceCustodial", unprotected = "None" } },
+  { header = "depositregistrationnumber", field = "deposit.registration_no" },
+]
+
+# Inferred: Alto publishes charges only. An accounts export in the same naming.
+[[files]]
+name = "transactions.json"
+source = "ledger"
+columns = [
+  { header = "id", field = "sys.ref" },
+  { header = "chargeDate", field = "entry_date", kind = "date" },
+  { header = "chargeType", field = "entry_type", map = { rent_receipt = "Rent", management_fee = "ManagementFee", landlord_payment = "PaymentToLandlord", deposit_bf = "Deposit", deposit_receipt = "Deposit", deposit_to_scheme = "DepositToScheme", deposit_return = "DepositRefund", other_receipt = "Receipt" } },
+  { header = "totalNet", field = "amount", kind = "money" },
+  { header = "tenancyId", field = "sys.tenancy_ref" },
+  { header = "contactId", field = "sys.landlord_ref" },
+  { header = "invoiceReference", field = "description" },
+  { header = "paymentMethod", kind = "const", value = "Bacs" },
+]
+
+[[files]]
+name = "landlord_balances.json"
+source = "client_balances"
+columns = [
+  { header = "contactId", field = "sys.landlord_ref" },
+  { header = "asAt", field = "statement_date", kind = "date" },
+  { header = "balance", field = "balance", kind = "money" },
+]
+
+[[files]]
+name = "bank_statement.json"
+source = "balances"
+columns = [
+  { header = "account", field = "account" },
+  { header = "statementDate", field = "statement_date", kind = "date", date_format = "%Y-%m-%d" },
+  { header = "closingBalance", field = "closing_balance", kind = "money" },
+]
