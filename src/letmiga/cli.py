@@ -160,6 +160,11 @@ def main(argv: list[str] | None = None) -> int:
     mode, why = registry_mod.pick_mode(args.registry, env)
     reg = registry_mod.live(env) if mode == "live" else registry_mod.replay(args.registry_file)
     say(f"registers: {mode} ({why})")
+    if mode == "replay" and not Path(args.registry_file).exists():
+        # SPEC §7 Registry silent: every register check would be silent and go to a person; say why now
+        say(f"warning: no recorded register answers at {args.registry_file}: every Companies House and EPC "
+            "check will be silent and go to a person. Run the generator first, pass --registry-file, or set "
+            "both register keys for the live registers")
     from .killswitch import KillSwitch
     killed = KillSwitch(args.db.parent)
     import os

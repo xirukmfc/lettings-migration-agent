@@ -143,12 +143,25 @@ def test_package_b_stops_with_the_planted_difference(generated):
 def test_cli_ends_with_the_result_and_exit_code(generated, tmp_path, capsys, sandbox_url):
     from letmiga.cli import main
     db_path = str(tmp_path / "t.db")
-    base = ["run", "--field-map", str(FIXTURE), "--db", db_path, "--target", sandbox_url]
+    base = ["run", "--field-map", str(FIXTURE), "--db", db_path, "--target", sandbox_url,
+            "--registry", "replay", "--registry-file", str(generated / "registry.json")]   # never the repo's own
     assert main(base[:1] + [str(generated / "format1" / "handover_A")] + base[1:]) == 0
     assert capsys.readouterr().out.strip().splitlines()[-1] == "DONE run-0001"
     assert main(base[:1] + [str(generated / "format1" / "handover_B")] + base[1:]) == 1
     last = capsys.readouterr().out.strip().splitlines()[-1]
     assert last.startswith("STOPPED run-0002: money gate no_match") and "difference 25000p" in last
+
+
+def test_cli_says_when_the_recorded_register_answers_are_missing(generated, tmp_path, capsys, sandbox_url):
+    """Found by CI on a clean machine: without the replay file every register check is silent,
+    every company and property goes to a person, and the run stops as too many doubts."""
+    from letmiga.cli import main
+    main(["run", str(generated / "format1" / "handover_A"), "--field-map", str(FIXTURE),
+          "--db", str(tmp_path / "t.db"), "--target", sandbox_url,
+          "--registry", "replay", "--registry-file", str(tmp_path / "none.json")])
+    out = capsys.readouterr().out
+    assert "warning: no recorded register answers at" in out and "Run the generator first" in out
+    assert out.strip().splitlines()[-1].startswith("STOPPED run-0001: too many doubts:")
 
 
 
