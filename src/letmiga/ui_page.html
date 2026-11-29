@@ -105,6 +105,7 @@
   .callout.calm { border-color: var(--teal-line); background: var(--teal-bg); } .callout.calm svg { color: var(--teal-ink); }
   .callout.grey { border-color: var(--grey-line); background: var(--grey-bg); } .callout.grey svg { color: var(--grey-ink); }
   .callout.warn { border-color: var(--yel-line); background: var(--yel-bg); } .callout.warn svg { color: var(--yel-ink); }
+  .tree-link { margin: 0 0 8px; font-weight: 600; color: var(--teal-ink); } .tree-link.apart { color: var(--ink-2); }
   .problems { display: grid; gap: 12px; } .problem .line { margin-top: 3px; color: var(--ink-2); }
   .problem b { font-weight: 600; } .problem a.mono { margin-left: 8px; font-size: 12px; }
   .problem .top { margin-left: 8px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--red-ink); }
@@ -800,7 +801,7 @@ function drawFiles(s, files, open) {
 }
 
 // ---- record tree (SPEC §13.3 Record lineage): landlord -> properties -> tenancies -> people, money ----
-function drawTree(s, table, rid, d) {
+function drawTree(s, title, back, d) {
   const run = s.run.run_id, NS = "http://www.w3.org/2000/svg";
   const W = 200, H = 44, GX = 36, GY = 10, PAD = 12;
   const svg = (tag, attrs, ...kids) => { const e = document.createElementNS(NS, tag);
@@ -820,7 +821,7 @@ function drawTree(s, table, rid, d) {
   d.roots.forEach(r => { place(r, 0); row += 0.5; });
   const width = PAD * 2 + (depth + 1) * W + depth * GX, height = PAD * 2 + row * (H + GY);
   const g = svg("svg", {class: "tree", width, height, viewBox: `0 0 ${width} ${height}`, role: "img",
-                        "aria-label": "Records linked to " + table + ":" + rid});
+                        "aria-label": "Records linked to " + title});
   const draw = (n) => {
     n.children.forEach(c => {
       const x1 = n.x + W, y1 = n.y + H / 2, x2 = c.x, y2 = c.y + H / 2, mx = (x1 + x2) / 2;
@@ -840,11 +841,12 @@ function drawTree(s, table, rid, d) {
   };
   d.roots.forEach(draw);
   put($("drawer"), h("aside", {class: "drawer wide", role: "dialog", "aria-label": "Tree"},
-    h("header", {}, icon("records"), h("h2", {}, "Tree · " + table + ":" + rid), h("span", {class: "grow"}),
-      h("button", {class: "btn icon", "aria-label": "Close", onclick: () => { location.hash = link(run, "record", table, rid); }}, "✕")),
+    h("header", {}, icon("records"), h("h2", {}, "Tree · " + title), h("span", {class: "grow"}),
+      h("button", {class: "btn icon", "aria-label": "Close", onclick: () => { location.hash = back; }}, "✕")),
     h("div", {class: "body"},
+      d.link ? h("p", {class: "tree-link" + (d.link.startsWith("Not") ? " apart" : "")}, d.link) : null,
       h("p", {class: "muted", style: "margin:0 0 12px"}, "From the landlord down: properties, tenancies, tenants, deposits and payments, "
-        + "as they will be imported. Blue: this record. Yellow: waits for a person. Click a box to open it."),
+        + "as they will be imported. Blue: " + (d.link ? "the records of this case" : "this record") + ". Yellow: waits for a person. Click a box to open it."),
       h("div", {class: "tree-wrap"}, g),
       d.not_drawn ? h("p", {class: "muted"}, nf(d.not_drawn) + " more properties not drawn.") : null)));
   const here = g.querySelector(".node.here"), wrap = $("drawer").querySelector(".tree-wrap");   // bring this record into view
@@ -865,11 +867,8 @@ async function postJSON(url, body) {
 function decisionBox(run, it) {
   const box = (it.choices || []).some(c => c.confirm) ? h("input", {type: "checkbox"}) : null;
   const decide = async (c) => {
-    const field = $("person"), who = (field ? field.value : localStorage.getItem("letmiga.person") || "").trim();
-    if (!who) { if (field) field.focus(); return alert("Type your name first: every decision carries it."); }
-    localStorage.setItem("letmiga.person", who);
     const r = await postJSON("/api/run/" + enc(run) + "/review/" + enc(it.key),
-                             {choice: c.choice, person: who, confirmed: c.confirm && box ? box.checked : false});
+                             {choice: c.choice, confirmed: c.confirm && box ? box.checked : false});
     if (!r.ok) alert(r.body.error); tick(true);
   };
   const undo = async () => {
@@ -885,9 +884,6 @@ function decisionBox(run, it) {
         box ? h("label", {class: "muted", style: "display:inline-flex;gap:6px;align-items:center"}, box,
           (it.choices.find(c => c.confirm) || {}).confirm) : null);
 }
-const personField = () => h("label", {class: "search", title: "Every decision carries this name"}, h("span", {class: "muted"}, "Deciding as"),
-  h("input", {id: "person", value: localStorage.getItem("letmiga.person") || "", placeholder: "your name", style: "min-width:140px",
-    onchange: (e) => localStorage.setItem("letmiga.person", e.target.value.trim())}));
 
 // Short labels for the choices on the list; the full wording shows on hover
 function shortChoice(c) {
@@ -1001,9 +997,10 @@ const changeRows = (changes, run, withRecord) => changes.map(j => h("tr", {}, h(
   h("td", {}, j.field || ""), h("td", {class: "muted"}, j.old_value ?? ""), h("td", {}, j.new_value ?? ""),
   h("td", {class: "muted"}, j.rule)));
 
+const TREEABLE = ["landlords", "properties", "tenancies", "tenants", "deposits", "tenancy_tenants"];
 function drawRecord(s, d, item) {
   const run = s.run.run_id, [table] = d.ref.split(":");
-  const treeable = ["landlords", "properties", "tenancies", "tenants", "deposits", "tenancy_tenants"].includes(table);
+  const treeable = TREEABLE.includes(table);
   frame(s, d.ref, {crumb: backTo(run, [link(run, "records", table, "all"), TABLE_LABEL[table] || table]),
       actions: treeable ? h("a", {class: "btn", href: link(run, "record", table, d.ref.split(":")[1], "tree")},
         icon("records"), "Show tree") : null,
@@ -1012,8 +1009,7 @@ function drawRecord(s, d, item) {
         d.ours ? h("span", {class: "meta", title: "matched by " + d.ours.matched_by}, "Ours: ", h("b", {class: "mono"}, d.ours.our_id)) : null,
         d.source ? h("span", {}, d.source) : null]},
     d.after && d.after.review_reason ? problems(run, d.after.review_reason) : null,
-    item ? h("div", {class: "item" + (item.decision ? " done" : ""), style: "margin-bottom:18px"}, decisionBox(run, item),
-      item.decision || localStorage.getItem("letmiga.person") ? null : h("div", {style: "margin-top:10px"}, personField())) : null,
+    item ? h("div", {class: "item" + (item.decision ? " done" : ""), style: "margin-bottom:18px"}, decisionBox(run, item)) : null,
     sec("Export → import"), compareTable(d, "To import", d.after ? problemFields(d.after.review_reason) : null),
     d.cases.length ? [sec("Cases"), grid(["Case", "Problem", "Decision"], d.cases.map(c => clickRow(() => { location.hash = link(run, "case", c.case_id); },
       h("td", {class: "id"}, c.case_id), h("td", {}, LABEL[c.case_type] || c.case_type), h("td", {}, pill(c.status, c.status)))))] : null,
@@ -1142,12 +1138,13 @@ function drawCase(s, d, item) {
     : c.status === "no_action" ? "Checked: nothing needs changing."
     : c.status === "flagged" ? "A person decides." : cap(c.status) + ".";
   const extra = d.evidence.filter(e => !d.records.some(r => r.ref === e.ref));
+  const treeable = d.records.some(r => TREEABLE.includes(r.ref.split(":")[0]));
   frame(s, c.case_id, {crumb: backTo(run, [link(run, "cases"), "Cases"]),
+      actions: treeable ? h("a", {class: "btn", href: link(run, "case", c.case_id, "tree")}, icon("records"), "Show tree") : null,
       meta: [pill(c.status, c.status), h("span", {}, LABEL[c.case_type] || c.case_type)]},
     h("div", {class: "item" + (c.status === "flagged" && !(item && item.decision) ? "" : " done")},
       h("div", {}, summary(c, d, p), " ", h("b", {}, result)),
-      item ? [decisionBox(run, item), item.decision || localStorage.getItem("letmiga.person") ? null
-        : h("div", {style: "margin-top:10px"}, personField())] : null),
+      item ? decisionBox(run, item) : null),
     h("div", {style: "margin-top:18px"}, caseTable(run, d)),
     extra.length ? [sec("Evidence"), grid(["Source", "What it says"], extra.map(e => {
       const [, where, quote] = evidenceRef(run, e);
@@ -1268,12 +1265,13 @@ async function tick(force) {
       else if (r.view === "record") {
         const [rd, rv] = await Promise.all([get(base + "/record/" + enc(r.a) + "/" + enc(r.b)), get(base + "/review")]);
         drawRecord(s, rd, rv.items.find(i => i.key === "record:" + r.a + ":" + r.b));
-        if (r.c === "tree") drawTree(s, r.a, r.b, await get(base + "/tree/" + enc(r.a) + "/" + enc(r.b)));
+        if (r.c === "tree") drawTree(s, r.a + ":" + r.b, link(run, "record", r.a, r.b), await get(base + "/tree/" + enc(r.a) + "/" + enc(r.b)));
       }
       else if (r.view === "cases") drawCases(s, (await get(base + "/cases")).cases, r.a, r.b);
       else if (r.view === "case") {
         const [cd, rv] = await Promise.all([get(base + "/case/" + enc(r.a)), get(base + "/review")]);
         drawCase(s, cd, rv.items.find(i => i.key === r.a));
+        if (r.b === "tree") drawTree(s, r.a, link(run, "case", r.a), await get(base + "/tree/case/" + enc(r.a)));
       }
       else if (r.view === "money") drawMoney(s, await get(base + "/money"));
       else if (r.view === "calls") drawCalls(s);

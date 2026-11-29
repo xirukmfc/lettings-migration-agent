@@ -8,6 +8,7 @@ Read requests open the database read-only. The actions (kill switch, revert, imp
 custom header, so another web page cannot fire them from a browser. Bound to 127.0.0.1.
 """
 
+import getpass
 import json
 import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -430,6 +431,21 @@ TREE_MAX = 40   # properties, or tenancies of a property, drawn at most; the res
 def record_tree(con, run_id: str, table: str, rid: str) -> dict | None:
     """SPEC §13.3 Record lineage: the records around one record as staged, as a tree from its landlord:
     landlord -> properties -> tenancies -> tenants, deposit, payments. The record asked for is marked."""
+    return records_tree(con, run_id, [(table, rid)])
+
+
+def case_tree(con, run_id: str, case_id: str) -> dict | None:
+    """SPEC §13.3 Record lineage for a case: the trees of all its records in one picture, and whether
+    they are linked in the export (one landlord, one property, one tenancy) or stand apart."""
+    refs = [(t, i) for t, i in con.execute("SELECT table_name, record_id FROM case_records WHERE run_id = ? "
+                                            "AND case_id = ? ORDER BY 1, 2", (run_id, case_id)) if t in TREEABLE]
+    return records_tree(con, run_id, refs) if refs else None
+
+
+TREEABLE = ("landlords", "properties", "tenancies", "tenants", "deposits", "tenancy_tenants")
+
+
+def records_tree(con, run_id: str, refs: list[tuple[str, str]]) -> dict | None:
     from .checks import is_deposit_entry
 
     def get(t, i):
@@ -441,36 +457,46 @@ def record_tree(con, run_id: str, table: str, rid: str) -> dict | None:
                 return get(t, m["target_id"])
         return r
 
-    start = get(table, rid)
-    if start is None:
-        return None
-    landlords, path = [], set()   # path: the properties on the way to the record (the rest stay folded)
-    if table == "landlords":
-        landlords = [start["id"]]
-    elif table == "properties":
-        landlords, path = [start["landlord_id"]], {start["id"]}
-    elif table in ("tenancies", "deposits", "tenancy_tenants"):
-        ten = start if table == "tenancies" else get("tenancies", start["tenancy_id"])
-        prop = get("properties", ten["property_id"]) if ten else None
-        landlords = [prop["landlord_id"]] if prop else []
-        path = {prop["id"]} if prop else set()
-    elif table == "tenants":
-        for (tid,) in con.execute("SELECT tenancy_id FROM stg_tenancy_tenants WHERE run_id = ? AND tenant_id = ?",
-                                  (run_id, start["id"])):
-            ten = get("tenancies", tid)
+    landlords, path, marked, starts = [], set(), set(), []   # path: properties on the way (the rest stay folded)
+
+    def add(lid):
+        if lid and lid not in landlords:
+            landlords.append(lid)
+
+    for table, rid in refs:
+        start = get(table, rid)
+        if start is None:
+            continue
+        starts.append((table, start))
+        marked.add(f"{table}:{start['id']}")
+        if table == "landlords":
+            add(start["id"])
+        elif table == "properties":
+            add(start["landlord_id"])
+            path.add(start["id"])
+        elif table in ("tenancies", "deposits", "tenancy_tenants"):
+            ten = start if table == "tenancies" else get("tenancies", start["tenancy_id"])
             prop = get("properties", ten["property_id"]) if ten else None
             if prop:
+                add(prop["landlord_id"])
                 path.add(prop["id"])
-                if prop["landlord_id"] not in landlords:
-                    landlords.append(prop["landlord_id"])
+        elif table == "tenants":
+            for (tid,) in con.execute("SELECT tenancy_id FROM stg_tenancy_tenants WHERE run_id = ? AND tenant_id = ?",
+                                      (run_id, start["id"])):
+                ten = get("tenancies", tid)
+                prop = get("properties", ten["property_id"]) if ten else None
+                if prop:
+                    path.add(prop["id"])
+                    add(prop["landlord_id"])
+    if not starts:
+        return None
     ours = dict(con.execute("SELECT source_table || ':' || source_id, our_id FROM our_links WHERE run_id = ?",
                             (run_id,)).fetchall())
-    marked = f"{table}:{start['id']}"
 
     def node(t, r, label, sub, kids=()):
         ref = f"{t}:{r['id']}"
         return {"ref": ref, "table": t, "label": label or r["id"], "sub": sub,
-                "flagged": r.get("review_status") == "flagged", "here": ref == marked,
+                "flagged": r.get("review_status") == "flagged", "here": ref in marked,
                 "ours": ours.get(ref), "children": list(kids)}
 
     def money(p):
@@ -518,13 +544,51 @@ def record_tree(con, run_id: str, table: str, rid: str) -> dict | None:
         props = [dict(r) for r in con.execute("SELECT * FROM stg_properties WHERE run_id = ? AND landlord_id = ? "
                                               "ORDER BY id", (run_id, ll["id"]))]
         more += max(0, len(props) - TREE_MAX)
-        if table == "properties":   # a landlord with many properties: keep the one asked for in view
-            props.sort(key=lambda p: p["id"] != start["id"])
+        props.sort(key=lambda p: p["id"] not in path)   # a landlord with many properties: keep the ones asked for in view
         roots.append(node("landlords", ll, ll["full_name"], f"{ll['id']} · {ll.get('kind') or ''}".strip(" ·"),
                           [prop(p) for p in props[:TREE_MAX]]))
-    if not roots:   # a record with no landlord in the export: draw it alone
-        roots = [node(table, start, start.get("full_name") or start["id"], start["id"])]
-    return {"ref": marked, "roots": roots, "not_drawn": more}
+    drawn = {n for r in roots for n in _refs(r)}
+    for t, r in starts:   # a record with no landlord in the export: drawn alone
+        if f"{t}:{r['id']}" not in drawn:
+            roots.append(node(t, r, r.get("full_name") or r["id"], r["id"]))
+    return {"ref": ",".join(sorted(marked)), "roots": roots, "not_drawn": more, "link": _link(roots, marked)}
+
+
+def _refs(n: dict):
+    yield n["ref"]
+    for c in n["children"]:
+        yield from _refs(c)
+
+
+def _link(roots: list[dict], marked: set[str]) -> str | None:
+    """For several records: what links them in the export, in words, or that nothing does."""
+    if len(marked) < 2:
+        return None
+
+    def chains(n, up):   # the line of boxes from the root down to each marked record
+        here = up + [n]
+        if n["ref"] in marked:
+            yield here
+        for c in n["children"]:
+            yield from chains(c, here)
+
+    found = [c for r in roots for c in chains(r, [])]
+    if len({id(c[0]) for c in found}) > 1 or len(found) < len(marked):
+        return "Not linked in the export: no shared landlord, property or tenancy."
+    common = None
+    for boxes in zip(*found):
+        if all(b is boxes[0] for b in boxes):
+            common = boxes[0]
+        else:
+            break
+    if common is None:
+        return None
+    what = {"landlords": "landlord", "properties": "property", "tenancies": "tenancy"}.get(common["table"], "record")
+    head = f"{common['ref'].split(':')[1]} ({common['label']})"
+    if common["ref"] in marked:
+        others = sorted(m.split(":")[1] for m in marked if m != common["ref"])
+        return f"Linked: {', '.join(others)} {'sits' if len(others) == 1 else 'sit'} under {head}."
+    return f"Linked: {'both' if len(marked) == 2 else 'all'} sit under one {what}, {head}."
 
 
 def records(con, run_id: str, table: str, status: str, q: str, limit: int = 300) -> dict:
@@ -670,7 +734,8 @@ def make_handler(db_path: Path, revert_now, import_now=None, import_reviewed_now
                     d = file_content(con, parts[2], parts[4])
                     return self._json(200, d) if d else self._json(404, {"error": "no such file"})
                 if len(parts) == 6 and parts[:2] == ["api", "run"] and parts[3] == "tree":
-                    d = record_tree(con, parts[2], parts[4], parts[5])
+                    d = (case_tree(con, parts[2], parts[5]) if parts[4] == "case"
+                         else record_tree(con, parts[2], parts[4], parts[5]))
                     return self._json(200, d) if d else self._json(404, {"error": "no such record"})
                 if len(parts) == 6 and parts[:2] == ["api", "run"] and parts[3] == "record":
                     d = record_detail(con, parts[2], parts[4], parts[5])
@@ -713,8 +778,10 @@ def make_handler(db_path: Path, revert_now, import_now=None, import_reviewed_now
                     if len(parts) == 6 and parts[5] == "undo":
                         review_undo(con, parts[2], parts[4])
                         return self._json(200, {"undone": parts[4]})
+                    # SPEC §13 To review: no accounts; the decision carries the name of whoever runs this screen
+                    person = str(body.get("person") or "").strip() or getpass.getuser()
                     return self._json(200, review_decide(con, parts[2], parts[4], str(body.get("choice", "")),
-                                                         str(body.get("person", "")), revert_now(),
+                                                         person, revert_now(),
                                                          bool(body.get("confirmed"))))
                 except Refused as e:
                     return self._json(409, {"error": str(e)})

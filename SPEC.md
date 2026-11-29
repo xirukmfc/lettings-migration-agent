@@ -497,7 +497,9 @@ the last bank statement). One item per case; a records-only item per record. The
 table: what it is (landlord, property, deposit…), the records it touches, and what does not
 match in a few words, built by code from the records (not the agent's wording). A person
 opens an item and decides inside its card (the case page; the record page for a
-records-only item), which shows the problem in plain words, the records it touches (before
+records-only item). A case page has "Show tree": the §13.3 tree of all its records in one
+picture, with one line on what links them in the export (one landlord, one tenancy) or that
+nothing does. The card shows the problem in plain words, the records it touches (before
 and after), the evidence, what code or the agent recommends and why, and the choices below.
 
 **Choices are fixed per kind of case.** A person picks one; there is no free editing of a
@@ -517,8 +519,8 @@ is one the evidence holds (an amount, a record of ours, a survivor).
 
 Every item also offers **hold**: the record is not imported and stays on the list as held.
 
-**Who and how it is written.** No accounts (§16): the person types a name once on the
-screen; each decision carries that name and the time. A decision goes through the
+**Who and how it is written.** No accounts (§16) and no name to type: each decision
+carries the name of the computer user who runs the run screen, and the time. A decision goes through the
 orchestrator (rules 6, 14): it writes journal rows with `decided_by = person:<name>` and
 `rule = SPEC §13 To review: <choice>`, closes the case as `applied` (or `held`), and
 rebuilds staging; the decided records become clean. A decision can be taken back until

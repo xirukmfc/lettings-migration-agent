@@ -363,6 +363,38 @@ def test_to_review_lists_one_item_per_decision_waiting(screen):
     assert get(url + "/api/run/run-0001")["review_count"] == len(items)
 
 
+def test_a_decision_needs_no_typed_name_it_carries_the_computer_user(screen):
+    """SPEC §13 To review: no name to type; the decision carries whoever runs the run screen."""
+    import getpass
+    url, _ = screen
+    key = get(url + "/api/run/run-0001/review")["items"][0]["key"]
+    req = urllib.request.Request(url + f"/api/run/run-0001/review/{key}", data=json.dumps({"choice": "hold"}).encode(),
+                                 method="POST", headers={ui.ACTION_HEADER: "1", "Content-Type": "application/json"})
+    with urllib.request.urlopen(req) as r:
+        assert r.status == 200
+    item = next(i for i in get(url + "/api/run/run-0001/review")["items"] if i["key"] == key)
+    assert item["decision"]["person"] == getpass.getuser()
+
+
+def test_a_case_tree_draws_all_its_records_and_says_whether_they_are_linked(screen):
+    """SPEC §13.3 Record lineage for a case: the records of a case in one tree, and what links them."""
+    url, path = screen
+    con = ui.read_only(path)
+    (cid,) = con.execute("SELECT case_id FROM cases WHERE run_id = 'run-0001' AND case_type = 'deposit_mismatch' "
+                         "ORDER BY case_id LIMIT 1").fetchone()
+    tree = get(url + f"/api/run/run-0001/tree/case/{cid}")
+    refs = set(tree["ref"].split(","))
+    assert {r.split(":")[0] for r in refs} == {"deposits", "tenancies"}
+    dep = next(r for r in refs if r.startswith("deposits:")).split(":")[1]
+    ten = next(r for r in refs if r.startswith("tenancies:")).split(":")[1]
+    assert tree["link"].startswith(f"Linked: {dep} sits under {ten}")       # the deposit hangs off its tenancy
+    two = con.execute("SELECT a.id, b.id FROM stg_landlords a JOIN stg_landlords b ON a.run_id = b.run_id AND a.id < b.id "
+                      "WHERE a.run_id = 'run-0001' LIMIT 1").fetchone()
+    apart = ui.records_tree(con, "run-0001", [("landlords", two[0]), ("landlords", two[1])])
+    assert len(apart["roots"]) == 2 and apart["link"].startswith("Not linked")
+    assert ui.records_tree(con, "run-0001", [("landlords", two[0])])["link"] is None   # one record: nothing to say
+
+
 def test_a_record_tree_runs_from_its_landlord_and_marks_the_record(screen):
     """SPEC §13.3 Record lineage: landlord -> properties -> tenancies -> tenants, deposit, payments."""
     url, path = screen
