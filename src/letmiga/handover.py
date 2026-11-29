@@ -42,8 +42,11 @@ def http_target(url: str, timeout: float = 30) -> Target:
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return r.status, json.loads(r.read() or b"{}")
-        except urllib.error.HTTPError as e:
-            return e.code, {}
+        except urllib.error.HTTPError as e:   # a refusal carries its reasons (which records moved): keep them
+            try:
+                return e.code, json.loads(e.read() or b"{}")
+            except (ValueError, OSError):
+                return e.code, {}
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             raise HandoverFailed(f"target {base} unreachable ({type(e).__name__}); "
                                  f"start it with: uv run letmiga sandbox") from e
