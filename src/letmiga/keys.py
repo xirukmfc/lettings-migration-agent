@@ -6,6 +6,17 @@ A value too short to identify anyone is not a key (returns None).
 import re
 
 
+def record_id(v: str | None) -> str | None:
+    """One record's id written the way another system writes it (decided 2026-11-29): case,
+    spaces and leading zeros aside, 'L-2', 'l-002', 'L002' and 'L-002 ' are one id. Letters and
+    numbers are kept apart, so '1-23' and '12-3' stay two ids. Used only where an id was not found
+    as written, and only when it names exactly one record."""
+    if not v:
+        return None
+    parts = re.findall(r"[A-Za-z]+|\d+", v)
+    return "|".join(p.upper() if p.isalpha() else str(int(p)) for p in parts) or None
+
+
 def email(v: str | None) -> str | None:
     if not v:
         return None

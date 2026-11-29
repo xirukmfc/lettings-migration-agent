@@ -12,7 +12,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Callable
 
-from . import schema
+from . import keys, schema
 from .intake import EXTRA_PREFIX
 from .llm import in_order
 from .transforms import NOT_YET, TRANSFORMS, clean, per_month, to_type
@@ -253,6 +253,62 @@ def signed_targets(mappings: list[dict]) -> set[str]:
 SUMMARY_WORD = re.compile(r"^\s*(grand\s+)?(sub)?totals?\b", re.I)
 
 
+def double_entry_problem(spec, headers: list[str], mappings: list[dict], rows: list[dict]) -> str | None:
+    """SPEC §6 double_entry (decided 2026-11-29). A ledger in double entry writes each transaction
+    twice: on the client's account and, the other way, on the bank account. The client side is the
+    record; the bank lines are not money of their own. Code takes the Mapper's word only when every
+    transaction holds a bank line and a client line and its lines add up to zero. Else None is not
+    returned and every line is read as written (the money gate then sees the difference)."""
+    if not isinstance(spec, dict):
+        return "double_entry must be an object: {transaction, account, bank}"
+    tx, acct, bank = spec.get("transaction"), spec.get("account"), spec.get("bank")
+    if not (isinstance(tx, str) and isinstance(acct, str) and isinstance(bank, list) and bank
+            and all(isinstance(b, str) and b.strip() for b in bank)):
+        return "double_entry needs transaction (a column), account (a column) and bank (the bank account's values)"
+    for col in (tx, acct):
+        if col not in headers:
+            return f"double_entry names {col!r}, which is not a column of this file"
+    banks = {(clean(b) or "").lower() for b in bank}
+    seen = {(clean(r.get(acct)) or "").lower() for r in rows}
+    if not banks <= seen:
+        return f"double_entry bank {sorted(banks - seen)} is not a value of {acct}"
+    amounts = [m for m in mappings if m.get("target") == "ledger.amount"]
+    if not amounts:
+        return "double_entry needs the amount mapped to ledger.amount"
+    groups: dict[str, list[tuple[bool, int | None]]] = defaultdict(list)
+    for r in rows:
+        total: int | None = 0
+        for m in amounts:
+            try:
+                v = read_value(r, m, "pence")
+            except (ValueError, KeyError):
+                total = None
+                break
+            total += v or 0
+        groups[clean(r.get(tx)) or ""].append(((clean(r.get(acct)) or "").lower() in banks, total))
+    bad = [t for t, ls in groups.items()
+           if not t or not any(b for b, _ in ls) or all(b for b, _ in ls)
+           or any(a is None for _, a in ls) or sum(a for _, a in ls) != 0]
+    if bad:
+        return (f"{len(bad)} of {len(groups)} transactions in {tx} are not a balanced pair of a bank line and a "
+                f"client line (e.g. {bad[0]!r}): this is not double entry with that bank account")
+    # the bank's lines name no client: a line left out that names a landlord, tenancy or deposit is
+    # money of a client, so the account named is not the bank (the two sides balance either way)
+    refs = [m for m in mappings if m.get("target", "").partition(".")[2] in ("landlord_id", "tenancy_id", "deposit_id")]
+    for r in rows:
+        if (clean(r.get(acct)) or "").lower() not in banks:
+            continue
+        for m in refs:
+            try:
+                named = read_value(r, m, "ref")
+            except (ValueError, KeyError):
+                named = None
+            if named:
+                return (f"a line on {acct} {clean(r.get(acct))!r} names {m['target']} {named!r}: the bank's lines name "
+                        "no client, so that is not the bank account")
+    return None
+
+
 def summary_row(data: dict, id_fields: list[str]) -> bool:
     """A TOTAL line under the data: a cell says 'Total' and the record's own id is missing or is
     that word. Its figures repeat the rows above, so it is no record."""
@@ -400,6 +456,7 @@ def check_shape(file_id: str, row_no: int, headers: list[str], data: dict) -> Pr
 
 
 NOT_ROUTED = "row not routed"
+CONTRA = "the bank side of a double-entry transaction; its client side is the record"
 
 
 def check_split(split: dict | None, headers: list[str]) -> str | None:
@@ -427,7 +484,7 @@ def tables_for(role_table: str, role_tables: set[str], mapped: set[str]) -> set[
 def normalise_file(con: sqlite3.Connection, run_id: str, file_id: str, headers: list[str],
                    mappings: list[Mapping], split: dict | None = None,
                    home: set[str] | None = None, enrich: set[str] | None = None,
-                   skip: set[str] | None = None) -> tuple[dict[str, int], list[Problem]]:
+                   skip: set[str] | None = None, double_entry: dict | None = None) -> tuple[dict[str, int], list[Problem]]:
     """Carry out a file's mappings, row by row. `home`: the tables the file is about; a record of
     another table (a deposit beside its tenancy) is made only when the row fills it. `enrich`:
     tables this call may only add fields to, by id, never make records of (their own file makes
@@ -437,6 +494,7 @@ def normalise_file(con: sqlite3.Connection, run_id: str, file_id: str, headers: 
         if m.target_table not in (skip or set()):
             by_table[m.target_table].append(m)
     spec = {id(m): m.as_dict() for m in mappings}
+    spellings: dict = {}   # _by_spelling: the other files' ids, by their form
     routes = {str(k).strip().lower(): v for k, v in (split or {}).get("values", {}).items()}
     role_tables = set(routes.values())
     id_fields = [(m.sources or (m.source_field,))[0] for m in mappings if m.target_field == "id"]
@@ -449,11 +507,16 @@ def normalise_file(con: sqlite3.Connection, run_id: str, file_id: str, headers: 
         (run_id, file_id),
     ).fetchall()
 
+    banks = {(clean(b) or "").lower() for b in (double_entry or {}).get("bank", [])}
     for row_no, data in rows:
         data = json.loads(data)
         if summary_row(data, id_fields):
             problems.append(Problem(file_id, row_no, None, json.dumps(list(data.values())[:3]),
                                     f"{NOT_ROUTED}: a total line, not a record"))
+            continue
+        if banks and (clean(data.get(double_entry["account"])) or "").lower() in banks:
+            problems.append(Problem(file_id, row_no, double_entry["account"], clean(data.get(double_entry["transaction"])),
+                                    f"{NOT_ROUTED}: {CONTRA}"))
             continue
         if (bad := check_shape(file_id, row_no, headers, data)) is not None:
             problems.append(bad)
@@ -495,6 +558,9 @@ def normalise_file(con: sqlite3.Connection, run_id: str, file_id: str, headers: 
             if known is not None:  # this file names the record by its other identifier
                 wanted = rec["id"] = known
             other = _from_other_file(con, run_id, table, wanted, file_id) if wanted else None
+            if other is None and wanted and (spelt := _by_spelling(con, run_id, table, wanted, file_id, spellings)):
+                wanted = rec["id"] = spelt   # the record another file holds, its id written another way
+                other = _from_other_file(con, run_id, table, wanted, file_id)
             if other is not None:
                 conflicts = _conflicts(table, other, rec)
                 if not conflicts:  # SPEC §6 assembly: the same record, its fields in several files
@@ -524,6 +590,51 @@ def normalise_file(con: sqlite3.Connection, run_id: str, file_id: str, headers: 
                             (run_id, table, alias, rec["id"]))
             counts[table] += 1
     return dict(counts), problems
+
+
+def _by_spelling(con, run_id: str, table: str, rid: str, file_id: str, cache: dict) -> str | None:
+    """The id of the one record another file holds whose id is this one written another way
+    (keys.record_id: 'P-1' for 'P-001'). None when no record or more than one has that form.
+    `cache` keeps the forms of the other files' ids for the file being read: they do not change
+    while it is read."""
+    if table not in cache:
+        forms: dict[str, set[str]] = defaultdict(set)
+        for (i,) in con.execute(f"SELECT id FROM norm_{table} WHERE run_id = ? AND source_file != ?", (run_id, file_id)):
+            forms[keys.record_id(i)].add(i)
+        cache[table] = forms
+    found = cache[table].get(keys.record_id(rid), set())
+    return next(iter(found)) if len(found) == 1 else None
+
+
+def _holds(ids: dict[str, set[str]], table: str, v: str) -> bool:
+    """A value names a record of the table: as written, or as its id written another way."""
+    if v in ids.get(table, ()):
+        return True
+    forms = ids.setdefault(f"{table}#forms", {keys.record_id(i) for i in ids.get(table, ())})
+    return keys.record_id(v) in forms
+
+
+def _repoint_spellings(con, run_id: str) -> None:
+    """A reference with a record's id written another way (keys.record_id: 'L-2' for 'L-002') is
+    re-pointed to that id. Only where the value is not itself an id of the table, and its form
+    names exactly one record. The raw row keeps the value as written."""
+    forms_of: dict[str, dict[str, set[str]]] = {}
+    for (table, field), to in schema.REFERENCES.items():
+        missing = [v for (v,) in con.execute(
+            f"SELECT DISTINCT {field} FROM norm_{table} WHERE run_id = ? AND {field} IS NOT NULL "
+            f"AND {field} NOT IN (SELECT id FROM norm_{to} WHERE run_id = ?)", (run_id, run_id))]
+        if not missing:
+            continue
+        if to not in forms_of:
+            forms: dict[str, set[str]] = defaultdict(set)
+            for (i,) in con.execute(f"SELECT id FROM norm_{to} WHERE run_id = ?", (run_id,)):
+                forms[keys.record_id(i)].add(i)
+            forms_of[to] = forms
+        for v in missing:
+            found = forms_of[to].get(keys.record_id(v), set())
+            if len(found) == 1:
+                con.execute(f"UPDATE norm_{table} SET {field} = ? WHERE run_id = ? AND {field} = ?",
+                            (next(iter(found)), run_id, v))
 
 
 def _by_alias(con, run_id: str, table: str, name: str) -> str | None:
@@ -862,7 +973,7 @@ def cross_file_problems(answers: list[tuple], rows_of: Callable[[str], list[dict
             values = _column(rows_of(fid), m)
             if not values:
                 continue
-            hit = sum(1 for v in values if v in ids[to])
+            hit = sum(1 for v in values if _holds(ids, to, v))
             if hit / len(values) >= REF_MIN_MATCH:
                 continue
             # one column that names a record of one of two tables (a ledger line posted to a tenancy
@@ -872,7 +983,7 @@ def cross_file_problems(answers: list[tuple], rows_of: Callable[[str], list[dict
             for (t2, f2), to2 in schema.REFERENCES.items():
                 if t2 != table or f2 == field or not ids.get(to2):
                     continue
-                hit2 = sum(1 for v in values if v not in ids[to] and v in ids[to2])
+                hit2 = sum(1 for v in values if not _holds(ids, to, v) and _holds(ids, to2, v))
                 if (hit + hit2) / len(values) >= REF_MIN_MATCH:
                     shared = (f2, to2, hit2)
                     break
@@ -885,7 +996,7 @@ def cross_file_problems(answers: list[tuple], rows_of: Callable[[str], list[dict
                                  f"column names one or the other. Map it to both {table}.{field} and {table}.{f2}; "
                                  "code keeps each value in the field whose table holds it"})
                 continue
-            miss = next(v for v in values if v not in ids[to])
+            miss = next(v for v in values if not _holds(ids, to, v))
             reason = (f"only {hit} of {len(values)} values are ids of {to} held in "
                       f"{', '.join(owner[to])} (e.g. {miss!r} is not): this column points at something else")
             if table == "client_balances" and not has_bank:
@@ -983,6 +1094,12 @@ def write(con: sqlite3.Connection, run_id: str, answers: list[tuple]) -> ParseRe
             problems.append(Problem(file_id, None, None, json.dumps(split), f"file not mapped: {bad_split}"))
             con.execute("UPDATE field_map SET status = 'rejected' WHERE run_id = ? AND file_id = ?", (run_id, file_id))
             continue
+        de = response.get("double_entry") or None
+        if de is not None:
+            why = double_entry_problem(de, headers, [m.as_dict() for m in mappings], rows)
+            if why:   # every line is read as written: the money gate sees what that does
+                problems.append(Problem(file_id, None, "double_entry", json.dumps(de), f"double_entry not used: {why}"))
+                response = {**response, "double_entry": None}
         ready.append((file_id, headers, response, mappings, split))
     # a file that gives a record both of its identifiers goes first: the files that name the record
     # by the other one then find it (normalise_file: _by_alias)
@@ -1012,7 +1129,8 @@ def write(con: sqlite3.Connection, run_id: str, answers: list[tuple]) -> ParseRe
                 and any(o != file_id and m.target_table in home_tables(r) for o, _, r, _, _ in ready)
                 and any(x.target_table == m.target_table and x.target_field == "id" for x in mappings)}
         later.append((file_id, headers, mappings, split, home, adds))
-        c, p = normalise_file(con, run_id, file_id, headers, mappings, split, home, skip=adds)
+        c, p = normalise_file(con, run_id, file_id, headers, mappings, split, home, skip=adds,
+                              double_entry=response.get("double_entry") or None)
         problems += p
         for t, n in c.items():
             counts[t] += n
@@ -1022,6 +1140,7 @@ def write(con: sqlite3.Connection, run_id: str, answers: list[tuple]) -> ParseRe
             _, p = normalise_file(con, run_id, file_id, headers, ms, None, home, enrich=adds)
             problems += p
     _repoint_aliases(con, run_id)
+    _repoint_spellings(con, run_id)   # before shared refs are cleared: 'L-2' is a landlord id then
     for file_id, _, _, mappings, _ in ready:
         _clear_shared_refs(con, run_id, file_id, mappings)
     _landlord_through_tenancy(con, run_id)

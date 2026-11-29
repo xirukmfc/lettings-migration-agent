@@ -280,10 +280,15 @@ def files(con, run_id: str) -> list[dict]:
                   (run_id,)):
         fm = rows(con, "SELECT source_field, target_table, target_field, transform, status FROM field_map "
                        "WHERE run_id = ? AND file_id = ?", (run_id, f["file_id"]))
+        # the bank side of a double-entry ledger is left out by design (SPEC §6 double_entry): not a problem
+        from .normalize import CONTRA, NOT_ROUTED
+        contra = f"{NOT_ROUTED}: {CONTRA}"
         probs = rows(con, "SELECT row_no, source_field, value, error FROM parse_problems WHERE run_id = ? AND file_id = ? "
-                          "ORDER BY rowid LIMIT 50", (run_id, f["file_id"]))
-        (n_probs,) = con.execute("SELECT COUNT(*) FROM parse_problems WHERE run_id = ? AND file_id = ?",
-                                 (run_id, f["file_id"])).fetchone()
+                          "AND error != ? ORDER BY rowid LIMIT 50", (run_id, f["file_id"], contra))
+        (n_probs,) = con.execute("SELECT COUNT(*) FROM parse_problems WHERE run_id = ? AND file_id = ? AND error != ?",
+                                 (run_id, f["file_id"], contra)).fetchone()
+        (n_contra,) = con.execute("SELECT COUNT(*) FROM parse_problems WHERE run_id = ? AND file_id = ? AND error = ?",
+                                  (run_id, f["file_id"], contra)).fetchone()
         tables = sorted({m["target_table"] for m in fm if m["status"] == "accepted"})
         if f["kind"] == "doc":
             n_facts = con.execute("SELECT COUNT(DISTINCT substr(fact_id, 1, 7)) FROM facts WHERE run_id = ? "
@@ -300,7 +305,7 @@ def files(con, run_id: str) -> list[dict]:
                   "rejected": [m for m in fm if m["status"] == "rejected"]}
         else:   # a format this tool does not read (PDF, Word, images...): kept as it came, sent to a person
             f |= {"state": "not read", "format": Path(f["name"]).suffix.lstrip(".").upper() or "binary"}
-        f |= {"problems": n_probs, "problem_sample": probs[:10]}
+        f |= {"problems": n_probs, "problem_sample": probs[:10], "bank_side": n_contra}
         out.append(f)
     return out
 

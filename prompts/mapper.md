@@ -139,6 +139,7 @@ Reply with ONE JSON object and nothing else:
  (a mapping may use "source_fields" + "join" instead of "source_field", and add "values"
   or "sign_by", as described above)
  "split_by": null,
+ "double_entry": null,
  "unmapped_fields": ["<header>", ...]}
 
 `file_kind` is the main table the file holds (`unknown` if it is not a table of
@@ -164,6 +165,18 @@ Money in and money out in two columns (paid in / paid out, credit / debit, recei
 payments): map both to the same amount field, the money-in column with `pounds_to_pence`
 and the money-out column with `negative_pounds_to_pence`. Code adds them into one signed
 amount. A TOTAL line at the end of a file is skipped by code; you need not map it.
+
+A ledger in double entry (an accounts export: a transaction id, a line number, a nominal
+account per line, debit and credit columns) writes every transaction twice: once on the
+client's account (the landlord's client ledger, the deposits held) and once, the other way,
+on the bank account. Only the client side is a ledger line here. Map the lines as above (the
+credit column with `pounds_to_pence`, the debit column with `negative_pounds_to_pence`: on the
+client's account a credit is money held for the client, a debit money paid out), and give
+`"double_entry": {"transaction": "<transaction id column>", "account": "<account column>",
+"bank": ["<the bank account's value(s) in that column>"]}`. Code then leaves the bank lines
+out, after checking that every transaction is a bank line and a client line that add up to
+zero. When the account names say which lines are deposits, join the type and the account name
+into `ledger.entry_type` (`source_fields` + `join`). Otherwise `double_entry` is null.
 
 `client_balances.*` is a report of what the old system holds for each client: one line per
 landlord (client id, date, balance). Use `file_kind: "client_balances"` for it. It is not the

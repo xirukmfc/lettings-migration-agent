@@ -194,6 +194,14 @@ lines), `values` (the column's own words for the field's values, every value it 
 `{"finished": "ended"}`, `{"true": "company"}`), `sign_by` (an amount written as a size, its
 direction in another column: `{"field": "type", "negative": ["debit"], "positive": ["credit"]}`).
 A value not listed is never guessed: the cell is left empty and reported.
+`double_entry` (a ledger file, added 2026-11-29): `{"transaction": <column>, "account": <column>,
+"bank": [<values>]}` for an accounts export that writes each transaction on the client's account
+and on the bank account. The client lines are the ledger; the bank lines are left out (row not
+routed), only after code checks that every transaction is a bank line and a client line adding
+up to zero. If one does not, every line is read as written and the money gate sees it.
+Ids (added 2026-11-29): a reference or a record id from another file that is not found as written
+is found by its form (case, spaces and leading zeros aside: 'L-2' is 'L-002'), only when the form
+names exactly one record. The raw row keeps the value as written.
 
 Records over several files (added 2026-11-29): rows of one table with the same id in different
 files are one record, assembled field by field. If both files fill a field with different values,

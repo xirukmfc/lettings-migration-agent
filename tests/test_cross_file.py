@@ -256,3 +256,93 @@ def test_money_in_and_out_columns_are_not_told_to_take_the_date():
                {**m("in", "ledger.amount"), "transform": "pounds_to_pence"},
                {**m("out", "ledger.amount"), "transform": "negative_pounds_to_pence"}]})
     assert cross_file_problems(answers(led), rows_of([led])) == {}
+
+
+# --- one id written another way in another file (decided 2026-11-29) ---------------------------
+
+def write_csv(path, rows):
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(",".join(rows[0]) + "\n" + "\n".join(",".join(r.values()) for r in rows) + "\n")
+
+
+def test_an_id_written_another_way_is_one_id():
+    from letmiga.keys import record_id
+    assert record_id("L-2") == record_id("L-002") == record_id("l-002 ") == record_id("L002")
+    assert record_id("1-23") != record_id("12-3") and record_id("P-1A") != record_id("P-1")
+
+
+def test_references_and_added_fields_find_the_record_under_another_spelling(tmp_path):
+    """Format 3 run: ledger and links wrote 'L-2' and 'P-1' for 'L-002' and 'P-001'; read as written,
+    the client ledgers split and went below zero."""
+    write_csv(tmp_path / "landlords.csv", [{"ref": "L-001", "name": "Ann"}, {"ref": "L-002", "name": "Bob"}])
+    write_csv(tmp_path / "units.csv", [{"id": "P-001", "street": "1 High St"}, {"id": "P-002", "street": "2 High St"}])
+    write_csv(tmp_path / "owners.csv", [{"unit": "P-1", "owner": "L-1"}, {"unit": "P-02", "owner": "L-002"}])
+    con = db.connect(":memory:")
+    con.execute("INSERT INTO runs (run_id, source_folder, started_at, status) VALUES ('r', 'x', 't', 'running')")
+    intake.load_folder(con, "r", tmp_path)
+    saved = {"landlords.csv": {"file_kind": "landlords", "mappings": [m("ref", "landlords.id"), m("name", "landlords.full_name")]},
+             "units.csv": {"file_kind": "properties", "mappings": [m("id", "properties.id"), m("street", "properties.street")]},
+             "owners.csv": {"file_kind": "properties", "mappings": [m("unit", "properties.id"), m("owner", "properties.landlord_id")]}}
+    answers_ = normalize.ask_mapper(con, "r", lambda name, h, s: saved[name])
+    assert not any(x.get("target") == "properties.landlord_id" for a in answers_ for x in a[3].get("code_rejected", []))
+    normalize.write(con, "r", answers_)
+    got = sorted(tuple(r) for r in con.execute("SELECT landlord_id, street FROM norm_properties WHERE run_id = 'r'"))
+    assert got == [("L-001", "1 High St"), ("L-002", "2 High St")]   # one record per flat, fields of both files
+    assert con.execute("SELECT data FROM raw_rows WHERE run_id = 'r' AND data LIKE '%\"P-1\"%'").fetchone()  # raw as written
+
+
+def test_a_spelling_that_fits_two_records_is_not_guessed(tmp_path):
+    write_csv(tmp_path / "landlords.csv", [{"ref": "L-2", "name": "Ann"}, {"ref": "L-02", "name": "Bob"}])
+    write_csv(tmp_path / "units.csv", [{"id": "P-1", "owner": "L-002"}])
+    con = db.connect(":memory:")
+    con.execute("INSERT INTO runs (run_id, source_folder, started_at, status) VALUES ('r', 'x', 't', 'running')")
+    intake.load_folder(con, "r", tmp_path)
+    con.execute("INSERT INTO norm_landlords (run_id, source_file, source_row, id, full_name) VALUES ('r', 'f', 1, 'L-2', 'Ann')")
+    con.execute("INSERT INTO norm_landlords (run_id, source_file, source_row, id, full_name) VALUES ('r', 'f', 2, 'L-02', 'Bob')")
+    con.execute("INSERT INTO norm_properties (run_id, source_file, source_row, id, landlord_id) VALUES ('r', 'g', 1, 'P-1', 'L-002')")
+    normalize._repoint_spellings(con, "r")
+    assert con.execute("SELECT landlord_id FROM norm_properties WHERE run_id = 'r'").fetchone()[0] == "L-002"
+
+
+# --- SPEC §6 double_entry (decided 2026-11-29) --------------------------------------------------
+
+DE_ROWS = [{"tx": "1", "acct": "2100", "ll": "L-1", "cr": "950.00", "dr": "0.00"},
+           {"tx": "1", "acct": "1200", "ll": "", "cr": "0.00", "dr": "950.00"},
+           {"tx": "2", "acct": "2100", "ll": "L-1", "cr": "0.00", "dr": "855.00"},
+           {"tx": "2", "acct": "1200", "ll": "", "cr": "855.00", "dr": "0.00"}]
+DE_MAPS = [{"source_field": "cr", "target": "ledger.amount", "transform": "pounds_to_pence"},
+           {"source_field": "dr", "target": "ledger.amount", "transform": "negative_pounds_to_pence"}]
+DE_SPEC = {"transaction": "tx", "account": "acct", "bank": ["1200"]}
+
+
+def test_double_entry_is_taken_only_when_every_transaction_is_a_balanced_pair():
+    heads = list(DE_ROWS[0])
+    assert normalize.double_entry_problem(DE_SPEC, heads, DE_MAPS, DE_ROWS) is None
+    off = [dict(r) for r in DE_ROWS]
+    off[3]["cr"] = "850.00"                                             # the bank side is £5 short
+    assert "1 of 2 transactions" in normalize.double_entry_problem(DE_SPEC, heads, DE_MAPS, off)
+    alone = DE_ROWS[:3]                                                 # transaction 2 has no bank line
+    assert "'2'" in normalize.double_entry_problem(DE_SPEC, heads, DE_MAPS, alone)
+    assert "not a value" in normalize.double_entry_problem({**DE_SPEC, "bank": ["9999"]}, heads, DE_MAPS, DE_ROWS)
+    assert "not a column" in normalize.double_entry_problem({**DE_SPEC, "account": "nominal"}, heads, DE_MAPS, DE_ROWS)
+
+
+def test_the_bank_side_is_left_out_and_counted_once(tmp_path):
+    from letmiga import staging
+    write_csv(tmp_path / "ledger.csv", DE_ROWS)
+    con = db.connect(":memory:")
+    con.execute("INSERT INTO runs (run_id, source_folder, started_at, status) VALUES ('r', 'x', 't', 'running')")
+    intake.load_folder(con, "r", tmp_path)
+    resp = {"file_kind": "ledger", "double_entry": DE_SPEC, "mappings": [
+        m("tx", "ledger.id"), m("ll", "ledger.landlord_id"), *[x | {"confidence": 0.9} for x in DE_MAPS]]}
+    normalize.write(con, "r", normalize.ask_mapper(con, "r", lambda name, h, s: resp))
+    assert [r[0] for r in con.execute("SELECT amount FROM norm_ledger WHERE run_id = 'r' ORDER BY source_row")] == [95000, -85500]
+    errs = [e for (e,) in con.execute("SELECT error FROM parse_problems WHERE run_id = 'r' AND error LIKE 'row not%'")]
+    assert errs == [f"{normalize.NOT_ROUTED}: {normalize.CONTRA}"] * 2      # conservation counts them once
+    bad = {**resp, "double_entry": {**DE_SPEC, "bank": ["2100"]}}       # the Mapper names the wrong side
+    con2 = db.connect(":memory:")
+    con2.execute("INSERT INTO runs (run_id, source_folder, started_at, status) VALUES ('r', 'x', 't', 'running')")
+    intake.load_folder(con2, "r", tmp_path)
+    normalize.write(con2, "r", normalize.ask_mapper(con2, "r", lambda name, h, s: bad))
+    assert con2.execute("SELECT COUNT(*) FROM norm_ledger WHERE run_id = 'r'").fetchone()[0] == 4   # every line read
+    assert con2.execute("SELECT 1 FROM parse_problems WHERE run_id = 'r' AND error LIKE 'double_entry not used%'").fetchone()

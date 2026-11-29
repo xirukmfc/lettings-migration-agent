@@ -13,9 +13,21 @@ operations, applied in order:
 - shuffle_columns: files = "all" or a list; a fixed order from a hash, the first column kept
   first when `keep_first` is true
 
+- double_entry: file, ref, amount, refs, type, account, transaction, debit, credit, bank, accounts
+  (client account names: landlord, deposit, unallocated): an accounts export. Each line becomes a
+  transaction of two lines: the client's account (credit for money held for the client, debit
+  for money paid out) and the other way on the bank account, with the refs left empty. The bank
+  line's own ref is the client line's with a "B" after it. (decided 2026-11-29)
+- unpad_ids: columns = {file: [headers]}, share: that share of the cells (picked by a hash) is
+  written without leading zeros and with a space after it ('L-002' as 'L-2 '), as another system
+  writes the same id. Record ids keep their own form; only the references change.
+
 Nothing is lost: every cell of the base tables is in exactly one output file, except key columns,
-which are repeated. tests/test_reshape.py checks that.
+which are repeated. tests/test_reshape.py checks that (double_entry adds the bank side).
 """
+
+import re
+from decimal import Decimal
 
 import hashlib
 from dataclasses import dataclass, field
@@ -113,6 +125,54 @@ def shuffle_columns(tables: list[Table], op: dict, salt: str) -> list[Table]:
     return out
 
 
+def double_entry(tables: list[Table], op: dict) -> list[Table]:
+    i = _find(tables, op["file"])
+    t = tables[i]
+    assert not t.total_row, "double_entry: a ledger with a TOTAL line is not an accounts export"
+    h = list(t.headers)
+    col = {name: h.index(name) for name in [op["amount"], op["type"], *op["refs"]]}
+    out_headers = [op["transaction"], op["account"]] + [x for x in h if x != op["amount"]] + [op["debit"], op["credit"]]
+    deposit = re.compile(r"\bdep(osit)?s?\b", re.I)
+    rows = []
+    for n, r in enumerate(t.rows, start=1):
+        value = Decimal(r[col[op["amount"]]] or "0")
+        refs_given = any(r[col[x]] for x in op["refs"])
+        acct = (op["accounts"]["deposit"] if deposit.search(r[col[op["type"]]] or "")
+                else op["accounts"]["landlord"] if refs_given else op["accounts"]["unallocated"])
+        rest = [c for k, c in enumerate(r) if h[k] != op["amount"]]
+        size = f"{abs(value):.2f}"
+        client = [f"TX-{n:05d}", acct] + rest + (["0.00", size] if value >= 0 else [size, "0.00"])
+        bank_rest = [("" if h[k] in op["refs"] else (c + "B" if h[k] == op["ref"] else c))
+                     for k, c in enumerate(r) if h[k] != op["amount"]]
+        bank = [f"TX-{n:05d}", op["bank"]] + bank_rest + ([size, "0.00"] if value >= 0 else ["0.00", size])
+        rows += [client, bank]
+    return tables[:i] + [Table(t.name, out_headers, rows)] + tables[i + 1:]
+
+
+def _unpad(v: str) -> str:
+    return re.sub(r"\d+", lambda m: str(int(m.group())), v) + " "
+
+
+def unpad_ids(tables: list[Table], op: dict, salt: str) -> list[Table]:
+    out = []
+    for t in tables:
+        cols = op["columns"].get(t.name)
+        if not cols:
+            out.append(t)
+            continue
+        idx = [t.headers.index(c) for c in cols]
+        rows = []
+        for n, r in enumerate(t.rows):
+            r = list(r)
+            for k in idx:
+                pick = int(hashlib.sha256(f"{salt}|{t.name}|{n}|{k}".encode()).hexdigest()[:8], 16) / 0xFFFFFFFF
+                if r[k] and pick < op["share"]:
+                    r[k] = _unpad(r[k])
+            rows.append(r)
+        out.append(Table(t.name, list(t.headers), rows, t.total_row))
+    return out
+
+
 def apply(tables: list[Table], ops: list[dict], salt: str) -> list[Table]:
     for op in ops:
         kind = op["op"]
@@ -124,6 +184,10 @@ def apply(tables: list[Table], ops: list[dict], salt: str) -> list[Table]:
             tables = join(tables, op)
         elif kind == "shuffle_columns":
             tables = shuffle_columns(tables, op, salt)
+        elif kind == "double_entry":
+            tables = double_entry(tables, op)
+        elif kind == "unpad_ids":
+            tables = unpad_ids(tables, op, salt)
         else:
             raise NotImplementedError(f"reshape: unknown op {kind!r}")
     return tables

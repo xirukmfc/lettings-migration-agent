@@ -148,6 +148,8 @@ def validate_format(answer) -> list[str]:
                 p.append(f"mappings[{i}].confidence must be a number from 0 to 1")
     if answer.get("split_by") is not None and not isinstance(answer.get("split_by"), dict):
         p.append("split_by must be null or an object")
+    if answer.get("double_entry") is not None and not isinstance(answer.get("double_entry"), dict):
+        p.append("double_entry must be null or an object")
     if not isinstance(answer.get("unmapped_fields", []), list):
         p.append("unmapped_fields must be a list")
     return p
@@ -170,6 +172,15 @@ def trial_problems(answer: dict, rows: list[dict]) -> list[str]:
             out.append(f"{label(m)} -> {m['target']}: the column also holds {missing[:8]}, which values / "
                        "sign_by do not list: list every value the column holds")
     return out
+
+
+def double_entry_check(answer: dict, headers: list[str], rows: list[dict]) -> list[str]:
+    """SPEC §6 double_entry: the same check code makes before it skips the bank lines."""
+    from ..normalize import double_entry_problem
+    if not answer.get("double_entry"):
+        return []
+    why = double_entry_problem(answer["double_entry"], headers, answer.get("mappings", []), rows)
+    return [f"double_entry: {why}"] if why else []
 
 
 def trial(mappings: list[dict], rows: list[dict]) -> list[dict]:
@@ -245,7 +256,8 @@ class LLMMapper:
         rows = self._rows
 
         def check(answer):
-            return validate(answer) or bank_statement_size(answer, n_rows) or trial_problems(answer, rows(0, 10 ** 7))
+            return validate(answer) or bank_statement_size(answer, n_rows) or trial_problems(answer, rows(0, 10 ** 7)) \
+                or double_entry_check(answer, headers, rows(0, 10 ** 7))
 
         try:
             return self.client.ask_json("mapper", render_prompt(steps), user, check, TOOLS, tools)

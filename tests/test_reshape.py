@@ -131,3 +131,33 @@ def test_reshaped_files_have_neutral_names():
 def test_reshaped_format_keeps_the_base_layout_errors():
     from letmiga.generator.export import traits
     assert traits(load_format("format1_reshaped")) == traits(load_format("format1"))
+
+
+# --- an accounts export in double entry, and ids written another way (decided 2026-11-29) --------
+
+DE = {"op": "double_entry", "file": "ledger.csv", "ref": "Ref", "amount": "Amount", "type": "Type",
+      "refs": ["Tenancy", "Landlord"], "account": "Account", "transaction": "Tx", "debit": "Dr", "credit": "Cr",
+      "bank": "1200 Bank", "accounts": {"landlord": "2100 Landlords", "deposit": "2200 Deposits", "unallocated": "2300 Suspense"}}
+
+
+def test_double_entry_writes_each_line_on_the_client_account_and_the_bank():
+    t = Table("ledger.csv", ["Ref", "Tenancy", "Landlord", "Type", "Amount"],
+              [["E1", "T-1", "L-1", "Rent Receipt", "950.00"], ["E2", "", "L-1", "Landlord Payment", "-855.00"],
+               ["E3", "T-1", "L-1", "Deposit Received", "1200.00"], ["E4", "", "", "Receipt", "250.00"]])
+    [out] = reshape.apply([t], [DE], "s")
+    rows = [dict(zip(out.headers, r)) for r in out.rows]
+    assert len(rows) == 8 and {r["Tx"] for r in rows} == {"TX-00001", "TX-00002", "TX-00003", "TX-00004"}
+    client = [r for r in rows if r["Account"] != "1200 Bank"]
+    assert [r["Account"] for r in client] == ["2100 Landlords", "2100 Landlords", "2200 Deposits", "2300 Suspense"]
+    assert (client[0]["Cr"], client[0]["Dr"], client[1]["Dr"]) == ("950.00", "0.00", "855.00")
+    bank = [r for r in rows if r["Account"] == "1200 Bank"]
+    assert all(r["Tenancy"] == r["Landlord"] == "" for r in bank) and bank[0]["Ref"] == "E1B" and bank[0]["Dr"] == "950.00"
+
+
+def test_unpad_ids_writes_a_share_of_refs_another_way_and_keeps_their_form():
+    from letmiga.keys import record_id
+    t = Table("ledger.csv", ["Ref", "Landlord"], [[f"E{i}", f"L-{i:03d}"] for i in range(1, 201)])
+    [out] = reshape.apply([t], [{"op": "unpad_ids", "share": 0.35, "columns": {"ledger.csv": ["Landlord"]}}], "s")
+    changed = [(a[1], b[1]) for a, b in zip(t.rows, out.rows) if a[1] != b[1]]
+    assert 40 < len(changed) < 100 and all(record_id(a) == record_id(b) for a, b in changed)
+    assert [r[0] for r in out.rows] == [r[0] for r in t.rows]          # the record ids themselves stay
