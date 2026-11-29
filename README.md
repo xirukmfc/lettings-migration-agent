@@ -109,7 +109,7 @@ out of the repo. Latest rows of `eval/history.csv` (found / planted, false merge
 `format1_split_rows` and `format1_landlord_3_tables` were run by hand on the run screen and have
 no eval row. Older rows were made before later fixes; `docs/decisions.md` says what changed.
 
-No real CRM export has been run yet.
+No real CRM export has been run yet. Columns with no field in the schema are listed, not carried over.
 
 ## Evaluate
 
