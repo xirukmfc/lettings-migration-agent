@@ -9,6 +9,12 @@ client-money risks. It decides what fixed rules allow, sends the rest to a perso
 evidence, and imports the clean records into the buyer's system. If the money does not
 reconcile to the penny, it stops and writes nothing.
 
+Why it matters: agencies that grow by buying other agencies still move each acquired portfolio
+by hand. Every seller brings its own CRM, so the layout of the export is unknown until it
+arrives, and a wrong client-money balance is the costliest mistake in the move. Public job
+postings of one such UK lettings group ask for integration in "days rather than weeks"
+(`docs/product-discovery.md`).
+
 | Read next | |
 |---|---|
 | [`AGENT.md`](AGENT.md) | the five model roles, models, who decides what, keys, cost |
