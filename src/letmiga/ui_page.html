@@ -229,6 +229,12 @@
   svg.tree .node.ledger rect { fill: var(--head); stroke-dasharray: 3 3; }
   svg.tree text.l { font: 600 12.5px var(--sans); fill: var(--ink); }
   svg.tree text.s { font: 11px var(--sans); fill: var(--soft); }
+  tr.diff td { background: var(--yel-bg); }
+  tr.diff td:first-child { color: var(--yel-ink); font-weight: 500; }
+  .changed-val { font-weight: 600; }
+  details.more { margin-top: 28px; }
+  details.more summary { color: var(--soft); font-size: 13px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; align-items: start; }
   a.ref { font-size: 12.5px; color: var(--soft); text-decoration: underline; text-decoration-color: var(--line);
           text-underline-offset: 3px; }
   a.ref:hover { color: var(--ink); text-decoration-color: currentColor; }
@@ -310,7 +316,7 @@ const total = (o) => Object.values(o || {}).reduce((a, v) => a + v, 0);
 function show(v, type) { if (v === null || v === undefined) return "—"; return type === "pence" && typeof v === "number" ? pounds(v) : v; }
 const cap = (x) => x ? x[0].toUpperCase() + x.slice(1) : x;
 // Field names as people say them; the data keeps its own names (kind, bank_key...)
-const FIELD_LABEL = {kind: "Type", bank_key: "Bank details", tenancy_id: "Tenancy", tenant_id: "Tenant",
+const FIELD_LABEL = {kind: "Type", bank_key: "Bank details", bank: "Bank details", tenancy_id: "Tenancy", tenant_id: "Tenant",
   landlord_id: "Landlord", property_id: "Property", client_id: "Client", is_lead: "Lead tenant",
   building_no: "Building", rent_monthly: "Rent per month", rent_amount: "Rent", rent_frequency: "Rent paid",
   epc_valid_until: "EPC valid until", uprn: "UPRN", registration_no: "Scheme registration", held_by: "Held by",
@@ -849,53 +855,55 @@ async function postJSON(url, body) {
                              body: JSON.stringify(body || {})});
   return {ok: r.ok, body: await r.json()};
 }
+// One item's question and choices, or its decision with Undo: the same on To review and on a case page
+function decisionBox(run, it) {
+  const box = (it.choices || []).some(c => c.confirm) ? h("input", {type: "checkbox"}) : null;
+  const decide = async (c) => {
+    const field = $("person"), who = (field ? field.value : localStorage.getItem("letmiga.person") || "").trim();
+    if (!who) { if (field) field.focus(); return alert("Type your name first: every decision carries it."); }
+    localStorage.setItem("letmiga.person", who);
+    const r = await postJSON("/api/run/" + enc(run) + "/review/" + enc(it.key),
+                             {choice: c.choice, person: who, confirmed: c.confirm && box ? box.checked : false});
+    if (!r.ok) alert(r.body.error); tick(true);
+  };
+  const undo = async () => {
+    const r = await postJSON("/api/run/" + enc(run) + "/review/" + enc(it.key) + "/undo");
+    if (!r.ok) alert(r.body.error); tick(true);
+  };
+  return it.decision
+    ? h("div", {class: "item-q"}, pill(it.decision.choice === "hold" ? "review" : "clean", it.decision.choice === "hold" ? "Held" : "Decided"),
+        h("span", {}, it.decision.label), h("span", {class: "muted"}, "by " + it.decision.person),
+        h("button", {class: "btn small", onclick: undo}, "Undo"))
+    : h("div", {class: "item-q"}, h("b", {}, it.ask),
+        (it.choices || []).map(c => h("button", {class: "btn small" + (c.choice === "hold" ? "" : " choice"), onclick: () => decide(c)}, c.label)),
+        box ? h("label", {class: "muted", style: "display:inline-flex;gap:6px;align-items:center"}, box,
+          (it.choices.find(c => c.confirm) || {}).confirm) : null);
+}
+const personField = () => h("label", {class: "search", title: "Every decision carries this name"}, h("span", {class: "muted"}, "Deciding as"),
+  h("input", {id: "person", value: localStorage.getItem("letmiga.person") || "", placeholder: "your name", style: "min-width:140px",
+    onchange: (e) => localStorage.setItem("letmiga.person", e.target.value.trim())}));
+
 function drawReview(s, items, filter) {
   const run = s.run.run_id;
-  const person = localStorage.getItem("letmiga.person") || "";
   const state = (it) => !it.decision ? "waiting" : it.decision.choice === "hold" ? "held" : "decided";
   const groups = [["waiting", "Waiting"], ["decided", "Decided"], ["held", "Held"], ["all", "All"]];
   filter = filter || "waiting";
   const shown = items.filter(it => filter === "all" || state(it) === filter);
   const open = (it) => it.kind === "case" ? link(run, "case", it.case_id) : link(run, "record", ...it.records[0].split(":"));
-  const decide = async (it, c, box) => {
-    const who = $("person").value.trim();
-    if (!who) { $("person").focus(); return alert("Type your name first: every decision carries it."); }
-    localStorage.setItem("letmiga.person", who);
-    const r = await postJSON("/api/run/" + enc(run) + "/review/" + enc(it.key),
-                             {choice: c.choice, person: who, confirmed: box ? box.checked : false});
-    if (!r.ok) alert(r.body.error); tick(true);
-  };
-  const undo = async (it) => {
-    const r = await postJSON("/api/run/" + enc(run) + "/review/" + enc(it.key) + "/undo");
-    if (!r.ok) alert(r.body.error); tick(true);
-  };
   frame(s, "To review", {actions: reviewedBtn(s), meta: [h("span", {class: "meta"}, nf(items.filter(i => !i.decision).length) + " wait for a person")]},
     h("div", {class: "toolbar"},
       h("div", {class: "seg", role: "group", "aria-label": "Show"}, groups.map(([k, l]) =>
         h("button", {"aria-pressed": filter === k ? "true" : "false", onclick: () => { location.hash = link(run, "review", k); }},
           l, h("span", {class: "count"}, k === "all" ? items.length : items.filter(i => state(i) === k).length)))),
-      h("span", {class: "grow"}),
-      h("label", {class: "search", title: "Every decision carries this name"}, h("span", {class: "muted"}, "Deciding as"),
-        h("input", {id: "person", value: person, placeholder: "your name", style: "min-width:140px",
-          onchange: (e) => localStorage.setItem("letmiga.person", e.target.value.trim())}))),
+      h("span", {class: "grow"}), personField()),
     shown.length ? shown.map(it => {
-      const box = (it.choices || []).some(c => c.confirm) ? h("input", {type: "checkbox"}) : null;
       return h("div", {class: "item" + (it.decision ? " done" : "")},
         h("div", {class: "item-head"},
           h("a", {href: open(it), class: "item-title"}, it.case_type ? (LABEL[it.case_type] || it.case_type) : "Record flagged"),
           h("span", {class: "muted mono"}, it.records.join(" · ")),
           h("span", {class: "grow"}),
           h("span", {class: "muted"}, "suggested by " + it.suggested_by)),
-        it.decision
-          ? h("div", {class: "item-q"}, pill(it.decision.choice === "hold" ? "review" : "clean",
-                it.decision.choice === "hold" ? "Held" : "Decided"),
-              h("span", {}, it.decision.label), h("span", {class: "muted"}, "by " + it.decision.person),
-              h("button", {class: "btn small", onclick: () => undo(it)}, "Undo"))
-          : h("div", {class: "item-q"}, h("b", {}, it.ask),
-              (it.choices || []).map(c => h("button", {class: "btn small" + (c.choice === "hold" ? "" : " choice"),
-                onclick: () => decide(it, c, c.confirm ? box : null)}, c.label)),
-              box ? h("label", {class: "muted", style: "display:inline-flex;gap:6px;align-items:center"}, box,
-                (it.choices.find(c => c.confirm) || {}).confirm) : null),
+        decisionBox(run, it),
         h("div", {class: "item-why", title: plain(it.reason)}, plain(it.reason)));
     }) : callout("calm", h("b", {}, filter === "waiting" ? "Nothing waits. " : "Nothing here. "),
                  filter === "waiting" ? "Every item has a decision." : ""));
@@ -997,37 +1005,127 @@ function actionSays(p) {
 // pence in text ("136500p") read as pounds
 const plain = (s) => String(s || "").replace(/(-?\d{1,3}(?:,\d{3})+|-?\d+)p\b/g, (_, n) => pounds(+n.replaceAll(",", "")));
 
-function drawCase(s, d) {
+// The case in one look: what happened, the decision (if a person decides), the records side by side,
+// the evidence not already shown; everything technical folded under Details
+// One short sentence per kind of case, from the run's own data; the agent's full text stays in Details
+const KEY_SAYS = {bank_key: "bank details", email: "email", phone: "phone", company_number: "company number",
+  address: "address", uprn: "UPRN", name: "name"};
+function keysSaid(rule) {
+  const m = /same ([a-z_, ]+)/.exec(rule || "");
+  return m ? m[1].split(/,\s*/).map(k => KEY_SAYS[k.trim()] || k.trim().replaceAll("_", " ")).join(" and ") : null;
+}
+function summary(c, d, p) {
+  const rule = (p.rule_applied || "").replace(/^SPEC §[\d.]+ [^:]+: /, "");
+  const ids = d.records.map(r => r.ref.split(":")[1]);
+  const merged = d.changes.find(x => x.op === "merge");
+  const ours = (d.evidence.find(e => /^ours:/.test(e.ref)) || {}).ref;
+  const ourId = ours ? ours.split(":").pop() : null;
+  const reg = (d.evidence.find(e => e.kind === "registry") || {}).summary || "";
+  const keys = keysSaid(rule);
+  const T = {
+    duplicate_landlord: () => merged ? `Same ${keys || "strong key"}: ${merged.target_id} merged into ${JSON.parse(merged.new_value)}.` : null,
+    duplicate_property: () => merged ? `Same ${keys || "address"}: ${merged.target_id} merged into ${JSON.parse(merged.new_value)}.` : null,
+    similar_landlords: () => c.status === "no_action" ? "Same surname and postcode, but no bank details, email or phone in common: kept apart." : null,
+    unit_variant: () => c.status === "flagged" ? "A note says they are one flat; nothing in the data confirms it." : null,
+    joint_tenant_cell: () => c.status === "applied" ? "Two people in one tenant name field: split into two tenants." : null,
+    expired_tenancy: () => c.status === "no_action" ? "Payments continued after the end date: the tenant stayed on, the tenancy stays live."
+      : c.status === "applied" ? "No payments after the end date: the tenancy is marked ended." : null,
+    deposit_mismatch: () => "The tenancy and the deposit file give different deposit amounts.",
+    in_ours: () => `Same ${keys || "strong key"} as our ${ourId || "record"}: linked to it.`,
+    differs_from_ours: () => {
+      const said = d.evidence.map(e => /^([a-z_]+): ours (.+?) \((.+?)\), export (.+?) \((.+?)\);/.exec(e.summary || "")).filter(Boolean)
+        .map(([, f, o, od, x, xd]) => `${(FIELD_LABEL[f] || f).toLowerCase()}: ours ${o.replace(/^'|'$/g, "")} (${day(od)}), `
+          + `the export ${x.replace(/^'|'$/g, "")} (${day(xd)})`);
+      return `It is our ${ourId || "record"}; ` + (said.length ? said.join("; ") : "some details differ") + ".";
+    },
+    maybe_in_ours: () => `Same name and postcode as our ${ourId || "record"}, but no other key in common.`,
+    ours_duplicate: () => "Its details match two of our records, so it cannot be linked to one.",
+    company_not_active: () => reg ? `Companies House: ${reg.split(": ").slice(1).join(": ") || reg}.` : null,
+    company_not_found: () => "The company number is not on the Companies House register.",
+    epc_expired: () => { const m = /valid until (\d{4}-\d{2}-\d{2})/.exec(reg); return m ? `The EPC register says the certificate expired on ${day(m[1])}.` : null; },
+    negative_client_balance: () => "This landlord's client ledger is below zero: other clients' money covered the gap.",
+    client_balance_mismatch: () => "The old system's client report and the ledger disagree for this landlord.",
+    unprotected_deposit: () => "The deposit has no scheme registration.",
+    document_not_read: () => "This document could not be read.",
+    registry_silent: () => "The register did not answer.",
+  };
+  const said = T[c.case_type] ? T[c.case_type]() : null;
+  if (said) return said;
+  const text = plain(p.agent === "identity" && p.rationale ? p.rationale : rule).replace(/^a person must decide: /, "");
+  return cap(text.length > 180 ? text.slice(0, 180).replace(/\s+\S*$/, "") + "…" : text);
+}
+function caseTable(run, d) {
+  const recs = d.records;
+  if (!recs.length) return null;
+  if (new Set(recs.map(r => r.ref.split(":")[0])).size > 1)   // different kinds of record: one card each, no comparing
+    return h("div", {class: "cards"}, recs.map(r => caseTable(run, {...d, records: [r]})));
+  const changedAny = recs.some(r => r.after && r.fields.some(f => r.before && String(r.after[f]) !== String(r.before[f])));
+  // a merged record is drawn in grey: it does not go to the import on its own
+  const fields = [...new Set(recs.flatMap(r => r.fields.filter(f => (r.before && r.before[f] != null) || (r.after && r.after[f] != null))))];
+  const cell = (r, f) => {
+    const b = r.before ? r.before[f] : null, a = r.after ? r.after[f] : null;
+    if (!r.after) return h("span", {class: "gone"}, f === "id" ? "merged into " + (r.target_id || "?") : show(b, r.types[f]));
+    if (String(a) !== String(b)) return h("span", {class: "changed-val"}, h("span", {class: "muted"}, show(b, r.types[f]) + " → "), show(a, r.types[f]));
+    return show(b, r.types[f]);
+  };
+  const norm = (v) => String(v ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");   // the format aside
+  const differs = (f) => recs.length > 1 && new Set(recs.map(r => norm((r.after || r.before || {})[f]))).size > 1;
+  const found = (r) => d.evidence.filter(e => e.ref === r.ref).map(e => plain(e.summary)).join("; ");
+  const heads = recs.map(r => h("a", {href: link(run, "record", ...r.ref.split(":")), class: "mono", style: "text-decoration:none"},
+    (TABLE_LABEL[r.ref.split(":")[0]] || "") + " " + r.ref.split(":")[1]));
+  return grid([h("span", {}, recs.length > 1 ? "Records side by side" : "Record"), ...heads.map(x => h("span", {}, x))].map(x => x),
+    [fields.filter(f => f !== "id").map(f => h("tr", {class: differs(f) ? "diff" : ""},
+       h("td", {class: "muted"}, fieldName(f)), recs.map(r => h("td", {}, cell(r, f))))),
+     recs.some(r => found(r)) ? h("tr", {}, h("td", {class: "muted"}, "Check found"), recs.map(r => h("td", {class: "muted"}, found(r) || "—"))) : null],
+    recs.some(r => r.source) ? [h("span", {}, recs.map(r => r.ref.split(":")[1] + ": " + (r.source || "—")).join(" · ")),
+      h("span", {}, recs.filter(r => !r.after).map(r => r.ref.split(":")[1] + " is merged into " + (r.target_id || "?")).join("; ")
+        || (changedAny ? "Values after → show what will be imported" : "Nothing changes in these records"))] : null);
+}
+function drawCase(s, d, item) {
   const run = s.run.run_id, c = d.case, p = d.proposals[0] || {};
   const person = d.changes.find(x => String(x.decided_by || "").startsWith("person:"));
   const result = person ? "Decided by " + person.decided_by.slice(7) + "."
-    : c.status === "applied" ? "Applied automatically by the rules; the changes are below."
-    : c.status === "no_action" ? "Checked: nothing needs changing. The record goes in as it is."
-    : c.status === "flagged" ? "Waits for a person (To review)." : cap(c.status) + ".";
-  const who = p.agent === "identity" ? "The Identity agent" : "Code";
+    : c.status === "applied" ? "Applied automatically by the rules."
+    : c.status === "no_action" ? "Checked: nothing needs changing."
+    : c.status === "flagged" ? "A person decides." : cap(c.status) + ".";
+  const extra = d.evidence.filter(e => !d.records.some(r => r.ref === e.ref));
   frame(s, c.case_id, {crumb: backTo(run, [link(run, "cases"), "Cases"]),
       meta: [pill(c.status, c.status), h("span", {}, LABEL[c.case_type] || c.case_type)]},
-    callout(c.status === "flagged" ? "warn" : "calm",
-      h("div", {}, h("b", {}, "Problem: "), LABEL[c.case_type] || c.case_type, "."),
-      h("div", {style: "margin-top:4px"}, h("b", {}, "Found: "), who + " proposed to " + actionSays(p) + ". ",
-        plain(p.rationale || "")),
-      h("div", {style: "margin-top:4px"}, h("b", {}, "Result: "), result)),
-    h("dl", {class: "kv"},
-      h("dt", {}, "Proposed"), h("dd", {}, (p.agent === "identity" ? "Identity agent" + (p.model ? " (" + p.model + ")" : "") : "code") + ": " + actionSays(p)),
-      h("dt", {}, "Rule"), h("dd", {}, plain(p.rule_applied) || "—"),
-      d.proposals.length > 1 ? [h("dt", {}, "Then"), h("dd", {}, d.proposals.slice(1).map(x => x.agent + ": " + (x.rule_applied || x.rationale)).join("; "))] : null),
-    sec("Records"),
-    d.records.map(r => [h("div", {class: "toolbar", style: "margin:18px 0 8px"},
-        h("a", {href: link(run, "record", ...r.ref.split(":")), class: "mono", style: "text-decoration:none"}, r.ref),
-        r.source ? h("span", {class: "muted"}, r.source) : null),
-      compareTable(r, "To import")]),
-    d.evidence.length ? [sec("Evidence"), grid(["Type", "Source", "What it says"], d.evidence.map(e => {
-      const [kind, where, quote] = evidenceRef(run, e);
-      return h("tr", {}, h("td", {class: "muted", style: "white-space:nowrap"}, kind), h("td", {}, where),
-        h("td", {}, plain((e.summary || "").replace(/^note \([a-z_]+\): /, "")),
-          quote ? h("div", {class: "muted"}, h("q", {}, quote)) : null)); }))] : null,
-    sec("Changes"), d.changes.length ? grid(["Change", "Op", "Record", "Field", "From", "To", "Rule"], changeRows(d.changes, run, true))
-      : h("p", {class: "empty"}, c.status === "flagged" ? "Waits for a person." : "No changes."));
+    h("div", {class: "item" + (c.status === "flagged" && !(item && item.decision) ? "" : " done")},
+      h("div", {}, summary(c, d, p), " ", h("b", {}, result)),
+      item ? [decisionBox(run, item), item.decision || localStorage.getItem("letmiga.person") ? null
+        : h("div", {style: "margin-top:10px"}, personField())] : null),
+    h("div", {style: "margin-top:18px"}, caseTable(run, d)),
+    extra.length ? [sec("Evidence"), grid(["Source", "What it says"], extra.map(e => {
+      const [, where, quote] = evidenceRef(run, e);
+      return h("tr", {}, h("td", {style: "white-space:nowrap"}, where),
+        h("td", {}, plain((e.summary || "").replace(/^note \([a-z_]+\): /, "")), quote ? h("div", {class: "muted"}, h("q", {}, quote)) : null)); }))] : null,
+    d.changes.length ? [sec("Changes"), h("p", {style: "margin:0"}, changeSummary(d.changes))] : null,
+    h("details", {class: "more"}, h("summary", {}, "Details"),
+      h("dl", {class: "kv", style: "margin-top:10px"},
+        h("dt", {}, "Proposed by"), h("dd", {}, (p.agent === "identity" ? "Identity agent" + (p.model ? " (" + p.model + ")" : "") : "code") + ": " + actionSays(p)),
+        p.rationale ? [h("dt", {}, "Reasoning"), h("dd", {}, plain(p.rationale))] : null,
+        h("dt", {}, "Rule"), h("dd", {}, plain(p.rule_applied) || "—"),
+        d.proposals.length > 1 ? [h("dt", {}, "Then"), h("dd", {}, d.proposals.slice(1).map(x => x.agent + ": " + plain(x.rule_applied || x.rationale)).join("; "))] : null),
+      d.changes.length ? h("div", {style: "margin-top:12px"}, grid(["Change", "Op", "Record", "Field", "From", "To", "Rule"],
+        changeRows(d.changes, run, true))) : null));
+}
+// The journal of a case in one line: merges, re-pointed links by table, field changes, links to ours
+function changeSummary(ch) {
+  const val = (v) => { try { return JSON.parse(v); } catch (e) { return v; } };
+  const out = [];
+  ch.filter(x => x.op === "merge").forEach(x => out.push(x.target_id + " merged into " + val(x.new_value)));
+  const rep = ch.filter(x => x.op === "repoint");
+  if (rep.length) {
+    const by = {};
+    rep.forEach(x => { by[x.target_table] = (by[x.target_table] || 0) + 1; });
+    out.push(rep.length + " links re-pointed (" + Object.entries(by).map(([t, n]) => n + " " + (TABLE_LABEL[t] || t).toLowerCase()).join(", ") + ")");
+  }
+  ch.filter(x => x.op === "set_field").forEach(x => out.push(fieldName(x.field) + " of " + x.target_id + ": " + plain(String(val(x.old_value)))
+    + " → " + plain(String(val(x.new_value)))));
+  ch.filter(x => x.op === "create").forEach(x => out.push("created " + x.target_id));
+  ch.filter(x => x.op === "link").forEach(x => out.push(x.target_id + " linked to our " + (val(x.new_value) || {}).our_id));
+  return out.join(" · ");
 }
 
 // ---- money ---------------------------------------------------------------------------------
@@ -1114,7 +1212,10 @@ async function tick(force) {
         if (r.c === "tree") drawTree(s, r.a, r.b, await get(base + "/tree/" + enc(r.a) + "/" + enc(r.b)));
       }
       else if (r.view === "cases") drawCases(s, (await get(base + "/cases")).cases, r.a, r.b);
-      else if (r.view === "case") drawCase(s, await get(base + "/case/" + enc(r.a)));
+      else if (r.view === "case") {
+        const [cd, rv] = await Promise.all([get(base + "/case/" + enc(r.a)), get(base + "/review")]);
+        drawCase(s, cd, rv.items.find(i => i.key === r.a));
+      }
       else if (r.view === "money") drawMoney(s, await get(base + "/money"));
       else if (r.view === "calls") drawCalls(s);
       else if (r.view === "journal") drawJournal(s, (await get(base + "/journal")).changes);

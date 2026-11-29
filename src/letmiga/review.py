@@ -88,7 +88,7 @@ def question(con: sqlite3.Connection, run_id: str, key: str) -> dict:
         if bank:
             take |= {"label": "Take the export's values (bank details too)", "confirm": "I confirmed the new bank "
                      "details with the client"}
-        return {"ask": f"It is our {our_id[0] if our_id else 'client'}, but details differ. Which are right?",
+        return {"ask": "Which details are right: ours or the export's?",
                 "choices": [{"choice": "keep_ours", "label": "Keep ours"}, take, HOLD]}
     if t in ("maybe_in_ours", "ours_duplicate"):
         ids = _evidence_our_ids(con, run_id, key)
