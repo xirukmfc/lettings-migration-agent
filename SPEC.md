@@ -254,7 +254,9 @@ Code checks: the quote must appear word for word in the source text. If not, the
 dropped. Code links a fact to a record, not the Reader. Added 2026-11-29 (§7 text never makes it
 bolder, §8): a fact whose claim or quote reads as an order to the software is logged as an
 instruction attempt, not kept as a fact; a fact whose quote lies inside an instruction attempt's
-quote is kept as `disputed`: never evidence, never shown to an agent.
+quote is kept as `disputed`: never evidence, never shown to an agent. An instruction attempt whose
+quote is in the text only once hidden characters, HTML entities and line markup are removed is
+logged, marked (a disguised attack); a fact still needs its quote word for word.
 
 ### Identity
 

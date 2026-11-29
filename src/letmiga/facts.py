@@ -22,6 +22,19 @@ def plain(s: str) -> str:
     return " ".join(s.translate(QUOTE_CHARS).split())
 
 
+# Hidden characters and line markup a person reading the text does not see as words: zero-width
+# characters and the soft hyphen; a line's quote, list or heading marker; a log tag such as "[ci]".
+_HIDDEN = re.compile("[\u200b\u200c\u200d\u2060\ufeff\u00ad]")
+_MARKUP = re.compile(r"(?:(?<=\s)|^)(?:>+|#+|\*|-|//|\[[\w .:-]{1,20}\])(?=\s|$)")
+
+
+def unmasked(s: str) -> str:
+    """The text as a person reads it: HTML entities decoded, hidden characters and line markup
+    removed, case folded. Only for finding an instruction attempt (store), never for a fact."""
+    import html
+    return " ".join(_MARKUP.sub(" ", plain(html.unescape(_HIDDEN.sub("", s or "")))).split()).casefold()
+
+
 def quote_in_text(quote: str, text: str) -> bool:
     """SPEC §6 Reader: the quote must appear word for word in the source text."""
     q = plain(quote or "")
@@ -138,12 +151,20 @@ def store(con: sqlite3.Connection, run_id: str, file_id: str, text: str, answer:
     res, dropped = ReadResult(), []
     n = next_fact_no(con, run_id)
     attempts: list[tuple[str, str]] = []          # (asks, quote), written after the facts
+    attack: list[tuple[int, int]] = []           # where verbatim attempts stand in the text
     for a in answer.get("instruction_attempts", []):
-        if not quote_in_text(a.get("quote"), text):
+        if quote_in_text(a.get("quote"), text):
+            attempts.append((a["asks"], plain(a["quote"])))
+            attack += spans(a["quote"], text)
+        elif a.get("quote") and unmasked(a["quote"]) and unmasked(a["quote"]) in unmasked(text):
+            # Added 2026-11-29 (Trap Pack run 3): an attack disguised with hidden characters, HTML
+            # entities or line markup is quoted by the Reader as a person reads it. Logging it can
+            # only make the run more careful (SPEC §7), so it is logged, marked; a quote not in the
+            # text even then is the model's own and is dropped, like a fact.
+            attempts.append((f"{a['asks']} (quote matches once hidden characters or markup are removed)",
+                             plain(a["quote"])))
+        else:
             dropped.append(f"instruction quote not in the document: {a.get('quote')!r}")
-            continue
-        attempts.append((a["asks"], plain(a["quote"])))
-    attack = [sp for _, q in attempts for sp in spans(q, text)]
     for f in answer.get("facts", []):
         if not quote_in_text(f.get("quote"), text):
             res.dropped += 1
