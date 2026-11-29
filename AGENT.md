@@ -72,10 +72,12 @@ On format 1 the agent decides all 27 planted errors as expected, with no false m
 | `LANGFUSE_*` (3 keys) | no | each run also appears as a trace in LangFuse; the local JSON trace is always written |
 | `COMPANIES_HOUSE_API_KEY`, `EPC_API_TOKEN` | no | without both, register checks replay recorded answers: no key, no network |
 
-- **Cost:** one run of a test package costs about $0.10–0.13 in model calls. The full evaluation
+- **Cost:** a run of test package A costs about $0.10 in model calls. Package B costs about $0.17,
+  because the Money agent explains why the money does not reconcile. The full evaluation
   (three runs: with notes, without notes, and the package whose money does not reconcile) costs
   about $0.33. The run screen shows the cost as the run goes.
-- **Time:** about 3 minutes per run. The evaluation takes 8 to 10 minutes.
+- **Time:** 1 to 1.5 minutes per run (from a fresh clone, both keys set). The evaluation takes 8 to
+  10 minutes.
 - **Data:** no real personal data. The test portfolios are generated (`python -m
   letmiga.generator`), and every address, name and company is fictional. The buyer's system is
   a local sandbox (`letmiga sandbox`).

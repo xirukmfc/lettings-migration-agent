@@ -48,8 +48,9 @@ cp -r generated/format1/handover_A inbox/     # the money reconciles: the run im
 cp -r generated/format1/handover_B inbox/     # one extra ledger row: the run stops at the money gate
 ```
 
-**What a test run costs:** about $0.10–0.13 in model calls and about 3 minutes. The run screen
-shows the cost as it goes. Without the register keys, Companies House and EPC checks replay
+**What a test run costs:** package A about $0.10 and 1.5 minutes. Package B about $0.17 and 1 minute,
+because the Money agent explains the difference. Checked from a fresh clone on 2026-11-29. The run
+screen shows the cost as it goes. Without the register keys, Companies House and EPC checks replay
 recorded answers (no key, no network). The data is generated, and every name, address and
 company in it is fictional.
 
