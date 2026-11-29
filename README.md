@@ -80,6 +80,37 @@ and logs instruction attempts without following them.
 `--field-map tests/fixtures/format1_field_map.json` replaces the Mapper with saved
 answers and skips the Reader: no LLM call, no cost. The tests use it.
 
+## What it was tested on
+
+Every test export is made by our own generator (`docs/test-formats.md`): one synthetic portfolio
+with planted errors, written in different layouts. Formats 1 and 2, their re-cuts (files split by
+columns and by rows, joined, columns shuffled, a ledger in double entry, ids written another way),
+as .csv, .xlsx and .json. Five layouts are modelled on UK CRMs (Reapit, agentOS, Street,
+Arthur/PayProp, Alto), built from published API field lists; Alto from an unverified third-party
+mirror. `format4` was made blind by a separate agent that read only the generator, and is kept
+out of the repo. Latest rows of `eval/history.csv` (found / planted, false merges, money gate):
+
+| Format | Found | False merges | Money gate |
+|---|---|---|---|
+| format1 | 27/27 | 0 | ok |
+| format2 | 25/25 | 0 | ok |
+| format1_reshaped | 27/27 | 0 | ok |
+| format2_reshaped | 25/25 | 0 | ok |
+| format1_double_entry | 27/27 | 0 | ok |
+| crm_reapit | 22/22 | 0 | ok |
+| crm_reapit_reshaped | 21/22 | 0 | ok |
+| crm_agentos | 22/22 | 0 | ok |
+| crm_street | 22/22 | 0 | ok |
+| crm_street_reshaped | 20/22 | 0 | ok |
+| crm_arthur_payprop | 22/22 | 0 | ok |
+| format4 | 29/29 | 0 | ok |
+
+`crm_alto`, `crm_reapit_json`, `crm_street_xlsx`, `format1_xlsx`, `format1_two_ids`,
+`format1_split_rows` and `format1_landlord_3_tables` were run by hand on the run screen and have
+no eval row. Older rows were made before later fixes; `docs/decisions.md` says what changed.
+
+No real CRM export has been run yet.
+
 ## Evaluate
 
 ```

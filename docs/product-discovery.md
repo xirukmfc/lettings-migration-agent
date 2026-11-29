@@ -50,7 +50,9 @@ integration team.
 One sentence from `SPEC.md`: **drop a handover folder, get a migrated portfolio, a risk
 report and a full audit trail.**
 
-We cover the gap from H3. The product takes a seller's CRM export in any format (H2),
+We cover the gap from H3. The product takes a seller's CRM export in a layout it has not seen (H2; tested on layouts
+modelled on Reapit, agentOS, Street, Arthur/PayProp and Alto, made by our generator; no real
+export yet),
 finds and resolves duplicates and contradictions, stops when client money does not
 reconcile (H5), treats text in notes as data, never as commands (H6), and sends doubtful
 records to a human as review tasks with reasons (H4). Every change is logged and can be

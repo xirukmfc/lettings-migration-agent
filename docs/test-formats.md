@@ -11,8 +11,9 @@ Each format has two packages:
 
 ## The formats
 
-"Eval" is the last evaluation result on that format (found / planted errors that apply to it), as
-of 2026-11-29. "not run" means the format has not been through an evaluation with live models yet.
+"Eval" is the last row of `eval/history.csv` for that format (found / planted errors that apply
+to it), as of 2026-11-29. "not run" means the format has not been through an evaluation with live
+models yet. These are layouts made by our generator; no real CRM export has been run.
 
 | Format | Files | What it tests | Eval |
 |---|---|---|---|
@@ -22,14 +23,17 @@ of 2026-11-29. "not run" means the format has not been through an evaluation wit
 | `format2_reshaped` | CSV | Format 2 re-cut: contacts split by rows, tenancies split by columns, deposits beside the rent, ledger split by rows | 25/25 |
 | `format1_xlsx` | XLSX | Format 1 as one Excel workbook, a sheet per table, real date and number cells | one manual run, finished |
 | `format1_two_ids` | CSV | Two identifiers per record (system number and agency reference); files point by one or the other | not run |
-| `crm_reapit` | CSV | Reapit layout: names in parts, a link file for joint tenants, the deposit inside the tenancy, credit/debit plus an amount | 21/22 |
+| `format1_split_rows` | CSV | Landlords in three files and properties in two, cut by rows | not run |
+| `format1_landlord_3_tables` | CSV | Each landlord over three files cut by columns: personal details, contacts, bank | not run |
+| `format1_double_entry` | CSV | The ledger as an accounts export in double entry (client account and bank per transaction); some refs written without leading zeros | 27/27 |
+| `crm_reapit` | CSV | Reapit layout: names in parts, a link file for joint tenants, the deposit inside the tenancy, credit/debit plus an amount | 22/22 |
 | `crm_reapit_reshaped` | CSV | Reapit re-cut: contact joined to its tenancy link, properties and landlords split by columns | 21/22 |
 | `crm_reapit_json` | JSON | Reapit as the API returns it: pages of nested objects, typed values | not run |
 | `crm_agentos` | CSV | agentOS layout: tenancy status as yes/no flags, company name in the surname, a ledger with no type | 22/22 |
-| `crm_street` | CSV | Street layout: the flat inside the building name, scheme and type in one value, a ledger posted to a tenancy or a landlord | 20/22 |
+| `crm_street` | CSV | Street layout: the flat inside the building name, scheme and type in one value, a ledger posted to a tenancy or a landlord | 22/22 |
 | `crm_street_reshaped` | CSV | Street re-cut: landlords split by rows, tenancies by columns, the ledger into three files | 20/22 |
 | `crm_street_xlsx` | XLSX | Street with each table as its own Excel file | not run |
-| `crm_arthur_payprop` | CSV | Two systems in two folders: Arthur for properties and tenancies, PayProp for landlords and money | 21/22 |
+| `crm_arthur_payprop` | CSV | Two systems in two folders: Arthur for properties and tenancies, PayProp for landlords and money | 22/22 |
 | `crm_alto` | JSON | Laid out like Alto: only system numbers as ids, an owners file linking property to landlord, a person nested in its contact | not run |
 
 Notes:
