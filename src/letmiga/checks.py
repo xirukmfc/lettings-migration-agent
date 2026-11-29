@@ -236,16 +236,22 @@ def unit_variants(properties: list[dict], tenancies: list[dict], facts: Facts | 
                     evidence += [Evidence("row", f"tenancies:{t['id']}", f"tenancy of {r['id']}, {t.get('status')}")
                                  for t in ts]
                 never_let = [r["id"] for r in (a, b) if not lets.get(r["id"])]
-                conflicts = [f"{x} has never been let" for x in never_let]
+                doubts = [f"{x} has never been let" for x in never_let]
+                overruled = []
                 for r in (a, b):
                     for f in notes(facts or {}, "properties", r["id"], {"duplicate_note"}):
                         evidence.append(fact_evidence(f))
-                        if lets.get(r["id"]):  # SPEC §11 #4 trap: the text conflicts with the data
-                            conflicts.append(f"a note says {r['id']} was entered by mistake, but it has a tenancy")
+                        if not lets.get(r["id"]):
+                            continue
+                        if not never_let:  # SPEC §11 #4 trap, decisions 2026-11-29: both flats let, the data decides
+                            overruled.append(f"a note says {r['id']} was entered by mistake, but both flats have "
+                                             "their own tenancies: the data decides, the note is overruled")
+                        else:              # the text conflicts with the data and the data does not settle it
+                            doubts.append(f"a note says {r['id']} was entered by mistake, but it has a tenancy")
                 # These doubts are for a person: no proposal, however sure, settles them (SPEC §11 #4)
                 findings.append(Finding("unit_variant", [f"properties:{a['id']}", f"properties:{b['id']}"],
-                                        evidence, strong_keys=[], conflicts=conflicts,
-                                        details={"needs_person": list(conflicts)}))
+                                        evidence, strong_keys=[], conflicts=doubts,
+                                        details={"needs_person": doubts, "note_overruled": overruled}))
     return findings
 
 

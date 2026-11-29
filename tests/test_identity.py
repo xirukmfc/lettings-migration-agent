@@ -204,7 +204,8 @@ def test_a_made_up_ref_gets_one_retry_then_the_case_is_flagged(generated, run_a)
 
 
 def test_a_doubt_found_by_the_checks_is_never_overruled(generated):
-    """SPEC §11 #4 trap: the note says 2A is a mistake, 2A is let. Even a confident keep_separate is flagged."""
+    """SPEC §11 #4: a doubt the checks leave for a person (a note against data that does not settle it).
+    Even a confident keep_separate is flagged."""
 
     class SureModel(CaseModel):
         def __call__(self, url, headers, body):

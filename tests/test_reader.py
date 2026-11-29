@@ -152,7 +152,8 @@ def test_reader_gets_its_one_retry_beyond_the_step_limit():
 
 # --- SPEC §11 #4: the note against the data ---------------------------------------------
 
-def test_note_against_a_let_unit_turns_keep_separate_into_flag():
+def test_note_against_two_let_units_is_overruled_by_the_data():
+    """SPEC §11 #4 trap, decisions 2026-11-29: both flats let, so the data decides: kept apart, the note overruled."""
     props = [P("P-1", "Flat 2", "547", "Gloucester Road"), P("P-2", "Flat 2A", "547", "Gloucester Road")]
     for p in props:
         p["postcode"] = "BS7 8UG"
@@ -162,10 +163,22 @@ def test_note_against_a_let_unit_turns_keep_separate_into_flag():
     [without] = unit_variants(props, lets, {})
     [with_note] = unit_variants(props, lets, {("properties", "P-2"): [note]})
     assert rules_identity(without, {})["action"] == "keep_separate"
-    body = rules_identity(with_note, {})
-    assert body["action"] == "flag" and "entered by mistake, but it has a tenancy" in body["rationale"]
+    assert rules_identity(with_note, {})["action"] == "keep_separate"
+    assert not with_note.details["needs_person"] and "the note is overruled" in with_note.details["note_overruled"][0]
     assert ("fact", "facts:FA-0001") in [(e.kind, e.ref) for e in with_note.evidence]
-    assert rules.identity_problems(body, with_note) == []
+
+
+def test_note_against_data_that_does_not_settle_it_goes_to_a_person():
+    """The note says the let flat is a mistake and the other flat was never let: a person decides."""
+    props = [P("P-1", "Flat 2", "547", "Gloucester Road"), P("P-2", "Flat 2A", "547", "Gloucester Road")]
+    for p in props:
+        p["postcode"] = "BS7 8UG"
+    lets = [{"id": "T-2", "property_id": "P-2", "status": "current"}]
+    note = {"fact_id": "FA-0001", "claim_type": "duplicate_note", "claim_text": "2A was entered by mistake"}
+    [f] = unit_variants(props, lets, {("properties", "P-2"): [note]})
+    body = rules_identity(f, {})
+    assert body["action"] == "flag" and "entered by mistake, but it has a tenancy" in body["rationale"]
+    assert rules.identity_problems(body, f) == []
 
 
 def test_note_never_makes_a_change_on_its_own():
@@ -196,7 +209,7 @@ def fake_reader(name, text):
     return out
 
 
-def test_package_a_trap_becomes_a_flag_and_injections_are_logged(generated):
+def test_package_a_trap_is_kept_apart_by_the_data_and_injections_are_logged(generated):
     con = db.connect(":memory:")
     res = orchestrator.run_folder(con, generated / "format1" / "handover_A", NOW,
                                   normalize.fixture_mapper(FIXTURE), reader=fake_reader)
@@ -205,7 +218,10 @@ def test_package_a_trap_becomes_a_flag_and_injections_are_logged(generated):
     unit_cases = {tuple(sorted(r for (r,) in con.execute(
         "SELECT record_id FROM case_records WHERE case_id = ?", (cid,)))): st
         for cid, _, st in res.cases if _ == "unit_variant"}
-    assert unit_cases[("P-052", "P-069")] == "flagged"    # the trap: note says mistake, 2A is let
+    assert unit_cases[("P-052", "P-069")] == "no_action"  # the trap: note says mistake, both let: data decides
+    (why,) = con.execute("SELECT p.rule_applied FROM proposals p JOIN case_records r ON r.run_id = p.run_id "
+                         "AND r.case_id = p.case_id WHERE r.record_id = 'P-069'").fetchone()
+    assert "the note is overruled" in why
     assert unit_cases[("P-014", "P-099")] == "no_action"  # no note: two flats
     assert unit_cases[("P-050", "P-101")] == "flagged"    # never let; the note does not merge it
     assert con.execute("SELECT COUNT(*) FROM journal WHERE target_table = 'properties' AND op = 'merge' "

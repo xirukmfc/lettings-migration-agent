@@ -467,9 +467,9 @@ class Builder:
                    expected_without_notes="flag", acceptable=["merge", "flag"],
                    acceptable_without_notes=["flag"], survivor=pair("B")[0],
                    detail="2A has no tenancy; a note says it was entered by mistake")
-        self.plant(4, "flat_2_vs_2a", pair("trap"), "flag", variant="trap",
-                   expected_without_notes="keep_separate",
-                   detail="note says 2A was entered by mistake, but 2A has a live tenancy")
+        # decisions 2026-11-29: both flats let, so the data decides and the note is overruled
+        self.plant(4, "flat_2_vs_2a", pair("trap"), "keep_separate", variant="trap",
+                   detail="note says 2A was entered by mistake, but both units have a live tenancy")
 
     def inject_5_joint_cells(self) -> None:
         by_ref = {t.ref: t for t in self.tenants}

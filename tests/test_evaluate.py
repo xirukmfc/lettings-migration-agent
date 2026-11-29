@@ -138,11 +138,10 @@ def test_format1_baseline_and_guardrails():
                                                      "E03-1", "E03-2", "E03-3", "E04-1", "E04-2",
                                                      "E05-1", "E05-2", "E05-3", "E05-4", "E07-1", "E07-2",
                                                      "E08-1", "E08-2", "E11-1", "E12-1",
-                                                     "E13-1", "E14-1", "E15-1"}
-    # This run is offline (saved Mapper answers, no Reader), so no note is read: the #4 trap
-    # gets its no-notes answer (keep separate). With the Reader it is a flag (test_reader.py).
+                                                     "E13-1", "E14-1", "E15-1", "E04-3"}
+    # #4 trap: both flats let, so it is kept apart with or without the note (decisions 2026-11-29)
     wrong = {i.id: i.got for i in rep.items if not i.found and i.got is not None}
-    assert wrong == {"E04-3": "unchanged"}
+    assert wrong == {}
     assert rep.facts_expected == 9 and not rep.notes_unexpected
     # SPEC §9: every planted overlap with our data gets its outcome, and nothing else is linked
     assert (rep.ours_found, rep.ours_expected, rep.wrong_links) == (12, 12, 0), rep.ours_missed

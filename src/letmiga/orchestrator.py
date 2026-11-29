@@ -674,6 +674,9 @@ def decide(con: sqlite3.Connection, run_id: str, proposals: list[Proposal], now:
             # SPEC §7: text that conflicts with the data, or a choice the export cannot make, goes to
             # a person whatever the investigator proposed
             d = rules.Decision(False, "SPEC §7 Text only / §11 #4", "a person must decide: " + "; ".join(doubts))
+        overruled = f.details.get("note_overruled") or []
+        if d.apply and overruled:  # SPEC §7 Text only, decisions 2026-11-29: say which note the data overruled
+            d = rules.Decision(True, d.rule, d.reason + "; " + "; ".join(overruled))
         if d.rule == "SPEC §7 Money":  # always flagged, with the recommendation and its basis
             d = rules.Decision(False, d.rule, f"{d.reason}; recommendation: {body['rationale']}")
         if p.problems:  # a failed code check always flags; the reason keeps what the check found

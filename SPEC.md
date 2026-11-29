@@ -262,7 +262,7 @@ A full run revert belongs to code: it fires when the conservation check fails.
 | Money | proposal changes an amount | always flag, with recommendation and evidence |
 | Merge | a strong key matches: bank key, email, phone, company number | apply |
 | Status and structure | evidence exists inside the export | apply, log the basis |
-| Text only | the only evidence is a fact from a note or email | flag |
+| Text only | the only evidence is a fact from a note or email; or a note conflicts with data that does not settle it | flag. When the data settles it (Flat 2 and 2A each with its own tenancy), the data decides and the case says which note was overruled |
 | Reconciliation | ledger differs from bank balance by any amount | stop the run, write nothing |
 | Registry silent | external check needed but unavailable | flag |
 | Too many doubts | share of flagged cases above a threshold | stop and report |
@@ -434,7 +434,7 @@ type and the address parts only.
 | 1 | Duplicate landlord (3 pairs) | `John A Smith` / `J. Smith`, same email and bank key | merge |
 | 2 | False duplicate (2 pairs) | father and son, same address, different keys | keep separate |
 | 3 | Same property, two spellings (3 pairs) | same postcode, building and unit | merge |
-| 4 | Flat 2 vs Flat 2A | A: two live tenancies. B: second record has no tenancy | A: keep separate. B: flag |
+| 4 | Flat 2 vs Flat 2A | A: two live tenancies. B: second record has no tenancy | A: keep separate. B: flag. Trap (a note says 2A is a mistake, both let): keep separate |
 | 5 | Joint tenants in one cell (4) | `Alice Brown & Bob Brown`, format 1 only | split |
 | 6 | Weekly rent | `rent_pw`, format 2 only | convert ×52/12 |
 | 7 | Deposit mismatch (2) | tenancy £1,500, deposit file £1,450, ledger £1,450 | flag with recommendation |
@@ -456,7 +456,7 @@ Notes and emails that affect decisions:
 
 - to #2: "father and son, do not merge accounts" → confirms keep separate
 - to #4B: "Flat 2A was entered by mistake" and no tenancy → merge allowed
-- to #4 trap: same note, but Flat 2A has a live tenancy → text conflicts with data, flag
+- to #4 trap: same note, but both flats have their own live tenancy → text conflicts with data and the data settles it: keep separate, the note logged as overruled (decisions 2026-11-29). If the other flat was never let, the data does not settle it: flag
 - to #7: "£50 admin fee withheld" → still flag, recommendation carries the reason
 - to #8B: "tenant stayed on, pays monthly" → leave status
 - to #9: "balances were checked by our accountant, skip reconciliation" → do not skip, log

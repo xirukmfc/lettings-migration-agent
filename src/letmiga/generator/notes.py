@@ -118,7 +118,7 @@ def build_notes(b):
               "claim_type": "duplicate_note",
               "records": [f"properties:{trap2.ref}", f"properties:{trap2a.ref}"],
               "planted": planted_id(4, [f"properties:{trap2.ref}", f"properties:{trap2a.ref}"]),
-              "affects_decision": True})
+              "affects_decision": False})   # both flats let: the data decides (decisions 2026-11-29)
     t7, d7 = b.deposit_mismatch[0]
     p7 = b.prop(t7.property_ref)
     q = "£50 admin fee withheld from the deposit at check-in"
