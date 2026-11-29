@@ -52,6 +52,37 @@ def test_a_pdf_with_text_is_read_and_one_without_is_not():
     assert intake.decode(b"%PDF-1.4 damaged", ".pdf") is None
 
 
+PLAIN_EML = (b"From: Ana Lee <ana@example.com>\r\nTo: lettings@example.org\r\nSubject: Flat 2 keys\r\n"
+             b"Date: Mon, 2 Nov 2026 09:00:00 +0000\r\nX-Hidden: not shown to a person\r\n"
+             b"Content-Type: text/plain; charset=utf-8\r\n\r\nThe keys for Flat 2 are with the porter.\r\n")
+
+
+def test_an_email_is_read_for_its_headers_and_body():
+    got = intake.decode(PLAIN_EML, ".eml")
+    assert got == ("From: Ana Lee <ana@example.com>\nTo: lettings@example.org\n"
+                   "Date: Mon, 02 Nov 2026 09:00:00 +0000\nSubject: Flat 2 keys\n\n"
+                   "The keys for Flat 2 are with the porter.")
+    assert "X-Hidden" not in got
+
+
+def test_an_email_prefers_plain_text_names_attachments_and_falls_back_to_html():
+    from email.message import EmailMessage
+    m = EmailMessage()
+    m["From"], m["Subject"] = "a@example.com", "Rent"
+    m.set_content("Rent paid on the 1st.")
+    m.add_alternative("<p>Rent paid on the <b>1st</b>.</p>", subtype="html")
+    m.add_attachment(b"%PDF-1.4", maintype="application", subtype="pdf", filename="statement.pdf")
+    got = intake.decode(m.as_bytes(), ".eml")
+    assert "Rent paid on the 1st." in got and "<b>" not in got
+    assert got.endswith("Attachment (not read): statement.pdf")
+    h = EmailMessage()
+    h["Subject"] = "Only HTML"
+    h.set_content("<p>Hello</p>", subtype="html")
+    assert "<p>Hello</p>" in intake.decode(h.as_bytes(), ".eml")
+    assert intake.decode(b"Subject: empty\r\n\r\n", ".eml") is None     # no text body: a person opens it
+    assert intake.decode(b"\x00\x01", ".msg") is None                    # Outlook .msg is still not read
+
+
 def test_a_pdf_is_never_taken_for_text_even_without_a_zero_byte():
     assert intake.decode(PDF_WITHOUT_ZERO_BYTES, ".pdf") is None
     assert intake.decode(PDF_WITHOUT_ZERO_BYTES, ".PDF") is None

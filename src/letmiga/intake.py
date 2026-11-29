@@ -42,7 +42,31 @@ def list_files(folder: Path) -> list[Path]:
 # Formats this tool does not read (yet). Known by name, so a PDF without a zero byte is never taken
 # for a text and handed to the Reader as noise. Kept as they came, and sent to a person.
 NOT_READ = {".doc", ".rtf", ".odt", ".xls", ".ods", ".png", ".jpg", ".jpeg", ".gif",
-            ".heic", ".tif", ".tiff", ".zip", ".msg", ".eml"}
+            ".heic", ".tif", ".tiff", ".zip", ".msg"}
+
+
+EML_HEADERS = ("From", "To", "Cc", "Reply-To", "Date", "Subject")
+
+
+def eml_text(raw: bytes) -> str | None:
+    """The text of an email saved as .eml (added 2026-11-29, Trap Pack run 1: four unread emails sent
+    ten decisions to a person). The headers a person sees, then the body: the plain text part, or
+    the HTML part as it is when there is no plain one (an .html note is read the same way).
+    Attachments are named, not read. Standard library only. None when there is no text body."""
+    import email
+    import email.policy
+    try:
+        msg = email.message_from_bytes(raw, policy=email.policy.default)
+        head = [f"{h}: {msg[h]}" for h in EML_HEADERS if msg[h]]
+        part = msg.get_body(preferencelist=("plain", "html"))
+        body = part.get_content() if part is not None else ""
+        files = [p.get_filename() for p in msg.iter_attachments() if p.get_filename()]
+    except Exception:  # a damaged message, a bad charset: all of them mean "not read"
+        return None
+    if not body.strip():
+        return None
+    tail = [f"Attachment (not read): {f}" for f in files]
+    return "\n".join(head + [""] + [body.strip()] + ([""] + tail if tail else []))
 
 
 def docx_text(raw: bytes) -> str | None:
@@ -331,6 +355,8 @@ def decode(raw: bytes, suffix: str = "") -> str | None:
         return docx_text(raw)
     if suffix.lower() == ".pdf":
         return pdf_text(raw)
+    if suffix.lower() == ".eml":
+        return eml_text(raw)
     if suffix.lower() in NOT_READ or suffix.lower() == ".xlsx" or b"\x00" in raw:
         return None  # a workbook is read as tables (tables_of) or not at all: never as text
     for enc in ("utf-8-sig", "cp1252"):

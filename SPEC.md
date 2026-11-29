@@ -635,7 +635,8 @@ Do not build any of these:
 - web search
 - an LLM orchestrator or agents that talk to each other
 - owner verification, fee harmonisation, PDF contract parsing (reading the text of a PDF or Word
-  document for the Reader is in, decided 2026-11-28; parsing a contract's structure is not)
+  document for the Reader is in, decided 2026-11-28, and of an `.eml` email, 2026-11-29; parsing a
+  contract's structure is not)
 - works orders, compliance certificates beyond one EPC field
 - support for more than the listed entities
 - rollback to an arbitrary date (rollback is per run)
