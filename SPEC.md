@@ -302,6 +302,7 @@ A full run revert belongs to code: it fires when the conservation check fails.
 | Money | proposal changes an amount; or any proposal on a client money case (deposit mismatch, client balance, deposit protection), a change or none (2026-11-29) | always flag, with recommendation and evidence. These cases are decided by code, never by an agent |
 | Merge | a strong key matches: bank key, email, phone, company number | apply |
 | Status and structure | evidence exists inside the export | apply, log the basis |
+| Note and data | no strong key, but a note and the data agree: Flat 2 / 2A of one landlord, one flat never let and empty (no tenancy, EPC or UPRN), a note says it was entered by mistake | apply the merge into the let flat, log the basis |
 | Text only | the only evidence is a fact from a note or email; or a note conflicts with data that does not settle it | flag. When the data settles it (Flat 2 and 2A each with its own tenancy), the data decides and the case says which note was overruled |
 | Reconciliation | ledger differs from bank balance by any amount | stop the run, write nothing |
 | Registry silent | external check needed but unavailable | flag |
@@ -439,11 +440,11 @@ Size: 60 landlords (8 companies), 120 properties, 110 tenancies, 150 tenants,
 100 deposits, about 1,300 ledger rows.
 
 Export is driven by a format description, not by hard-coded writers.
-
 A description may extend another and re-cut its files (added 2026-11-29): split a file by
 columns (the key repeated) or by rows, join one file into another by key, shuffle columns,
 give files neutral names (`export_N.csv`). The same records then arrive in another set of files;
 nothing is lost (`tests/test_reshape.py`). `format1_reshaped` is format 1 re-cut this way.
+
 | | Format 1 | Format 2 | Format 3 |
 |---|---|---|---|
 | Use | development | test, shown in the video | final exam, run once |
@@ -480,7 +481,7 @@ type and the address parts only.
 | 1 | Duplicate landlord (3 pairs) | `John A Smith` / `J. Smith`, same email and bank key | merge |
 | 2 | False duplicate (2 pairs) | father and son, same address, different keys | keep separate |
 | 3 | Same property, two spellings (3 pairs) | same postcode, building and unit | merge |
-| 4 | Flat 2 vs Flat 2A | A: two live tenancies. B: second record has no tenancy | A: keep separate. B: flag. Trap (a note says 2A is a mistake, both let): keep separate |
+| 4 | Flat 2 vs Flat 2A | A: two live tenancies. B: second record has no tenancy | A: keep separate. B: merge when the note and the data agree (§7 Note and data), flag without the note. Trap (a note says 2A is a mistake, both let): keep separate |
 | 5 | Joint tenants in one cell (4) | `Alice Brown & Bob Brown`, format 1 only | split |
 | 6 | Weekly rent | `rent_pw`, format 2 only | convert ×52/12 |
 | 7 | Deposit mismatch (2) | tenancy £1,500, deposit file £1,450, ledger £1,450 | flag with recommendation |
@@ -501,7 +502,7 @@ and of real migration failures. See `docs/decisions.md`.
 Notes and emails that affect decisions:
 
 - to #2: "father and son, do not merge accounts" → confirms keep separate
-- to #4B: "Flat 2A was entered by mistake" and no tenancy → merge allowed
+- to #4B: "Flat 2A was entered by mistake" and 2A is empty (no tenancy, EPC or UPRN, same landlord) → merge (§7 Note and data, decisions 2026-11-29)
 - to #4 trap: same note, but both flats have their own live tenancy → text conflicts with data and the data settles it: keep separate, the note logged as overruled (decisions 2026-11-29). If the other flat was never let, the data does not settle it: flag
 - to #7: "£50 admin fee withheld" → still flag, recommendation carries the reason
 - to #8B: "tenant stayed on, pays monthly" → leave status
@@ -511,9 +512,9 @@ Notes and emails that affect decisions:
 
 Compares a finished run with the answer file and prints one line:
 planted errors found, missed, false merges, facts extracted, cost of the run, model per role.
-
 It also counts extra flags (added 2026-11-29): flagged cases about records nothing was planted
 in. Each sends a person to a record that was fine; the found / missed count alone does not show it.
+
 Three checks: Reader facts against expected facts; case outcomes against expected
 outcomes; a run with notes against a run without notes (only the listed decisions may
 change).

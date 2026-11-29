@@ -94,6 +94,18 @@ def rules_identity(f: Finding, links: dict[str, int]) -> dict:
             "confidence": "low" if f.conflicts else "high",
             "missing": None,
         }
+    if f.case_type == "unit_variant" and f.details.get("merge_basis"):
+        # SPEC §7 Note and data: the empty unit is the mistaken second entry
+        return {
+            "action": "merge",
+            "records": f.records,
+            "survivor": f.details["survivor"],
+            "changes": [],
+            "rationale": f.details["merge_basis"],
+            "evidence": [{"kind": e.kind, "ref": e.ref, "supports": "for"} for e in f.evidence],
+            "confidence": "high",
+            "missing": None,
+        }
     if f.case_type == "unit_variant":
         # both units let -> two flats; a unit never let may be a second entry of the other
         flag = bool(f.conflicts)

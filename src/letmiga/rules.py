@@ -19,6 +19,18 @@ class Decision:
     reason: str
 
 
+def note_and_data(records: list[str], survivor: str | None, basis: dict) -> Decision:
+    """SPEC §7 Note and data (decisions 2026-11-29): no strong key, but a note and the data agree
+    (Flat 2A empty, never let, same landlord, a note says it is a mistake). Code found the basis;
+    the merge applies only into the record the basis names."""
+    rule = "SPEC §7 Note and data"
+    if len(records) != 2 or not basis.get("merge_basis"):
+        return Decision(False, rule, "no basis from the checks")
+    if survivor != basis.get("survivor"):
+        return Decision(False, rule, f"the record to keep is {basis.get('survivor')}, not {survivor}")
+    return Decision(True, rule, basis["merge_basis"])
+
+
 def merge(records: list[str], strong_keys: list[str], conflicts: list[str]) -> Decision:
     """SPEC §7 Merge: a strong key matches -> apply. Code checks (SPEC §6 Identity):
     a merge needs at least one strong key."""

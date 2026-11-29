@@ -207,6 +207,22 @@ def _letter_variant(u1: str, u2: str) -> bool:
     return bool(m1 and m2 and m1.group(1) == m2.group(1) and bool(m1.group(2)) != bool(m2.group(2)))
 
 
+def _empty_twin(a: dict, b: dict, never_let: list[str], facts: Facts | None) -> dict | None:
+    """SPEC §7 Note and data, §11 #4B (decisions 2026-11-29). 'Flat 2' and 'Flat 2A' may be merged
+    when everything agrees: one landlord, one of them was never let and holds nothing (no EPC,
+    no UPRN), and a note says that one was entered by mistake. Any gap: None, a person decides."""
+    if len(never_let) != 1 or a.get("landlord_id") != b.get("landlord_id") or not a.get("landlord_id"):
+        return None
+    empty, kept = (a, b) if a["id"] == never_let[0] else (b, a)
+    if empty.get("epc_valid_until") or empty.get("uprn"):
+        return None
+    if not notes(facts or {}, "properties", empty["id"], {"duplicate_note"}):
+        return None
+    return {"survivor": f"properties:{kept['id']}",
+            "merge_basis": f"{empty['id']} was never let and holds no EPC or UPRN, has the same landlord and "
+                           f"building as {kept['id']}, and a note says it was entered by mistake"}
+
+
 def unit_variants(properties: list[dict], tenancies: list[dict], facts: Facts | None = None) -> list[Finding]:
     """SPEC §11 #4. 'Flat 2' and 'Flat 2A' at the same postcode and building: two flats, or
     one flat entered twice. The tenancies are the evidence: a unit with a tenancy (live
@@ -248,10 +264,14 @@ def unit_variants(properties: list[dict], tenancies: list[dict], facts: Facts | 
                                              "their own tenancies: the data decides, the note is overruled")
                         else:              # the text conflicts with the data and the data does not settle it
                             doubts.append(f"a note says {r['id']} was entered by mistake, but it has a tenancy")
+                details = {"needs_person": doubts, "note_overruled": overruled}
+                basis = _empty_twin(a, b, never_let, facts)
+                if basis:  # SPEC §7 Note and data (decisions 2026-11-29): the note and the data agree
+                    details = {"needs_person": [], "note_overruled": [], **basis}
+                    doubts = []
                 # These doubts are for a person: no proposal, however sure, settles them (SPEC §11 #4)
                 findings.append(Finding("unit_variant", [f"properties:{a['id']}", f"properties:{b['id']}"],
-                                        evidence, strong_keys=[], conflicts=doubts,
-                                        details={"needs_person": doubts, "note_overruled": overruled}))
+                                        evidence, strong_keys=[], conflicts=doubts, details=details))
     return findings
 
 

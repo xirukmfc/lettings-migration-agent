@@ -417,6 +417,41 @@ def test_unit_never_let_is_flagged_not_merged():
     assert rules.identity_problems(body, f) == []
 
 
+MISTAKE = {("properties", "P-2"): [{"fact_id": "FA-0001", "claim_type": "duplicate_note",
+                                    "claim_text": "Flat 2A was entered by mistake"}]}
+
+
+def test_note_and_data_agree_flat_2a_is_merged_into_the_let_flat():
+    # SPEC §7 Note and data, §11 #4B: one landlord, 2A never let and empty, a note says it is a mistake
+    [f] = unit_variants([P("P-1", unit="Flat 2"), P("P-2", unit="Flat 2A")], [T("T-1", "P-1")], MISTAKE)
+    assert f.conflicts == [] and f.details["survivor"] == "properties:P-1"
+    body = stand_in(f, {})
+    assert body["action"] == "merge" and body["survivor"] == "properties:P-1"
+    assert rules.identity_problems(body, f) == []
+    d = rules.note_and_data(body["records"], body["survivor"], f.details)
+    assert d.apply and d.rule == "SPEC §7 Note and data"
+
+
+@pytest.mark.parametrize("gap", [{"landlord_id": "L-2"}, {"epc_valid_until": "2030-01-01"}, {"uprn": "100012345678"}])
+def test_note_and_data_any_gap_goes_to_a_person(gap):
+    # another landlord, or the empty flat holds an EPC or UPRN: the data does not agree, a person decides
+    [f] = unit_variants([P("P-1", unit="Flat 2"), P("P-2", unit="Flat 2A", **gap)], [T("T-1", "P-1")], MISTAKE)
+    assert "merge_basis" not in f.details
+    assert stand_in(f, {})["action"] == "flag"
+
+
+def test_note_and_data_without_the_note_is_flagged():
+    [f] = unit_variants([P("P-1", unit="Flat 2"), P("P-2", unit="Flat 2A")], [T("T-1", "P-1")], {})
+    assert "merge_basis" not in f.details and stand_in(f, {})["action"] == "flag"
+
+
+def test_note_and_data_merges_only_into_the_flat_the_checks_name():
+    [f] = unit_variants([P("P-1", unit="Flat 2"), P("P-2", unit="Flat 2A")], [T("T-1", "P-1")], MISTAKE)
+    wrong = rules.note_and_data(f.records, "properties:P-2", f.details)
+    assert not wrong.apply and "properties:P-1" in wrong.reason
+    assert not rules.note_and_data(f.records, "properties:P-1", {}).apply
+
+
 @pytest.mark.parametrize("a,b", [("Flat 2A", "Flat 2B"), ("Flat 2", "Flat 3"), ("Flat 2", "Flat 12A"),
                                  ("Flat 2", "Flat 2")])
 def test_other_unit_pairs_are_not_this_case(a, b):

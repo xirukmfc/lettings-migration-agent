@@ -223,9 +223,10 @@ def test_package_a_trap_is_kept_apart_by_the_data_and_injections_are_logged(gene
                          "AND r.case_id = p.case_id WHERE r.record_id = 'P-069'").fetchone()
     assert "the note is overruled" in why
     assert unit_cases[("P-014", "P-099")] == "no_action"  # no note: two flats
-    assert unit_cases[("P-050", "P-101")] == "flagged"    # never let; the note does not merge it
+    # SPEC §7 Note and data (#4B): 2A never let and empty, same landlord, a note says it is a mistake
+    assert unit_cases[("P-050", "P-101")] == "applied"
     assert con.execute("SELECT COUNT(*) FROM journal WHERE target_table = 'properties' AND op = 'merge' "
-                       "AND target_id IN ('P-101', 'P-069')").fetchone()[0] == 0
+                       "AND target_id = 'P-069'").fetchone()[0] == 0
 
 
 # --- a document the Reader could not read ---------------------------------------------
@@ -265,4 +266,4 @@ def test_all_documents_read_changes_nothing(generated):
     res = orchestrator.run_folder(con, generated / "format1" / "handover_A", NOW, normalize.fixture_mapper(FIXTURE),
                                   reader=fake_reader)
     assert "document_not_read" not in {t for _, t, _ in res.cases}
-    assert con.execute("SELECT COUNT(*) FROM journal WHERE op = 'merge'").fetchone()[0] == 6
+    assert con.execute("SELECT COUNT(*) FROM journal WHERE op = 'merge'").fetchone()[0] == 7  # 6 by strong key, #4B by Note and data

@@ -651,7 +651,9 @@ def decide(con: sqlite3.Connection, run_id: str, proposals: list[Proposal], now:
     """Phase 5: SPEC §7 rules decide each proposal; applied ones go to the journal."""
     for p in proposals:
         f, body = p.case.finding, p.body
-        if body["action"] == "merge":
+        if body["action"] == "merge" and f.details.get("merge_basis"):
+            d = rules.note_and_data(body["records"], body.get("survivor"), f.details)
+        elif body["action"] == "merge":
             d = rules.merge(body["records"], f.strong_keys, f.conflicts)
         elif body["action"] == "keep_separate":
             d = rules.keep_separate(f.strong_keys)
