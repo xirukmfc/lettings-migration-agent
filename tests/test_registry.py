@@ -196,3 +196,14 @@ def test_package_a_finds_the_dissolved_company_and_the_expired_epc_and_nothing_e
     # nothing about either is changed; both go to a person
     reasons = [r for (r,) in con.execute("SELECT review_reason FROM stg_properties WHERE review_status = 'flagged'")]
     assert any("TOP RISK" in r for r in reasons)
+
+
+def test_auto_mode_goes_live_only_with_both_register_keys():
+    """Decided 2026-11-29: our runs check the real registers; a judge with one LLM key replays."""
+    from letmiga.registry import pick_mode
+    both = {"COMPANIES_HOUSE_API_KEY": "k", "EPC_API_TOKEN": "t"}
+    assert pick_mode("auto", both) == ("live", "both register keys are set")
+    assert pick_mode("auto", {})[0] == "replay"
+    mode, why = pick_mode("auto", {"COMPANIES_HOUSE_API_KEY": "k", "EPC_API_TOKEN": "  "})
+    assert mode == "replay" and why == "no EPC_API_TOKEN"     # one key only: the other would be silent
+    assert pick_mode("replay", both)[0] == "replay" and pick_mode("live", {})[0] == "live"   # asked for

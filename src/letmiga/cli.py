@@ -53,8 +53,9 @@ def main(argv: list[str] | None = None) -> int:
     k.add_argument("--status", action="store_true", help="only show whether it is on")
     k.add_argument("--db", type=Path, default=DEFAULT_DB)
     for p in (run, w):
-        p.add_argument("--registry", choices=["replay", "live"], default="replay",
-                       help="external registers: recorded answers (default) or the live services")
+        p.add_argument("--registry", choices=["auto", "replay", "live"], default="auto",
+                       help="external registers: auto (default) = live when COMPANIES_HOUSE_API_KEY and "
+                            "EPC_API_TOKEN are set, else replay; replay = recorded answers; live = the services")
         p.add_argument("--registry-file", type=Path, default=Path("generated/registry.json"),
                        help="recorded register answers for replay mode")
         p.add_argument("--target", default=None,
@@ -155,7 +156,10 @@ def main(argv: list[str] | None = None) -> int:
 
     con = db.connect(args.db)
     from . import llm as llm_mod, registry as registry_mod
-    reg = registry_mod.live(llm_mod.load_env()) if args.registry == "live" else registry_mod.replay(args.registry_file)
+    env = llm_mod.load_env()
+    mode, why = registry_mod.pick_mode(args.registry, env)
+    reg = registry_mod.live(env) if mode == "live" else registry_mod.replay(args.registry_file)
+    say(f"registers: {mode} ({why})")
     from .killswitch import KillSwitch
     killed = KillSwitch(args.db.parent)
     import os

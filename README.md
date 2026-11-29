@@ -38,10 +38,11 @@ The run screen shows the phase, the money check, cases, model calls and cost as 
 goes; each case opens to the records before and after, the evidence and the rule that
 decided. Its Stop button is the kill switch.
 
-External registers (Companies House, EPC) run in replay mode by default, from the recorded
-answers in `generated/registry.json`: no key, no network. `--registry live` uses the real
-services with `COMPANIES_HOUSE_API_KEY` and `EPC_API_TOKEN`; a register that does not answer
-flags the records that needed it.
+External registers (Companies House, EPC): with both `COMPANIES_HOUSE_API_KEY` and
+`EPC_API_TOKEN` in `.env` a run checks the live services; without them it replays the recorded
+answers in `generated/registry.json`: no key, no network. Each run says which it used
+(`registers: live` or `registers: replay`). `--registry replay` or `--registry live` forces one.
+A register that does not answer flags the records that needed it. The evaluation always replays.
 
 Rollback: `uv run letmiga revert run-0001` deletes the run's journal and rebuilds staging
 from the export; refused once the run was handed over.

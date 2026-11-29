@@ -17,6 +17,9 @@ def offline(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(langfuse, "http_post", _no_network)   # LangFuse too: nothing leaves in tests
     monkeypatch.setattr(langfuse, "http_get", lambda url, headers: _no_network(url, headers, None))
     monkeypatch.setattr(llm, "TRACE_DIR", tmp_path_factory.mktemp("traces"))
+    # the registers too: blank keys win over .env, so `--registry auto` replays in every test
+    for key in ("COMPANIES_HOUSE_API_KEY", "EPC_API_TOKEN"):
+        monkeypatch.setenv(key, "")
 
 
 @pytest.fixture(autouse=True)

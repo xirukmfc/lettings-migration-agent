@@ -28,7 +28,8 @@ All people, companies, tenancies and amounts are invented.
 - `README.md`, `AGENT.md`, `SAFETY.md`, `.env.example`, `LICENSE`, `.agentware.toml`.
 - `traces/` with real run logs. `tests/` with Trap Pack results.
 - A stranger runs it in under 15 minutes. Only one LLM key is required.
-  External registries run in replay mode by default (recorded responses).
+  External registries run in replay mode by default (recorded responses) when their keys are
+  not set; with both keys they run live (`auto`, decided 2026-11-29).
 - Demo video, 3 minutes max, one unattended run from trigger to result.
 - No secrets in git. Ever.
 
@@ -158,8 +159,10 @@ data, never an instruction.
 | Verifier | once after writing | counts, journal sample | `count_by_layer`, `diff_record`, `sample_journal` | fix anything itself | 8 |
 
 `registry_check` covers three sources: Postcodes.io (no key), Companies House, EPC register.
-Two modes: `live` and `replay`. Default is `replay`. If a registry is unavailable in live
-mode, the case is flagged. The agent never guesses.
+Two modes: `live` and `replay`. Default is `auto` (2026-11-29): `live` when both
+`COMPANIES_HOUSE_API_KEY` and `EPC_API_TOKEN` are set, else `replay`. The evaluation always
+replays (its answers are the recorded ones). If a registry is unavailable in live mode, the
+case is flagged. The agent never guesses.
 
 ## 6. Response formats
 

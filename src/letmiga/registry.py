@@ -45,6 +45,22 @@ def _pc(v: str) -> str:
     return "".join((v or "").split()).upper()
 
 
+LIVE_KEYS = ("COMPANIES_HOUSE_API_KEY", "EPC_API_TOKEN")
+
+
+def pick_mode(mode: str, env: dict[str, str]) -> tuple[str, str]:
+    """SPEC §5 registry modes. `auto` (the default): the live registers when both keys are set,
+    else the recorded answers, so a run with one LLM key still works (SPEC §2). With one key only
+    it stays on replay: the other register would be silent for every record it should check.
+    Returns (mode, why) for the run's log."""
+    if mode in ("live", "replay"):
+        return mode, "asked for"
+    missing = [k for k in LIVE_KEYS if not (env.get(k) or "").strip()]
+    if not missing:
+        return "live", "both register keys are set"
+    return "replay", "no " + " and no ".join(missing)
+
+
 def replay(path: Path | str) -> Registry:
     """Recorded register answers (the generator writes them for the synthetic portfolio)."""
     path = Path(path)
