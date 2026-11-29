@@ -67,8 +67,11 @@ def _who(con, run_id: str, ref: str) -> str:
 
 
 def money_cases(con, run_id: str) -> list[dict]:
-    """One row per client money case: who it is about and the amounts its evidence names."""
+    """One row per client money case: who it is about, the amounts its evidence names, and a
+    person's decision on it (SPEC §13 To review)."""
     import re
+    from .review import decisions
+    decided = decisions(con, run_id)
     out = []
     for c in rows(con, f"SELECT case_id, case_type, status FROM cases WHERE run_id = ? AND case_type IN "
                        f"({', '.join('?' * len(MONEY_CASES))}) ORDER BY case_id", (run_id, *MONEY_CASES)):
@@ -81,6 +84,7 @@ def money_cases(con, run_id: str) -> list[dict]:
                 figures.append({"label": m.group(1).strip(" :,") or "amount", "pence": int(m.group(2))})
         note = (ev[0]["summary"] or "").split(",")[-1].strip() if ev else None   # e.g. "no registration number"
         out.append(c | {"who": _who(con, run_id, ev[0]["ref"]) if ev else "", "figures": figures,
+                        "decision": decided.get(c["case_id"]),
                         "note": note if c["case_type"] == "unprotected_deposit" else None})
     return out
 
@@ -654,6 +658,26 @@ def money(con, run_id: str) -> dict:
                                                           (run_id,)).fetchone() else []
     except Exception:
         ob = []
+    # for a person: who each balance is, what the old system's report said, and the case it raised
+    from .review import label
+    # a merged duplicate's report line points at the record it was merged into: add them up
+    report = dict(con.execute("SELECT client_id, SUM(balance) FROM stg_client_balances WHERE run_id = ? GROUP BY 1",
+                              (run_id,)).fetchall())
+    cases = dict(con.execute(
+        "SELECT r.table_name || ':' || r.record_id, MIN(c.case_id) FROM cases c JOIN case_records r ON r.run_id = c.run_id "
+        "AND r.case_id = c.case_id WHERE c.run_id = ? AND c.case_type IN ('negative_client_balance', "
+        "'client_balance_mismatch') GROUP BY 1", (run_id,)).fetchall())
+    from .review import decisions
+    decided = decisions(con, run_id)
+    for o in ob:
+        ref = f"landlords:{o['client_id']}" if o.get("client_id") else f"tenancies:{o.get('tenancy_id')}"
+        o["name"] = label(con, run_id, ref) if o.get("client_id") else (o.get("tenancy_id") or "")
+        if o.get("tenancy_id"):
+            t = one(con, "SELECT property_id FROM stg_tenancies WHERE run_id = ? AND id = ?", (run_id, o["tenancy_id"]))
+            o["name"] = label(con, run_id, f"properties:{t['property_id']}") if t and t["property_id"] else o["name"]
+        o["report_pence"] = report.get(o.get("client_id"))
+        o["case_id"] = cases.get(ref)
+        o["decision"] = decided.get(o["case_id"]) if o["case_id"] else None
     return {"gate": g, "opening_balances": ob,
             "handover": one(con, "SELECT * FROM handovers WHERE run_id = ?", (run_id,))}
 

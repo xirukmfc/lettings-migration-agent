@@ -16,11 +16,13 @@
     --ink-2: #3A3A40;
     --soft: #6B6B73;
     --faint: #9D9DA5;
-    --blue-bg: #EEF3FF;  --blue-line: #D2DEFC;  --blue: #2F5BEA;  --blue-ink: #1E44C0;
+    /* states stay quiet; green only marks an imported run in the runs list */
+    --blue-bg: #F2F5FD;  --blue-line: #DCE3F7;  --blue: #2F5BEA;  --blue-ink: #4F67B8;
     --teal-bg: #EAF6F8;  --teal-line: #C3E5EB;  --teal-ink: #16687B;
-    --yel-bg: #FEF7E1;   --yel-line: #F3E1A4;   --yel-ink: #855A00;
+    --green-ink: #2E7D4F;
+    --yel-bg: #FEF9EA;   --yel-line: #F2E4B8;   --yel-ink: #96711F;
     --grey-bg: #F4F4F5;  --grey-line: #E4E4E7;  --grey-ink: #55555C;
-    --red-bg: #FEF1F0;   --red-line: #F7CFCA;   --red-ink: #B42318;
+    --red-bg: #FDF4F3;   --red-line: #F2D6D2;   --red-ink: #B85A50;
     --sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
   }
@@ -105,6 +107,7 @@
   .callout.calm { border-color: var(--teal-line); background: var(--teal-bg); } .callout.calm svg { color: var(--teal-ink); }
   .callout.grey { border-color: var(--grey-line); background: var(--grey-bg); } .callout.grey svg { color: var(--grey-ink); }
   .callout.warn { border-color: var(--yel-line); background: var(--yel-bg); } .callout.warn svg { color: var(--yel-ink); }
+  .decided td { color: var(--soft); } .decided tr.click:hover td { color: var(--ink); }
   .tree-link { margin: 0 0 8px; font-weight: 600; color: var(--teal-ink); } .tree-link.apart { color: var(--ink-2); }
   .problems { display: grid; gap: 12px; } .problem .line { margin-top: 3px; color: var(--ink-2); }
   .problem b { font-weight: 600; } .problem a.mono { margin-left: 8px; font-size: 12px; }
@@ -217,7 +220,8 @@
   .btn.choice { border-color: var(--ink-2); }
   /* a state as plain coloured text (the runs list): the colours of the pills, no fill */
   .st { font-weight: 500; color: var(--grey-ink); }
-  .st.clean, .st.done, .st.sent { color: var(--teal-ink); }
+  .st.clean { color: var(--teal-ink); }
+  .st.done, .st.sent { color: var(--green-ink); }
   .st.review, .st.flagged, .st.partial { color: var(--yel-ink); }
   .st.created, .st.running, .st.proposed { color: var(--blue-ink); }
   .st.stopped, .st.bad, .st.blocked { color: var(--red-ink); }
@@ -577,14 +581,30 @@ const MONEY_MEANS = {
   deposit_mismatch: "the tenancy says one amount, the deposit file and the bank another",
   unprotected_deposit: "held without a scheme registration",
 };
+// A person's decision on a money problem, in a few words
+const decidedAs = (d) => d.choice === "hold" ? "held, not imported" : d.choice === "accept" ? "risk accepted"
+  : d.choice.startsWith("amount:") ? "took " + d.label : d.label;
+// Decided money problems: a small grey table under the open ones, one per line; each opens its case (where Undo is)
+function decidedLine(run, items) {
+  if (!items.length) return null;
+  return h("div", {class: "decided", style: "margin-top:10px"}, grid(["Decided", "Decision", "By"], items.map(x =>
+    clickRow(() => { location.hash = link(run, "case", x.case_id); },
+      h("td", {}, x.text), h("td", {}, cap(decidedAs(x.decision))), h("td", {}, x.decision.person)))));
+}
+// SPEC §13 To review: only what waits for a person; the decided ones fold into one line
 function moneyCases(run, cases) {
   if (!cases.length) return null;
-  return h("div", {style: "margin-top:14px"}, grid(["Problem", "About", "Amounts"], cases.map(c =>
-    clickRow(() => { location.hash = link(run, "case", c.case_id); },
-      h("td", {}, LABEL[c.case_type] || c.case_type, h("div", {class: "muted"}, MONEY_MEANS[c.case_type] || "")),
-      h("td", {}, c.who),
-      h("td", {class: "num"}, c.figures.map(f => h("div", {}, h("span", {class: "muted"}, f.label + " "), pounds(f.pence))),
-        c.note ? h("div", {class: "muted"}, c.note) : null)))));
+  const open = cases.filter(c => !c.decision), done = cases.filter(c => c.decision);
+  return h("div", {style: "margin-top:14px"},
+    open.length ? grid(["Problem", "About", "Amounts"], open.map(c =>
+      clickRow(() => { location.hash = link(run, "case", c.case_id); },
+        h("td", {}, LABEL[c.case_type] || c.case_type, h("div", {class: "muted"}, MONEY_MEANS[c.case_type] || "")),
+        h("td", {}, c.who),
+        h("td", {class: "num"}, c.figures.map(f => h("div", {}, h("span", {class: "muted"}, f.label + " "), pounds(f.pence))),
+          c.note ? h("div", {class: "muted"}, c.note) : null))))
+      : callout("calm", h("b", {}, "All money problems have a decision.")),
+    decidedLine(run, done.map(c => ({case_id: c.case_id, decision: c.decision,
+      text: (LABEL[c.case_type] || c.case_type) + " (" + c.who + ")"}))));
 }
 
 function moneyStrip(g) {
@@ -1186,22 +1206,56 @@ function changeSummary(ch) {
 }
 
 // ---- money ---------------------------------------------------------------------------------
+// SPEC §7 Reconciliation, Three-way, Client balance: the money a run moves, problems first.
+// Opening balances show only the clients with a problem (below zero, or not what the old
+// system's report says); the full list is one click away, with a search.
 function drawMoney(s, m) {
-  const g = m.gate, t = g && g.details && g.details.three_way, ob = m.opening_balances;
+  const run = s.run.run_id, g = m.gate, t = g && g.details && g.details.three_way, ob = m.opening_balances;
   const sumOf = (xs) => xs.reduce((a, o) => a + o.balance_pence, 0);
+  const off = (o) => o.report_pence != null && o.report_pence !== o.balance_pence;
+  const bad = ob.filter(o => o.balance_pence < 0 || off(o));
+  const open = bad.filter(o => !o.decision), done = bad.filter(o => o.decision);
+  const reportOpen = (t && t.report_differs || []).some(id => open.some(o => o.client_id === id));
+  const reportDone = (t && t.report_differs || []).map(id => done.find(o => o.client_id === id)).filter(Boolean);
+  const typing = document.activeElement && document.activeElement.id === "money-q";
+  const q = (S.moneyQuery || "").trim().toLowerCase();
+  const all = ob.filter(o => !q || [o.client_id, o.tenancy_id, o.name].some(x => String(x || "").toLowerCase().includes(q)));
+  const who = (o) => h("td", {}, h("span", {class: "mono", style: "margin-right:8px"}, o.client_id || o.tenancy_id || "—"), o.name || "");
+  const caseLink = (o) => o.case_id ? h("a", {href: link(run, "case", o.case_id)}, o.case_id) : null;
+  const what = (o) => o.balance_pence < 0 ? "Below zero: other clients' money covered it"
+    : "Old report says " + pounds(o.report_pence) + " (" + (o.report_pence > o.balance_pence ? "+" : "−")
+      + pounds(Math.abs(o.report_pence - o.balance_pence)) + ")";
+  const gap = t && t.report_pence != null ? t.report_pence - t.landlords_pence : 0;
   frame(s, "Money", {},
     moneyStrip(g),
     t ? [sec("Three-way check"),
       grid(["Balance", ["Amount", "r"]], [["Bank", t.bank_pence], ["Cashbook", t.cashbook_pence], ["Client ledgers", t.client_ledgers_pence],
-         ["landlords", t.landlords_pence, true], ["deposits", t.deposits_pence, true], ["unallocated", t.unallocated_pence, true],
-         ["Old client report", t.report_pence]].map(([k, v, sub]) => h("tr", {}, h("td", {class: sub ? "subrow" : ""}, k), h("td", {class: "r"}, pounds(v)))))] : null,
+         ["landlords", t.landlords_pence, true], ["deposits", t.deposits_pence, true], ["unallocated", t.unallocated_pence, true]]
+         .map(([k, v, sub]) => h("tr", {}, h("td", {class: sub ? "subrow" : ""}, k), h("td", {class: "r"}, pounds(v))))
+         .concat(t.report_pence != null ? [h("tr", {class: gap && reportOpen ? "diff" : ""}, h("td", {}, "Old client report",
+           gap ? h("div", {class: "muted", style: "font-weight:400"}, pounds(Math.abs(gap)) + (gap > 0 ? " more" : " less")
+             + " than the landlords' ledgers: " + (t.report_differs || []).map(id => { const x = reportDone.find(o => o.client_id === id);
+               return x ? id + ", " + decidedAs(x.decision) + " by " + x.decision.person : id; }).join("; ")) : null),
+           h("td", {class: "r"}, pounds(t.report_pence)))] : []))] : null,
     sec("Opening balances"),
     ob.length ? [h("div", {style: "margin-bottom:14px"}, kpis(4, [["landlord", "Landlords"], ["deposit", "Deposits"], ["unallocated", "Unallocated"]]
         .map(([k, l]) => kpi(l, pounds(sumOf(ob.filter(o => o.kind === k))))), kpi("Total", pounds(sumOf(ob))))),
-      grid(["Type", "Client", ["Balance", "r"]], ob.map(o => h("tr", {}, h("td", {}, o.kind),
-        h("td", {class: "id"}, o.client_id || o.tenancy_id || "—"),
-        h("td", {class: "r" + (o.balance_pence < 0 ? " changed" : "")}, pounds(o.balance_pence)))))]
+      open.length ? grid(["Client", ["Balance", "r"], "What is wrong", "Case"], open.map(o => h("tr", {},
+          who(o), h("td", {class: "r changed"}, pounds(o.balance_pence)), h("td", {}, what(o)), h("td", {}, caseLink(o)))))
+        : callout("calm", h("b", {}, bad.length ? "All money problems have a decision." : "Every balance is fine. "),
+            bad.length ? "" : "None below zero, all agree with the old report."),
+      decidedLine(run, done.map(o => ({case_id: o.case_id, decision: o.decision,
+        text: (o.client_id || o.tenancy_id) + " " + (o.name || "") + " · " + pounds(o.balance_pence)}))),
+      h("div", {class: "toolbar", style: "margin-top:16px"},
+        h("button", {class: "btn small", onclick: () => { S.moneyAll = !S.moneyAll; drawMoney(s, m); }},
+          S.moneyAll ? "Hide the full list" : "Show all " + nf(ob.length) + " balances"),
+        S.moneyAll ? [h("span", {class: "grow"}), h("label", {class: "search"}, icon("search"), h("input", {id: "money-q", type: "search",
+          placeholder: "Client, tenancy or name", value: S.moneyQuery || "", "aria-label": "Search balances",
+          oninput: (e) => { S.moneyQuery = e.target.value; drawMoney(s, m); }}))] : null),
+      S.moneyAll ? grid(["Type", "Client", ["Balance", "r"]], all.map(o => h("tr", {}, h("td", {class: "muted"}, o.kind), who(o),
+        h("td", {class: "r" + (bad.includes(o) ? " changed" : "")}, pounds(o.balance_pence))))) : null]
       : h("p", {class: "empty"}, "Not staged."));
+  if (typing) { const i = $("money-q"); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
 }
 
 // ---- model calls, journal --------------------------------------------------------------------
