@@ -430,6 +430,27 @@ function backTo(run, fallback) {
   return [S.from, name];
 }
 
+// Evidence in words: what kind of source it is, and where (a register, a note, a record of ours, a row)
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const day = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ""); return m ? (+m[3]) + " " + MONTHS[+m[2] - 1] + " " + m[1] : iso; };
+const postcode = (pc) => pc && pc.length > 3 ? pc.slice(0, -3) + " " + pc.slice(-3) : pc;
+function evidenceRef(run, e) {
+  const ref = e.ref || "", [head, ...rest] = ref.split(":");
+  const rec = (t, i) => h("a", {class: "mono", href: link(run, "record", t, i), style: "text-decoration:none;white-space:nowrap"},
+    (TABLE_LABEL[t] || t) + " " + i);
+  if (head === "companies_house") return ["Register", "Companies House · company " + rest[0], null];
+  if (head === "epc") return ["Register", "EPC register · " + postcode(rest[0]) + (rest[1] ? " · certificate of " + day(rest[1]) : ""), null];
+  if (head === "facts") {
+    const [file, ...q] = (e.source || "").split(": ");
+    return ["Note", file ? "Note in " + file.split("/").pop() : "Note " + rest[0], q.join(": ").replace(/^“|”$/g, "") || null];
+  }
+  if (head === "ours") return ["Our database", h("span", {}, "Our record ", h("b", {class: "mono"}, rest[1])), null];
+  if (head === "documents") return ["Document", rest.join(":"), null];
+  if (head === "ledger") return ["Payment", rec("ledger", rest[0]), null];
+  if (TABLE_LABEL[head]) return ["Record", rec(head, rest.join(":")), null];
+  return [cap(e.kind || ""), ref, e.source || null];
+}
+
 // ---- page frame: title, run line, actions --------------------------------------------------
 function frame(s, title, opts, ...body) {
   const run = s.run;
@@ -975,8 +996,11 @@ function drawCase(s, d) {
         h("a", {href: link(run, "record", ...r.ref.split(":")), class: "mono", style: "text-decoration:none"}, r.ref),
         r.source ? h("span", {class: "muted"}, r.source) : null),
       compareTable(r, "To import")]),
-    d.evidence.length ? [sec("Evidence"), grid(["Type", "Reference", "Summary"], d.evidence.map(e => h("tr", {},
-      h("td", {}, e.kind), h("td", {class: "id"}, e.ref), h("td", {}, e.summary || "", e.source ? h("div", {class: "muted"}, e.source) : null))))] : null,
+    d.evidence.length ? [sec("Evidence"), grid(["Type", "Source", "What it says"], d.evidence.map(e => {
+      const [kind, where, quote] = evidenceRef(run, e);
+      return h("tr", {}, h("td", {class: "muted", style: "white-space:nowrap"}, kind), h("td", {}, where),
+        h("td", {}, (e.summary || "").replace(/^note \([a-z_]+\): /, ""),
+          quote ? h("div", {class: "muted"}, h("q", {}, quote)) : null)); }))] : null,
     sec("Changes"), d.changes.length ? grid(["Change", "Op", "Record", "Field", "From", "To", "Rule"], changeRows(d.changes, run, true))
       : h("p", {class: "empty"}, c.status === "flagged" ? "Waits for a person." : "No changes."));
 }
