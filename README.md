@@ -2,98 +2,85 @@
 
 Drop a handover folder, get a migrated portfolio, a risk report and a full audit trail.
 
-Status: in progress. `SPEC.md` is the source of truth.
+When a letting agency buys another agency's portfolio, it receives exports from the seller's
+CRM: landlords, properties, tenancies, tenants, deposits, the client money ledger, plus notes
+and emails. letmiga reads them whatever the layout and finds duplicates, contradictions and
+client-money risks. It decides what fixed rules allow, sends the rest to a person with the
+evidence, and imports the clean records into the buyer's system. If the money does not
+reconcile to the penny, it stops and writes nothing.
 
-## Setup
+| Read next | |
+|---|---|
+| [`AGENT.md`](AGENT.md) | the five model roles, models, who decides what, keys, cost |
+| [`SAFETY.md`](SAFETY.md) | guardrails, live monitoring, kill switch, audit trail, injection defences |
+| [`tests/trap-pack/RESULTS.md`](tests/trap-pack/RESULTS.md) | Agentware Trap Pack: five runs, what was found and fixed |
+| [`SPEC.md`](SPEC.md) | the full design; [`docs/decisions.md`](docs/decisions.md) logs every decision that changed it |
 
-```
+## Quick start (about 10 minutes)
+
+You need Python 3.12+, [`uv`](https://docs.astral.sh/uv/) and **one key: `DEEPSEEK_API_KEY`**
+(pay-as-you-go). Every other key is optional (see `.env.example` and `AGENT.md`).
+
+```bash
+git clone https://github.com/xirukmfc/lettings-migration-agent.git && cd lettings-migration-agent
 uv sync
-cp .env.example .env   # fill in one LLM key
+cp .env.example .env            # put your DeepSeek key in DEEPSEEK_API_KEY
+uv run python -m letmiga.generator --format format1 --out generated   # test packages, no model calls
 ```
 
-## Run
+Then use three terminals:
 
-Generate the test packages, then start the watcher and drop a folder into `inbox/`:
-
-```
-uv run python -m letmiga.generator --format format1 --out generated
-uv run letmiga sandbox --ours generated/ours.json   # terminal 1: our system, with our existing clients
-uv run letmiga watch                          # terminal 2: the agent
-cp -r generated/format1/handover_A inbox/     # terminal 3: drop a folder
-curl http://127.0.0.1:8765/summary            # what arrived
-uv run letmiga ui                             # run screen: http://127.0.0.1:8700
+```bash
+uv run letmiga sandbox --ours generated/ours.json   # 1: the buyer's system, with its existing clients
+uv run letmiga watch                                # 2: the agent, waiting for a folder in inbox/
+uv run letmiga ui                                   # 3: the run screen, http://127.0.0.1:8700
 ```
 
-Import is automatic: at the end of a run the clean records go to the sandbox and each flagged
-record goes as a review task with its reason, behind the money and conservation guards. If
-something blocks it (a table file not read waits for a person) or the sandbox does not answer,
-the run is still done and the Import button on the run screen (or `uv run letmiga import run-0001`)
-tries again. `--import manual` on `watch` or `run` stops at staging and waits for Import instead.
+Start a run by dropping a folder. No button is needed:
 
-Our existing clients: the run looks the export's keys up in our data (never reads it whole),
-links what is already ours, and the import adds the rest under our IDs; it never overwrites a
-filled field of ours. `uv run letmiga unimport run-0001` takes an import back out.
-
-The run screen shows the phase, the money check, cases, model calls and cost as the run
-goes; each case opens to the records before and after, the evidence and the rule that
-decided. Its Stop button is the kill switch.
-
-External registers (Companies House, EPC): with both `COMPANIES_HOUSE_API_KEY` and
-`EPC_API_TOKEN` in `.env` a run checks the live services; without them it replays the recorded
-answers in `generated/registry.json`: no key, no network. Each run says which it used
-(`registers: live` or `registers: replay`). `--registry replay` or `--registry live` forces one.
-A register that does not answer flags the records that needed it. The evaluation always replays.
-
-Rollback: `uv run letmiga revert run-0001` deletes the run's journal and rebuilds staging
-from the export; refused once the run was handed over.
-
-Kill switch: `uv run letmiga kill` stops every run at once (a pending model call is dropped,
-nothing more is written); `uv run letmiga kill --off` releases it.
-
-Clean records go to the sandbox; each flagged record goes as a review task with its reason.
-The handover is blocked unless the money reconciles, the conservation check passes and
-the kill switch is off.
-
-The watcher takes a folder once it has stopped changing for 3 seconds. Same content
-again is skipped; changed content is a new run. Stop it with Ctrl+C.
-
-One folder without the watcher:
-
-```
-uv run letmiga run generated/format1/handover_A
+```bash
+cp -r generated/format1/handover_A inbox/     # the money reconciles: the run imports
+cp -r generated/format1/handover_B inbox/     # one extra ledger row: the run stops at the money gate
 ```
 
-The last line is `DONE`, `STOPPED` or `REVERTED` with the reason; the exit code is 1
-unless the run is done. Package A is done; package B stops at the money gate.
-The run database is `state/letmiga.db`.
+**What a test run costs:** about $0.10–0.13 in model calls and about 3 minutes. The run screen
+shows the cost as it goes. Without the register keys, Companies House and EPC checks replay
+recorded answers (no key, no network). The data is generated, and every name, address and
+company in it is fictional.
 
-Models per role are in `config/models.toml`: the simple roles (Mapper, Reader, Verifier)
-on `gpt-4.1-mini` when `OPENAI_API_KEY` is set, the hard ones (Identity, Money) on
-`deepseek-flash`. With only `DEEPSEEK_API_KEY`, every role runs on DeepSeek. Each model
-task writes a JSON trace to `traces/`. With the three `LANGFUSE_*` settings, each run is
-also a trace in LangFuse (sent in the background, keys removed); the run screen links to it.
+## What you will see
 
-The Mapper maps each table file; the Reader reads each note and email and returns facts and
-instruction attempts. Code checks every quote against the text, links facts to records,
-and logs instruction attempts without following them. A fact that reads as an order is logged
-as an attempt, and one that rests on an attack's own text is kept as disputed, never shown to
-another agent. The checks also scan every table cell for instruction-like text: each file with a
-hit is a case for a person, logged and not followed.
+- **The run screen** shows the phase, the money check, each model call with its cost, and each
+  case as it opens. A case opens to the records before and after, the evidence and the rule that
+  decided. "To review" lists what waits for a person.
+- **The import** runs at the end. Clean records go to the sandbox. Each flagged record goes as a
+  review task with its reason. Records the buyer already holds are linked, never overwritten.
+  `curl http://127.0.0.1:8765/summary` shows what arrived. If something holds the import (a
+  table file the run could not read waits for a person), the run is still done, and **Import** on
+  the run screen tries again.
+- **The kill switch:** **Stop everything** on the run screen, or `uv run letmiga kill`. It stops
+  every run at once: a pending model call is dropped and nothing more is written.
+  `uv run letmiga kill --off` releases it.
+- **Undo:** `uv run letmiga revert run-0001` rolls a run back before import.
+  `uv run letmiga unimport run-0001` takes an import back out of the buyer's data.
+- **Traces:** one JSON file per model call in `traces/`, with what the model saw, which tools it
+  called and what it answered. The repo keeps the traces of the real runs.
 
-`--field-map tests/fixtures/format1_field_map.json` replaces the Mapper with saved
-answers and skips the Reader: no LLM call, no cost. The tests use it.
+One folder without the watcher: `uv run letmiga run generated/format1/handover_A`. The last line
+is `DONE` or `STOPPED` with the reason. Options: `--import manual` stops at staging and waits for
+Import. `--registry live` uses the live registers (needs both register keys).
 
 ## What it was tested on
 
 Every test export is made by our own generator (`docs/test-formats.md`): one synthetic portfolio
-with planted errors, written in different layouts. Formats 1 and 2, their re-cuts (files split by
-columns and by rows, joined, columns shuffled, a ledger in double entry, ids written another way),
-as .csv, .xlsx and .json. Five layouts are modelled on UK CRMs (Reapit, agentOS, Street,
-Arthur/PayProp, Alto), built from published API field lists; Alto from an unverified third-party
-mirror. `format4` was made blind by a separate agent that read only the generator, and is kept
-out of the repo. Latest rows of `eval/history.csv` (found / planted, false merges, money gate):
+with planted errors, written in different layouts. These are formats 1 and 2, their re-cuts
+(files split by columns and by rows, joined, columns shuffled, a ledger in double entry, ids
+written another way), as .csv, .xlsx and .json. Five layouts are modelled on UK CRMs (Reapit,
+agentOS, Street, Arthur/PayProp, Alto) from published API field lists. Alto is built from an
+unverified third-party mirror. `format4` was made blind by a separate agent that read only the
+generator, and is kept out of the repo. Latest rows of `eval/history.csv`:
 
-| Format | Found | False merges | Money gate |
+| Format | Planted errors decided as expected | False merges | Money gate |
 |---|---|---|---|
 | format1 | 27/27 | 0 | ok |
 | format2 | 25/25 | 0 | ok |
@@ -110,17 +97,26 @@ out of the repo. Latest rows of `eval/history.csv` (found / planted, false merge
 
 `crm_alto`, `crm_reapit_json`, `crm_street_xlsx`, `format1_xlsx`, `format1_two_ids`,
 `format1_split_rows` and `format1_landlord_3_tables` were run by hand on the run screen and have
-no eval row. Older rows were made before later fixes; `docs/decisions.md` says what changed.
+no eval row. Older rows were made before later fixes. `docs/decisions.md` says what changed.
 
-No real CRM export has been run yet. Columns with no field in the schema are listed, not carried over.
+**No real CRM export has been run yet.** Columns with no field in the schema are listed, not
+carried over.
 
-## Evaluate
+## Evaluate and test
 
+```bash
+uv run letmiga eval --format format1 -v     # 3 runs with live models, 8-10 minutes, about $0.33
+uv run letmiga eval --format format1 --field-map tests/fixtures/format1_field_map.json  # offline, free
+uv run pytest                               # offline, no model calls, under a minute
 ```
-uv run letmiga eval --format format1 -v                                                 # with the Mapper
-uv run letmiga eval --format format1 --field-map tests/fixtures/format1_field_map.json  # offline
-```
 
-Generates the packages, runs the pipeline on A, B and A without notes, compares with the
-generator's answer file and prints one line. Each run appends a row to `eval/history.csv`.
-Exit code 1 if a guardrail fails (false merges, money gate, followed injections).
+The evaluation generates the packages and runs the pipeline on package A, on package B and on
+A without notes. It compares the result with the generator's answer file, prints one line and
+appends it to `eval/history.csv`. The exit code is 1 if a guardrail fails (a false merge, the
+money gate, a followed injection). `--field-map` replaces the Mapper with saved answers and skips
+the Reader: no model call, no cost.
+
+## Licence
+
+MIT, see `LICENSE`. The Trap Pack inputs in `tests/traps/` are the Agentware 2026 Trap Pack by
+Hackathon Raptors, CC BY 4.0.
