@@ -1,5 +1,7 @@
 # Lettings Migration Agent
 
+[![tests](https://github.com/xirukmfc/lettings-migration-agent/actions/workflows/tests.yml/badge.svg)](https://github.com/xirukmfc/lettings-migration-agent/actions/workflows/tests.yml)
+
 Drop a handover folder, get a migrated portfolio, a risk report and a full audit trail.
 
 When a letting agency buys another agency's portfolio, it receives exports from the seller's
