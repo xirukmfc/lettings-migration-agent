@@ -134,6 +134,13 @@ def name(v: str | None) -> str | None:
     return " ".join(w) or None
 
 
+def same_name(a: str | None, b: str | None) -> bool:
+    """One name written two ways (decided 2026-11-29): the same words, in any order, case and
+    punctuation aside. 'SMITH, Karen' is 'Karen Smith'; 'Karen Jones' is not."""
+    na, nb = name(a), name(b)
+    return bool(na) and bool(nb) and sorted(na.split()) == sorted(nb.split())
+
+
 def address_key(r: dict) -> str | None:
     a = address(r)
     return "|".join(a) if a else None

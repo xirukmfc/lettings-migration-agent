@@ -685,7 +685,9 @@ def _from_other_file(con, run_id: str, table: str, rid: str, file_id: str) -> di
     return dict(zip(cols, row)) if row else None
 
 
-def _same(a, b) -> bool:
+def _same(a, b, field: str | None = None) -> bool:
+    if field == "full_name" and keys.same_name(str(a), str(b)):   # 'SMITH, Karen' in another file
+        return True
     return " ".join(str(a).lower().split()) == " ".join(str(b).lower().split())
 
 
@@ -693,7 +695,7 @@ def _conflicts(table: str, old: dict, new: dict) -> list[str]:
     """Fields both files fill with different values. Then the two rows may be two records that
     share an id (two branches numbered alike): never assembled, a person looks."""
     return [f"{f}: {old[f]!r} / {v!r}" for f, v in new.items()
-            if f != "id" and f in old and v is not None and old[f] is not None and not _same(old[f], v)]
+            if f != "id" and f in old and v is not None and old[f] is not None and not _same(old[f], v, f)]
 
 
 def _assemble(con, run_id: str, table: str, old: dict, new: dict) -> None:

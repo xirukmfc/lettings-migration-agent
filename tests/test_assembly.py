@@ -511,3 +511,13 @@ def test_the_mapper_is_told_a_partly_written_name_column_may_be_the_kind():
     assert got[0]["advice"] and "company_if_filled" in got[0]["reason"] and "'companyName'" in got[0]["reason"]
     resp["mappings"].append(m("companyName", "landlords.kind", "company_if_filled"))
     assert cross_file_problems([("c.csv", "c.csv", list(rows_[0]), resp)], lambda f: rows_) == {}
+
+
+def test_a_name_written_surname_first_in_another_file_is_the_same_record():
+    """Decided 2026-11-29 (format4 run): the bank file wrote 'SMITH, Karen' for 'Karen SMITH' and the
+    landlord was kept apart as a third record, so its duplicate went to a person in 2 runs of 3."""
+    from letmiga import keys
+    from letmiga.normalize import _conflicts
+    assert keys.same_name("SMITH, Karen", "Karen Smith") and not keys.same_name("Karen Jones", "Karen Smith")
+    assert _conflicts("landlords", {"full_name": "Karen SMITH", "email": "k@x.net"}, {"full_name": "SMITH, Karen"}) == []
+    assert _conflicts("landlords", {"full_name": "Karen SMITH"}, {"full_name": "Karen JONES"})       # still kept apart
