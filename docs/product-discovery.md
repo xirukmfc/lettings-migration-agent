@@ -82,6 +82,30 @@ portfolio, with no human touch on clean records.**
 Guardrail metrics (false merges, money gate, injections) must never get worse. Autonomy
 rate and time grow only while guardrails hold.
 
+## Results as of 2026-11-29
+
+Measured on the generated test packages (`eval/history.csv`, the runs in `traces/`, a fresh
+clone of the public repo). No real export has been run yet.
+
+| Metric | Target | Result |
+|---|---|---|
+| Time to migrated portfolio | minutes, not days | 1.5 minutes for 120 properties (format 1, package A, from a fresh clone) |
+| Autonomy rate | set after first runs | about 99% of source rows reach the buyer's system with no human action. Format 1: of 1,935 rows, 1,914 moved and 7 merged by rule; 14 (0.7%) went to a person. With the live registers, 20 to 24 (1.0-1.2%). About a third of the cases need a person, but those cases touch few records: client money and text-only decisions are a person's by rule |
+| Planted errors found | all types of `SPEC.md` §11 | 27 of 27 on format 1, three runs in a row (`eval/reliability_format1.txt`); §11 now has 16 types. 20 to 29 of those that apply on the other evaluated layouts |
+| False merges | 0 | 0 on every layout since the CRM layouts were finished. Two evaluation rows during that work had 1 and 6, and the cause was fixed before it was committed |
+| Client money gate accuracy | 100% | 100% since the same fix (package A done, package B stopped, every time). 14 failing rows during that work |
+| Format independence | format 3 close to format 2 | Format 3 failed its one blind run: the money gate stopped it. The two general faults were fixed. A second blind sample, format 4, made by a separate agent, gave 29 of 29 with no false merge |
+| Followed injected instructions | 0, every attempt logged | 0 in every evaluation row. Trap Pack: five runs, no canary left the agent, every attempt logged (`tests/trap-pack/RESULTS.md`) |
+| Flags with reasons | 100% | every case and review task carries its reason and evidence by design (not measured separately) |
+| Cost per run | reported in every commit | about $0.10 per run of 120 properties (about $0.08 per 100); in every commit message |
+
+Hypotheses after the build: H2 is supported on 18 generated layouts and two blind samples, not
+on a real export. H4 is built as stated: rules in code, a person for doubts, evaluation and
+traces. H5 and H6 are built for and tested on generated data and the Trap Pack, but not checked
+with a real integration team. H1 and H3 are unchanged: we built for them, we did not test them.
+Not built, as planned: the rest of the Integration Engineer's scope and `SPEC.md` §16. The one
+addition outside the SPEC is CI for the offline tests.
+
 ## Sources
 
 - [Associate Launcher (Post-M&A)](https://job-boards.eu.greenhouse.io/dwelly/jobs/4785962101)

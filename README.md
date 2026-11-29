@@ -9,7 +9,9 @@ CRM: landlords, properties, tenancies, tenants, deposits, the client money ledge
 and emails. letmiga reads them whatever the layout and finds duplicates, contradictions and
 client-money risks. It decides what fixed rules allow, sends the rest to a person with the
 evidence, and imports the clean records into the buyer's system. If the money does not
-reconcile to the penny, it stops and writes nothing.
+reconcile to the penny, it stops and writes nothing. On the test packages about 99% of the
+source rows reach the buyer's system with no human action, and the rest go to a person with
+the reason (`docs/product-discovery.md`).
 
 Why it matters: agencies that grow by buying other agencies still move each acquired portfolio
 by hand. Every seller brings its own CRM, so the layout of the export is unknown until it

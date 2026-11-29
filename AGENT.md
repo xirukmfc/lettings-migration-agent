@@ -56,6 +56,10 @@ Agents propose. Code decides by fixed rules (`SPEC.md` §7, `src/letmiga/rules.p
 | A record already in the buyer's system, by a strong key | A near-match with the buyer's data, or different bank details |
 | | A file the run could not read; columns that are not carried over |
 
+On the test packages about 99% of the source rows go through with no human action. Of 1,935
+rows in format 1, 14 go to a person. About a third of the cases need a person, but they touch few
+records (`docs/product-discovery.md`, "Results").
+
 The money gate is code. The ledger must match the bank balance to the penny, or nothing is
 written and the run stops. The Money role then explains the difference for a person.
 
