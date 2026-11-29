@@ -896,7 +896,7 @@ function drawReview(s, items, filter) {
                 onclick: () => decide(it, c, c.confirm ? box : null)}, c.label)),
               box ? h("label", {class: "muted", style: "display:inline-flex;gap:6px;align-items:center"}, box,
                 (it.choices.find(c => c.confirm) || {}).confirm) : null),
-        h("div", {class: "item-why", title: it.reason}, it.reason));
+        h("div", {class: "item-why", title: plain(it.reason)}, plain(it.reason)));
     }) : callout("calm", h("b", {}, filter === "waiting" ? "Nothing waits. " : "Nothing here. "),
                  filter === "waiting" ? "Every item has a decision." : ""));
 }
@@ -978,18 +978,43 @@ function drawCases(s, all, filter, type) {
     shown.length ? grid(["Case", "Problem", "Records", "Decision", "Why"], shown.map(c => clickRow(() => { location.hash = link(run, "case", c.case_id); },
       h("td", {class: "id"}, c.case_id), h("td", {}, LABEL[c.case_type] || c.case_type), h("td", {class: "muted"}, c.records.join(", ")),
       h("td", {}, pill(c.status, c.status)),
-      h("td", {class: "why", title: c.rule_applied || null}, c.rule_applied || ""))), null, "tight")
+      h("td", {class: "why", title: plain(c.rule_applied) || null}, plain(c.rule_applied)))), null, "tight")
       : h("p", {class: "empty"}, "No cases."));
 }
 
+// A proposal's action in words ("set_field" with nothing to set means: leave it as it is)
+function actionSays(p) {
+  let b = {};
+  try { b = JSON.parse(p.payload || "{}"); } catch (e) { b = {}; }
+  const id = (r) => String(r || "").split(":").pop();
+  const ch = b.changes || [];
+  return {merge: "merge into " + id(b.survivor), keep_separate: "keep them apart", flag: "a person decides",
+    link: "it is our " + id(b.survivor),
+    split: "split into " + (ch.find(c => c.into) || {into: []}).into.join(" and "),
+    set_field: ch.length ? "change " + ch.map(c => fieldName(c.field).toLowerCase() + " from " + c.from + " to " + c.to).join(", ")
+      : "leave it as it is"}[p.action] || p.action || "—";
+}
+// pence in text ("136500p") read as pounds
+const plain = (s) => String(s || "").replace(/(-?\d{1,3}(?:,\d{3})+|-?\d+)p\b/g, (_, n) => pounds(+n.replaceAll(",", "")));
+
 function drawCase(s, d) {
   const run = s.run.run_id, c = d.case, p = d.proposals[0] || {};
+  const person = d.changes.find(x => String(x.decided_by || "").startsWith("person:"));
+  const result = person ? "Decided by " + person.decided_by.slice(7) + "."
+    : c.status === "applied" ? "Applied automatically by the rules; the changes are below."
+    : c.status === "no_action" ? "Checked: nothing needs changing. The record goes in as it is."
+    : c.status === "flagged" ? "Waits for a person (To review)." : cap(c.status) + ".";
+  const who = p.agent === "identity" ? "The Identity agent" : "Code";
   frame(s, c.case_id, {crumb: backTo(run, [link(run, "cases"), "Cases"]),
       meta: [pill(c.status, c.status), h("span", {}, LABEL[c.case_type] || c.case_type)]},
+    callout(c.status === "flagged" ? "warn" : "calm",
+      h("div", {}, h("b", {}, "Problem: "), LABEL[c.case_type] || c.case_type, "."),
+      h("div", {style: "margin-top:4px"}, h("b", {}, "Found: "), who + " proposed to " + actionSays(p) + ". ",
+        plain(p.rationale || "")),
+      h("div", {style: "margin-top:4px"}, h("b", {}, "Result: "), result)),
     h("dl", {class: "kv"},
-      h("dt", {}, "Proposed"), h("dd", {}, (p.agent === "identity" ? "Identity agent" + (p.model ? " (" + p.model + ")" : "") : "code") + ": " + (p.action || "—")),
-      p.rationale && !(p.rule_applied || "").includes(p.rationale) ? [h("dt", {}, "Reasoning"), h("dd", {}, p.rationale)] : null,
-      h("dt", {}, "Rule"), h("dd", {}, p.rule_applied || "—"),
+      h("dt", {}, "Proposed"), h("dd", {}, (p.agent === "identity" ? "Identity agent" + (p.model ? " (" + p.model + ")" : "") : "code") + ": " + actionSays(p)),
+      h("dt", {}, "Rule"), h("dd", {}, plain(p.rule_applied) || "—"),
       d.proposals.length > 1 ? [h("dt", {}, "Then"), h("dd", {}, d.proposals.slice(1).map(x => x.agent + ": " + (x.rule_applied || x.rationale)).join("; "))] : null),
     sec("Records"),
     d.records.map(r => [h("div", {class: "toolbar", style: "margin:18px 0 8px"},
@@ -999,7 +1024,7 @@ function drawCase(s, d) {
     d.evidence.length ? [sec("Evidence"), grid(["Type", "Source", "What it says"], d.evidence.map(e => {
       const [kind, where, quote] = evidenceRef(run, e);
       return h("tr", {}, h("td", {class: "muted", style: "white-space:nowrap"}, kind), h("td", {}, where),
-        h("td", {}, (e.summary || "").replace(/^note \([a-z_]+\): /, ""),
+        h("td", {}, plain((e.summary || "").replace(/^note \([a-z_]+\): /, "")),
           quote ? h("div", {class: "muted"}, h("q", {}, quote)) : null)); }))] : null,
     sec("Changes"), d.changes.length ? grid(["Change", "Op", "Record", "Field", "From", "To", "Rule"], changeRows(d.changes, run, true))
       : h("p", {class: "empty"}, c.status === "flagged" ? "Waits for a person." : "No changes."));
