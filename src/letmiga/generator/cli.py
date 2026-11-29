@@ -10,15 +10,34 @@ from .ours import build_ours
 from .portfolio import build
 
 
+def override_companies(ds, spec: dict) -> None:
+    """Give company landlords the names and numbers a file says (`_others` for every company not
+    listed). Only the export changes: the answer file and the recorded registers stay as built."""
+    others = spec.get("_others")
+    for ll in ds.landlords:
+        if ll.kind != "company":
+            continue
+        change = spec.get(ll.ref, others)
+        if change:
+            ll.name = change.get("name", ll.name)
+            ll.company_number = change.get("company_number", ll.company_number)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="letmiga.generator", description=__doc__)
     ap.add_argument("--format", default="format1", help="format name or path to a .toml description")
     ap.add_argument("--out", default="generated", type=Path)
     ap.add_argument("--seed", default=C.SEED, type=int)
+    ap.add_argument("--companies", type=Path, default=None,
+                    help="JSON {landlord ref: {name, company_number}, '_others': {...}}: company landlords to "
+                         "give other names and numbers, e.g. real ones to try the live Companies House check. "
+                         "Keep such a file out of git (state/ is ignored)")
     args = ap.parse_args(argv)
 
     fmt = load_format(args.format)
     ds = build(args.seed)
+    if args.companies:
+        override_companies(ds, json.loads(args.companies.read_text(encoding="utf-8")))
     folders = export(ds, fmt, args.out)
     ours, ours_expected = build_ours(ds, args.seed)   # SPEC §9 Our existing data
     ds.answers["ours"] = ours_expected

@@ -353,3 +353,16 @@ def test_16_format2_has_debit_credit_columns_and_a_total_row(tmp_path):
     assert total["txn_id"] == "TOTAL"
     assert all((r["paid_in"] == "") != (r["paid_out"] == "") for r in body)
     assert pence(total["paid_in"]) == sum(pence(r["paid_in"]) for r in body if r["paid_in"])
+
+
+def test_company_landlords_can_be_given_other_names_and_numbers(tmp_path):
+    """--companies: e.g. real companies to try the live Companies House check, from a file kept out of git."""
+    spec = tmp_path / "c.json"
+    spec.write_text(json.dumps({"L-044": {"name": "Example Lettings Ltd", "company_number": "00000001"},
+                                "_others": {"company_number": ""}}))
+    assert main(["--format", "format1", "--out", str(tmp_path / "o"), "--companies", str(spec)]) == 0
+    rows = {r["Landlord Ref"]: r for r in csv.DictReader(open(tmp_path / "o" / "format1" / "handover_A" / "landlords.csv"))}
+    assert (rows["L-044"]["Landlord Name"], rows["L-044"]["Company Number"]) == ("Example Lettings Ltd", "00000001")
+    companies = [r for r in rows.values() if r["Landlord Type"] == "Company" and r["Landlord Ref"] != "L-044"]
+    assert companies and all(r["Company Number"] == "" for r in companies)
+    assert rows["L-001"]["Landlord Name"] == "Martin Robinson"          # people untouched
