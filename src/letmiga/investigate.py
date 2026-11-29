@@ -27,7 +27,7 @@ def rules_identity(f: Finding, links: dict[str, int]) -> dict:
             "confidence": "high",
             "missing": None,
         }
-    if f.case_type in ("company_not_active", "company_not_found", "epc_expired", "registry_silent",
+    if f.case_type in ("company_not_active", "company_not_found", "company_number_mismatch", "epc_expired", "registry_silent",
                        "negative_client_balance", "client_balance_mismatch", "unprotected_deposit",
                        "document_not_read", "table_not_read", "differs_from_ours", "ours_duplicate",
                        "maybe_in_ours"):

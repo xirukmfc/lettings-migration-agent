@@ -503,6 +503,17 @@ def epc_valid_until(cert: dict) -> str | None:
     return add_years(str(lodged), 10) if lodged else None
 
 
+_COMPANY_FILLER = {"ltd", "plc", "llp", "lp", "company", "the", "uk", "limited", "and"}
+
+
+def same_company_name(a: str, b: str) -> bool:
+    """Two names of one company: case, punctuation, Ltd / Limited, & / and, The, Company aside, the
+    words of one are the words of the other."""
+    wa = set((keys.name(a) or "").split()) - _COMPANY_FILLER
+    wb = set((keys.name(b) or "").split()) - _COMPANY_FILLER
+    return bool(wa) and bool(wb) and (wa <= wb or wb <= wa)
+
+
 def company_findings(landlords: list[dict], registry) -> list[Finding]:
     """SPEC §11 #12: a company landlord that is not active on Companies House is flagged."""
     from .registry import Unavailable
@@ -526,6 +537,17 @@ def company_findings(landlords: list[dict], registry) -> list[Finding]:
             out.append(Finding("company_not_found", rec, [Evidence("registry", f"companies_house:{number}",
                                                                     "not on the register")],
                                conflicts=[f"company {number} is not on the Companies House register"]))
+            continue
+        theirs = prof.get("company_name") or ""
+        if theirs and r.get("full_name") and not same_company_name(r["full_name"], theirs):
+            # decided 2026-11-29: the number names another company. Its status says nothing about ours
+            out.append(Finding("company_number_mismatch", rec, [Evidence(
+                "registry", f"companies_house:{number}",
+                f"register: {number} is {theirs} ({prof.get('company_status') or 'no status'}); "
+                f"the export names {r['full_name']}")],
+                conflicts=[f"TOP RISK: company number {number} belongs to {theirs} on Companies House, "
+                           f"not to {r['full_name']}: the number is wrong, or this is another company"],
+                details={"risk": "top", "register_name": theirs, "export_name": r["full_name"]}))
             continue
         status = (prof.get("company_status") or "").lower()
         if status != "active":

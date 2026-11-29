@@ -17,7 +17,8 @@ from . import journal, schema
 RULE = "SPEC §13 To review"
 SAME = {"duplicate_landlord", "duplicate_property", "similar_landlords", "unit_variant"}
 ACCEPT_ONLY = {"negative_client_balance", "client_balance_mismatch", "unprotected_deposit", "company_not_active",
-               "company_not_found", "epc_expired", "registry_silent", "document_not_read", "table_not_read"}
+               "company_not_found", "company_number_mismatch", "epc_expired", "registry_silent", "document_not_read",
+               "table_not_read"}
 HOLD = {"choice": "hold", "label": "Hold: do not import"}
 
 
@@ -240,6 +241,9 @@ def problem(con, run_id: str, case_type: str | None, recs: list[str], reason: st
         return (reason or "").split(";")[0].strip() or "Company is not active"
     if case_type == "company_not_found":
         return "Not found on Companies House"
+    if case_type == "company_number_mismatch":
+        m = re.search(r"belongs to (.+?) on Companies House", reason or "")
+        return f"Company number belongs to {m.group(1)} on Companies House" if m else "Company number belongs to another company"
     if case_type == "epc_expired":
         d = re.findall(r"\d{4}-\d{2}-\d{2}", reason or "")
         if len(d) >= 2:

@@ -198,6 +198,25 @@ def test_package_a_finds_the_dissolved_company_and_the_expired_epc_and_nothing_e
     assert any("TOP RISK" in r for r in reasons)
 
 
+def test_a_company_number_that_names_another_company_is_its_own_case():
+    """Decided 2026-11-29 (live run): numbers of the export named other companies on the register,
+    and the case said "dissolved" about a company that was not ours."""
+    from letmiga.checks import company_findings, same_company_name
+
+    class Reg:
+        def company(self, n):
+            return {"11111111": {"company_name": "WEXCOMBE RENTALS LIMITED", "company_status": "dissolved"},
+                    "22222222": {"company_name": "MAGIC BARBER LIMITED", "company_status": "dissolved"},
+                    "33333333": {"company_name": "THE QUILLFEATHER LETTINGS COMPANY LTD", "company_status": "active"}}[n]
+    lls = [{"id": "L1", "kind": "company", "full_name": "Wexcombe Rentals Ltd", "company_number": "11111111"},
+           {"id": "L2", "kind": "company", "full_name": "Tidewell Estates Ltd", "company_number": "22222222"},
+           {"id": "L3", "kind": "company", "full_name": "Quillfeather Lettings Limited", "company_number": "33333333"}]
+    got = {f.records[0]: f.case_type for f in company_findings(lls, Reg())}
+    assert got == {"landlords:L1": "company_not_active", "landlords:L2": "company_number_mismatch"}
+    assert same_company_name("Larkspur & Vane Property Co Ltd", "LARKSPUR AND VANE PROPERTY COMPANY LIMITED")
+    assert not same_company_name("Tidewell Estates Ltd", "Tidewell Homes Ltd")
+
+
 def test_auto_mode_goes_live_only_with_both_register_keys():
     """Decided 2026-11-29: our runs check the real registers; a judge with one LLM key replays."""
     from letmiga.registry import pick_mode
