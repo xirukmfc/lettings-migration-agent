@@ -493,9 +493,12 @@ are: what will be imported, and what was found and how it was decided (the audit
 
 **What is on the list.** Every case with status `flagged`, and every staged record that is
 `flagged` with no flagged case of its own (a parse problem in its row, a ledger entry after
-the last bank statement). One item per case; a records-only item per record. Each item
-shows: the problem in plain words, the records it touches (before and after), the evidence,
-what code or the agent recommends and why, and the choices below.
+the last bank statement). One item per case; a records-only item per record. The list is a
+table: what it is (landlord, property, deposit…), the records it touches, and what does not
+match in a few words, built by code from the records (not the agent's wording). A person
+opens an item and decides inside its card (the case page; the record page for a
+records-only item), which shows the problem in plain words, the records it touches (before
+and after), the evidence, what code or the agent recommends and why, and the choices below.
 
 **Choices are fixed per kind of case.** A person picks one; there is no free editing of a
 value. Code checks that the choice is one the item offered and that every value it writes

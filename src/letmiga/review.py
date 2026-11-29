@@ -208,6 +208,68 @@ def label(con, run_id: str, ref: str) -> str:
     return rid
 
 
+_PENCE = re.compile(r"(-?\d+)p\b")
+
+
+def problem(con, run_id: str, case_type: str | None, recs: list[str], reason: str, case_id: str | None = None) -> str:
+    """What does not match, in a few words, for the To review list. Built from the run's records
+    and evidence where it can be, so it does not depend on how an agent worded its reason."""
+    money = [_pounds(int(x)) for x in _PENCE.findall(reason or "")]
+    norm = {r: _norm(con, run_id, r) for r in recs if r.split(":")[0] in schema.TABLES}
+    if case_type == "unit_variant":
+        units = [n.get("unit") for n in norm.values() if n.get("unit")]
+        if len(units) == 2:
+            return f"{units[0].title()} and {units[1].title()} may be one flat"
+    if case_type in SAME:
+        what = "landlord" if any(r.startswith("landlords:") for r in recs) else "property"
+        return f"May be one {what} entered twice"
+    if case_type == "deposit_mismatch":
+        ten = next((norm[r] for r in norm if r.startswith("tenancies:")), {})
+        dep = next((norm[r] for r in norm if r.startswith("deposits:")), {})
+        a, b = ten.get("deposit_amount"), dep.get("amount")
+        if isinstance(a, int) and isinstance(b, int):
+            return f"Tenancy says {_pounds(a)}, deposit file says {_pounds(b)}"
+    if case_type == "negative_client_balance" and money:
+        return f"Landlord balance is {money[0]}"
+    if case_type == "client_balance_mismatch" and len(money) >= 2:
+        return f"Old report {money[0]}, ledger {money[1]}"
+    if case_type == "unprotected_deposit":
+        return "No deposit scheme registration"
+    if case_type == "company_not_active":
+        return (reason or "").split(";")[0].strip() or "Company is not active"
+    if case_type == "company_not_found":
+        return "Not found on Companies House"
+    if case_type == "epc_expired":
+        d = re.findall(r"\d{4}-\d{2}-\d{2}", reason or "")
+        if len(d) >= 2:
+            return f"EPC expired {d[0]}; the export says valid until {d[1]}"
+    if case_type == "expired_tenancy":
+        end = next((n.get("end_date") for n in norm.values() if n.get("end_date")), None)
+        if end:
+            return f"Ended {end} on paper, still marked live"
+    if case_type == "differs_from_ours":
+        fields = re.findall(r"(?:^|; )(?:TOP RISK: )?([a-z_]+) differs from our (\S+?):", reason or "")
+        if fields:
+            names = [{"bank": "bank details", "bank_key": "bank details", "full_name": "full name"}.get(f, f.replace("_", " "))
+                     for f, _ in fields]
+            verb = "differ" if len(names) > 1 or names[0].endswith("s") else "differs"
+            return f"{', '.join(names).capitalize()} {verb} from ours {fields[0][1]}"
+    if case_type in ("maybe_in_ours", "ours_duplicate") and case_id:
+        ids = _evidence_our_ids(con, run_id, case_id)
+        if ids:
+            who = ", ".join(f"{i} ({(_ours(con, run_id, i) or {}).get('full_name') or i})" for i in ids)
+            return ("Matches two of ours: " if case_type == "ours_duplicate" else "May be ours: ") + who
+    if case_type == "document_not_read":
+        m = re.match(r"(?:\S*/)?(\S+) was not read", reason or "")
+        if m:
+            return f"{m.group(1)} was not read: open it yourself"
+    if case_type == "registry_silent":
+        return "The public register did not answer"
+    text = re.sub(r"^(TOP RISK: |a person must decide: )", "", (reason or "").split("; ")[0])
+    text = _PENCE.sub(lambda m: _pounds(int(m.group(1))), text)
+    return text[:1].upper() + text[1:]
+
+
 def items(con, run_id: str) -> list[dict]:
     """SPEC §13 To review: what waits for a person. One item per flagged case, and one per flagged
     staged record that no flagged case covers (a parse problem in its row, an unconfirmed payment)."""
@@ -226,7 +288,8 @@ def items(con, run_id: str) -> list[dict]:
                       "records": recs, "reason": reason, "suggested_by": "Identity agent" if c["agent"] == "identity"
                       else "code", "recommendation": c["rationale"] if c["rationale"] and c["rationale"] not in reason
                       else None, "decision": decided.get(c["case_id"]),
-                      "names": {r: label(con, run_id, r) for r in recs}})
+                      "names": {r: label(con, run_id, r) for r in recs},
+                      "problem": problem(con, run_id, c["case_type"], recs, reason, c["case_id"])})
     for t in schema.TABLES:
         for rid, why in con.execute(f"SELECT id, review_reason FROM stg_{t} WHERE run_id = ? AND (review_status = 'flagged' "
                                     f"OR 'record:{t}:' || id IN (SELECT item FROM review_decisions WHERE run_id = ?)) "
@@ -235,7 +298,8 @@ def items(con, run_id: str) -> list[dict]:
                 key = f"record:{t}:{rid}"
                 items.append({"kind": "record", "key": key, "case_type": None, "records": [f"{t}:{rid}"],
                               "reason": why or "taken as it is", "suggested_by": "code", "recommendation": None,
-                              "decision": decided.get(key), "names": {f"{t}:{rid}": label(con, run_id, f"{t}:{rid}")}})
+                              "decision": decided.get(key), "names": {f"{t}:{rid}": label(con, run_id, f"{t}:{rid}")},
+                              "problem": problem(con, run_id, None, [f"{t}:{rid}"], why or "")})
     return items
 
 

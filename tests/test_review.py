@@ -1,5 +1,6 @@
 """To review: a person decides with fixed choices; the orchestrator writes it. SPEC §13 To review."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -124,6 +125,24 @@ def test_a_decision_needs_a_name_and_only_one_per_item(waiting):
     orchestrator.review_decide(con, run, risk, "accept", "Pavel", NOW)
     with pytest.raises(Refused, match="already decided"):
         orchestrator.review_decide(con, run, risk, "hold", "Pavel", NOW)
+
+
+def test_each_item_says_in_a_few_words_what_does_not_match(waiting):
+    """The To review list shows the problem short, built from the records, not the agent's wording."""
+    con, run = waiting
+    from letmiga.review import items
+    by = {it["key"]: it for it in items(con, run)}
+    dep = by[case_of(con, run, "deposit_mismatch")]["problem"]
+    assert dep.startswith("Tenancy says £") and "deposit file says £" in dep
+    flat = by[case_of(con, run, "unit_variant")]["problem"]
+    assert flat.endswith("may be one flat") and " and " in flat
+    assert by[case_of(con, run, "unprotected_deposit")]["problem"] == "No deposit scheme registration"
+    assert by[case_of(con, run, "negative_client_balance")]["problem"].startswith("Landlord balance is -£")
+    differs = [by[c]["problem"] for (c,) in con.execute("SELECT case_id FROM cases WHERE run_id = ? AND "
+                                                         "case_type = 'differs_from_ours' AND status = 'flagged'", (run,))]
+    assert differs and all(" from ours OL-" in p for p in differs)
+    assert all(it["problem"] and "SPEC §" not in it["problem"] and not re.search(r"\d+p\b", it["problem"])
+               for it in by.values())                                    # no rule names, no pence
 
 
 def test_the_list_shows_decided_items_with_who_and_counts_only_what_waits(waiting, tmp_path):

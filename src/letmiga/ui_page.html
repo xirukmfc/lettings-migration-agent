@@ -238,18 +238,8 @@
   details.more { margin-top: 28px; }
   details.more summary { color: var(--soft); font-size: 13px; }
   .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; align-items: start; }
-  .rgroup { border: 1px solid var(--line); border-radius: 12px; background: #fff; margin-bottom: 14px; overflow: hidden; }
-  .rhead { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: var(--head); border-bottom: 1px solid var(--line); }
-  .rhead .count { color: var(--faint); font-size: 12.5px; }
-  .rhead .muted { font-size: 13px; }
-  .rrow { display: flex; align-items: center; gap: 16px; padding: 9px 14px; border-top: 1px solid var(--line-soft); }
-  .rrow:first-of-type { border-top: 0; }
-  .rrow.done { background: var(--head); }
-  .rwho { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px 18px; text-decoration: none; color: var(--ink); }
-  .rwho:hover { text-decoration: underline; }
-  .rwho .mono { font-size: 12.5px; color: var(--soft); }
-  .racts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
-  .rconfirm { display: inline-flex; gap: 5px; align-items: center; font-size: 12.5px; margin-right: 4px; }
+  .rrec + .rrec { margin-top: 3px; } .rrec .mono { font-size: 12.5px; margin-right: 4px; }
+  td .open { color: var(--soft); font-size: 13px; } tr.click:hover td .open { color: var(--ink); }
   .btn.ghost { border-color: transparent; color: var(--soft); box-shadow: none; }
   a.ref { font-size: 12.5px; color: var(--soft); text-decoration: underline; text-decoration-color: var(--line);
           text-underline-offset: 3px; }
@@ -909,57 +899,36 @@ function shortChoice(c) {
     : l.startsWith("Take the export") ? "Take the export's" : l.startsWith("It ended") ? "Ended"
     : l.startsWith("It is still live") ? "Still live" : l;
 }
-// What differs, in a few words, where the group's question needs it
-function hint(it) {
-  if (it.case_type !== "differs_from_ours") return null;
-  const fields = [...(it.reason || "").matchAll(/(?:^|; )(?:TOP RISK: )?([a-z_]+) differs from our (\S+?):/g)];
-  if (!fields.length) return null;
-  const names = fields.map(m => (FIELD_LABEL[m[1]] || m[1]).toLowerCase());
-  const plural = names.length > 1 || /s$/.test(names[0]);      // "bank details differ", "full name differs"
-  return names.join(", ") + (plural ? " differ" : " differs") + " · ours " + fields[0][2];
-}
+// What a record is, in one word, for the To review list
+const WHAT = {landlords: "Landlord", properties: "Property", tenants: "Tenant", tenancies: "Tenancy", deposits: "Deposit",
+  ledger: "Payment", tenancy_tenants: "Tenant on tenancy", documents: "Document", balances: "Bank", client_balances: "Client report"};
+const WHAT_ORDER = Object.keys(WHAT);
+// SPEC §13 To review: a plain list (what, which record, what does not match); the decision is made
+// inside the item's card (the case page, or the record page for a record without a case).
 function drawReview(s, items, filter) {
   const run = s.run.run_id;
   const state = (it) => !it.decision ? "waiting" : it.decision.choice === "hold" ? "held" : "decided";
   const tabs = [["waiting", "Waiting"], ["decided", "Decided"], ["held", "Held"], ["all", "All"]];
   filter = filter || "waiting";
-  const shown = items.filter(it => filter === "all" || state(it) === filter);
+  const main = (it) => (it.case_type === "deposit_mismatch" && it.records.find(r => r.startsWith("deposits:"))) || it.records[0];
+  const what = (it) => main(it).split(":")[0];
+  const shown = items.filter(it => filter === "all" || state(it) === filter)
+    .sort((x, y) => WHAT_ORDER.indexOf(what(x)) - WHAT_ORDER.indexOf(what(y)) || (x.key < y.key ? -1 : 1));
   const open = (it) => it.kind === "case" ? link(run, "case", it.case_id) : link(run, "record", ...it.records[0].split(":"));
-  const groups = [];
-  shown.forEach(it => { const k = it.case_type || "record";
-    let g = groups.find(x => x.k === k); if (!g) groups.push(g = {k, items: []}); g.items.push(it); });
-  const row = (it) => {
-    const box = (it.choices || []).some(c => c.confirm) ? h("input", {type: "checkbox", title: (it.choices.find(c => c.confirm) || {}).confirm}) : null;
-    const decide = async (c) => {
-      const field = $("person"), who = (field ? field.value : "").trim();
-      if (!who) { if (field) field.focus(); return alert("Type your name first: every decision carries it."); }
-      localStorage.setItem("letmiga.person", who);
-      const r = await postJSON("/api/run/" + enc(run) + "/review/" + enc(it.key), {choice: c.choice, person: who,
-                               confirmed: c.confirm && box ? box.checked : false});
-      if (!r.ok) alert(r.body.error); tick(true);
-    };
-    const undo = async () => { const r = await postJSON("/api/run/" + enc(run) + "/review/" + enc(it.key) + "/undo");
-      if (!r.ok) alert(r.body.error); tick(true); };
-    return h("div", {class: "rrow" + (it.decision ? " done" : ""), title: plain(it.reason)},
-      h("a", {class: "rwho", href: open(it)}, it.records.map(r => h("span", {},
-        h("span", {class: "mono"}, r.split(":")[1]), " ", (it.names || {})[r] || "")), hint(it) ? h("span", {class: "muted"}, hint(it)) : null),
-      h("div", {class: "racts"}, it.decision
-        ? [h("span", {class: "muted"}, it.decision.label + " · " + it.decision.person), h("button", {class: "btn small", onclick: undo}, "Undo")]
-        : [box ? h("label", {class: "muted rconfirm"}, box, "confirmed with the client") : null,
-           (it.choices || []).map(c => h("button", {class: "btn small" + (c.choice === "hold" ? " ghost" : ""), title: c.label,
-             onclick: () => decide(c)}, shortChoice(c)))]));
-  };
+  const recs = (it) => [main(it), ...it.records.filter(r => r !== main(it))];
   frame(s, "To review", {actions: reviewedBtn(s), meta: [h("span", {class: "meta"}, nf(items.filter(i => !i.decision).length) + " wait for a person")]},
     h("div", {class: "toolbar"},
       h("div", {class: "seg", role: "group", "aria-label": "Show"}, tabs.map(([k, l]) =>
         h("button", {"aria-pressed": filter === k ? "true" : "false", onclick: () => { location.hash = link(run, "review", k); }},
-          l, h("span", {class: "count"}, k === "all" ? items.length : items.filter(i => state(i) === k).length)))),
-      h("span", {class: "grow"}), personField()),
-    groups.length ? groups.map(g => h("div", {class: "rgroup"},
-      h("div", {class: "rhead"}, h("b", {}, g.k === "record" ? "Records flagged" : (LABEL[g.k] || g.k)),
-        h("span", {class: "count"}, g.items.length), h("span", {class: "grow"}),
-        h("span", {class: "muted"}, g.items[0].ask || "")),
-      g.items.map(row)))
+          l, h("span", {class: "count"}, k === "all" ? items.length : items.filter(i => state(i) === k).length))))),
+    shown.length ? grid(["What", "Record", "Problem", ["Decision", "num"]], shown.map(it => clickRow(() => { location.hash = open(it); },
+      h("td", {class: "muted", style: "white-space:nowrap"}, WHAT[what(it)] || cap(what(it))),
+      h("td", {}, recs(it).map(r => h("div", {class: "rrec"},
+        h("a", {class: "mono", href: link(run, "record", ...r.split(":")), onclick: (e) => e.stopPropagation()}, r.split(":")[1]),
+        " ", (it.names || {})[r] || ""))),
+      h("td", {}, it.problem || LABEL[it.case_type] || it.reason),
+      h("td", {class: "num", style: "white-space:nowrap"}, !it.decision ? h("span", {class: "open"}, "Open →")
+        : h("span", {class: "muted"}, (it.decision.choice === "hold" ? "Held" : shortChoice(it.decision)) + " · " + it.decision.person)))))
     : callout("calm", h("b", {}, filter === "waiting" ? "Nothing waits. " : "Nothing here. "),
               filter === "waiting" ? "Every item has a decision." : ""));
 }
@@ -1032,7 +1001,7 @@ const changeRows = (changes, run, withRecord) => changes.map(j => h("tr", {}, h(
   h("td", {}, j.field || ""), h("td", {class: "muted"}, j.old_value ?? ""), h("td", {}, j.new_value ?? ""),
   h("td", {class: "muted"}, j.rule)));
 
-function drawRecord(s, d) {
+function drawRecord(s, d, item) {
   const run = s.run.run_id, [table] = d.ref.split(":");
   const treeable = ["landlords", "properties", "tenancies", "tenants", "deposits", "tenancy_tenants"].includes(table);
   frame(s, d.ref, {crumb: backTo(run, [link(run, "records", table, "all"), TABLE_LABEL[table] || table]),
@@ -1043,6 +1012,8 @@ function drawRecord(s, d) {
         d.ours ? h("span", {class: "meta", title: "matched by " + d.ours.matched_by}, "Ours: ", h("b", {class: "mono"}, d.ours.our_id)) : null,
         d.source ? h("span", {}, d.source) : null]},
     d.after && d.after.review_reason ? problems(run, d.after.review_reason) : null,
+    item ? h("div", {class: "item" + (item.decision ? " done" : ""), style: "margin-bottom:18px"}, decisionBox(run, item),
+      item.decision || localStorage.getItem("letmiga.person") ? null : h("div", {style: "margin-top:10px"}, personField())) : null,
     sec("Export → import"), compareTable(d, "To import", d.after ? problemFields(d.after.review_reason) : null),
     d.cases.length ? [sec("Cases"), grid(["Case", "Problem", "Decision"], d.cases.map(c => clickRow(() => { location.hash = link(run, "case", c.case_id); },
       h("td", {class: "id"}, c.case_id), h("td", {}, LABEL[c.case_type] || c.case_type), h("td", {}, pill(c.status, c.status)))))] : null,
@@ -1295,7 +1266,8 @@ async function tick(force) {
           await get(base + "/records/" + enc(table) + "?status=" + enc(status) + (q ? "&q=" + enc(q) : "")));
       }
       else if (r.view === "record") {
-        drawRecord(s, await get(base + "/record/" + enc(r.a) + "/" + enc(r.b)));
+        const [rd, rv] = await Promise.all([get(base + "/record/" + enc(r.a) + "/" + enc(r.b)), get(base + "/review")]);
+        drawRecord(s, rd, rv.items.find(i => i.key === "record:" + r.a + ":" + r.b));
         if (r.c === "tree") drawTree(s, r.a, r.b, await get(base + "/tree/" + enc(r.a) + "/" + enc(r.b)));
       }
       else if (r.view === "cases") drawCases(s, (await get(base + "/cases")).cases, r.a, r.b);
