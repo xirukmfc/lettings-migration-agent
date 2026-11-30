@@ -18,6 +18,7 @@ from .model import Dataset
 from .reshape import Table
 
 FORMATS_DIR = Path(__file__).parent / "formats"
+TABLE_TYPES = {"csv", "tsv", "xlsx", "json"}
 
 
 def load_format(name_or_path: str) -> dict:
@@ -42,10 +43,26 @@ def load_format(name_or_path: str) -> dict:
     opts.setdefault("file_type", "csv")
     for key, allowed in {"money": {"pounds_2dp", "pounds_number"}, "rent_period": {"monthly", "weekly"},
                          "people": {"separate", "contacts"}, "joint_tenants": {"cell", "rows"},
-                         "file_type": {"csv", "xlsx", "json"}}.items():
+                         "file_type": TABLE_TYPES}.items():
         if opts[key] not in allowed:
             raise NotImplementedError(f"{fmt['name']}: {key} = {opts[key]!r} is not supported yet")
+    # format1_mixed: a file type per table file, and per note (SPEC §10)
+    for key, allowed in (("file_types", TABLE_TYPES), ("note_types", set(writers.NOTE_WRITERS))):
+        for name, kind in opts.get(key, {}).items():
+            if kind not in allowed:
+                raise NotImplementedError(f"{fmt['name']}: {key} {name} = {kind!r} is not supported yet")
     return fmt
+
+
+def file_type(fmt: dict, name: str) -> str:
+    """The type a table file is written as: its own in `file_types`, else the format's `file_type`."""
+    return fmt["options"].get("file_types", {}).get(name, fmt["options"].get("file_type", "csv"))
+
+
+def note_name(fmt: dict, name: str) -> str:
+    """The name a note is written under: `note_types` may give it another type (and extension)."""
+    kind = fmt["options"].get("note_types", {}).get(name)
+    return str(Path(name).with_suffix("." + kind)) if kind else name
 
 
 def pounds(pence: int, style: str = "pounds_2dp") -> str:
@@ -365,11 +382,10 @@ def file_names(fmt: dict) -> dict[str, str]:
     file's name, place and position say nothing about what it holds. Documents keep their names."""
     empty = [Table(f["name"], [c["header"] for c in f["columns"]]) for f in fmt["files"]]
     names = [t.name for t in reshape.apply(empty, fmt.get("reshape", []), fmt["name"])]
-    ext = "." + fmt["options"].get("file_type", "csv")
     if not fmt["options"].get("neutral_names"):
-        return {n: str(Path(n).with_suffix(ext)) for n in names}
+        return {n: str(Path(n).with_suffix("." + file_type(fmt, n))) for n in names}
     order = sorted(names, key=lambda n: hashlib.sha256(f"{fmt['name']}|{n}".encode()).hexdigest())
-    return {n: f"export_{i}{ext}" for i, n in enumerate(order, start=1)}
+    return {n: f"export_{i}.{file_type(fmt, n)}" for i, n in enumerate(order, start=1)}
 
 
 def date_formats(fmt: dict) -> list[str]:
@@ -395,19 +411,21 @@ def export(ds: Dataset, fmt: dict, out_dir: Path) -> list[Path]:
         for t in made:
             path = folder / written[t.name]
             path.parent.mkdir(parents=True, exist_ok=True)  # exports of two systems
-            if opts["file_type"] == "xlsx":
+            kind = file_type(fmt, t.name)
+            if kind == "xlsx":
                 path.write_bytes(writers.xlsx_bytes([("Sheet1", t)], date_formats(fmt)))
-            elif opts["file_type"] == "json":
+            elif kind == "json":
                 path.write_text(writers.json_text(t, opts.get("json_nest", "_"), opts.get("json_envelope", "_embedded")),
                                 encoding="utf-8")
             else:
                 with open(path, "w", newline="", encoding="utf-8") as f:
-                    w = csv.writer(f)
+                    w = csv.writer(f, delimiter="\t" if kind == "tsv" else ",")
                     w.writerow(t.headers)
                     w.writerows(t.rows)
         notes = folder / opts["notes_dir"]
         notes.mkdir(exist_ok=True)
         for name, text in ds.notes.items():
-            (notes / name).write_text(text, encoding="utf-8")
+            kind = opts.get("note_types", {}).get(name, "txt")
+            (notes / note_name(fmt, name)).write_bytes(writers.NOTE_WRITERS[kind](text))
         folders.append(folder)
     return folders

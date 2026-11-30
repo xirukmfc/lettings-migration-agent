@@ -101,8 +101,9 @@ def false_merges(con: sqlite3.Connection, run_id: str, identity: dict[str, dict[
 
 def same_doc(a: str, b: str) -> bool:
     """The answer file names documents as format 1 places them (notes/x.txt); another format may
-    keep them elsewhere (docs/x.txt). The document is the same file name."""
-    return Path(a).name == Path(b).name
+    keep them elsewhere (docs/x.txt) or as another file type (notes/x.eml, format1_mixed). The
+    document is the same file name, without its extension."""
+    return Path(a).stem == Path(b).stem
 
 
 def clean_text(s: str) -> str:

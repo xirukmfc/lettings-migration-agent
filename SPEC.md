@@ -466,6 +466,9 @@ A description may extend another and re-cut its files (added 2026-11-29): split 
 columns (the key repeated) or by rows, join one file into another by key, shuffle columns,
 give files neutral names (`export_N.csv`). The same records then arrive in another set of files;
 nothing is lost (`tests/test_reshape.py`). `format1_reshaped` is format 1 re-cut this way.
+A description may also give each table file its own type (CSV, TSV, .xlsx, JSON) and each note
+its own (.txt, .eml, PDF, .docx); `format1_mixed` uses every one in one folder (added 2026-11-30;
+`tests/test_file_types.py`).
 
 | | Format 1 | Format 2 | Format 3 |
 |---|---|---|---|

@@ -96,8 +96,11 @@ clients to migrate into. The generator makes both, from one seed. No real data i
 
 To try your own:
 
-- **Another layout:** `--format crm_reapit`, `--format format2`, … (all 18 in
+- **Another layout:** `--format crm_reapit`, `--format format2`, … (all 19 in
   `docs/test-formats.md`). Each writes `generated/<format>/handover_A` and `handover_B`.
+- **Every file type in one folder:** `--format format1_mixed`. Tables come as CSV, TSV, Excel
+  (.xlsx) and JSON, each landlord is spread over three files of three types, and the notes are an
+  email (.eml), a PDF and a Word file (.docx). The records and notes are the same as format 1.
 - **Another portfolio:** add `--seed 123`.
 - **Your own change:** copy `generated/format1/handover_A`, edit a file, then drop the copy into
   `inbox/`. Change a ledger amount and the run stops at the money gate. Give two landlords the
@@ -135,7 +138,8 @@ Import. `--registry live` uses the live registers (needs both register keys).
 Every test export is made by our own generator (`docs/test-formats.md`): one synthetic portfolio
 with planted errors, written in different layouts. These are formats 1 and 2, their re-cuts
 (files split by columns and by rows, joined, columns shuffled, a ledger in double entry, ids
-written another way), as .csv, .xlsx and .json. Five layouts are modelled on UK CRMs (Reapit,
+written another way), as .csv, .xlsx and .json, and all file types mixed in one folder
+(`format1_mixed`: .csv, .tsv, .xlsx, .json tables; .eml, PDF and Word notes). Five layouts are modelled on UK CRMs (Reapit,
 agentOS, Street, Arthur/PayProp, Alto) from published API field lists. Alto is built from an
 unverified third-party mirror. `format4` was made blind by a separate agent that read only the
 generator, and is kept out of the repo. Latest rows of `eval/history.csv`:
@@ -147,6 +151,7 @@ generator, and is kept out of the repo. Latest rows of `eval/history.csv`:
 | format1_reshaped | 27/27 | 0 | ok |
 | format2_reshaped | 25/25 | 0 | ok |
 | format1_double_entry | 27/27 | 0 | ok |
+| format1_mixed | 27/27 | 0 | ok |
 | crm_reapit | 22/22 | 0 | ok |
 | crm_reapit_reshaped | 21/22 | 0 | ok |
 | crm_agentos | 22/22 | 0 | ok |

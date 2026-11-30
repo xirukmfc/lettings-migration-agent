@@ -99,7 +99,7 @@ On format 1 the agent decides all 27 planted errors as expected, with no false m
 
 ## Limits
 
-- Tested only on generated exports: one synthetic portfolio written in 18 layouts, five of them
+- Tested only on generated exports: one synthetic portfolio written in 19 layouts, five of them
   modelled on UK CRMs from their published API fields. No real CRM export has been run.
 - One job: migrating a lettings portfolio. It does not handle calendars, payments, contracts or
   compliance certificates beyond the EPC (`SPEC.md` §16).

@@ -25,6 +25,7 @@ models yet. These are layouts made by our generator; no real CRM export has been
 | `format1_two_ids` | CSV | Two identifiers per record (system number and agency reference); files point by one or the other | not run |
 | `format1_split_rows` | CSV | Landlords in three files and properties in two, cut by rows | not run |
 | `format1_landlord_3_tables` | CSV | Each landlord over three files cut by columns: personal details, contacts, bank | not run |
+| `format1_mixed` | CSV, TSV, XLSX, JSON; notes EML, PDF, DOCX | Every file type the agent reads, mixed in one folder: each landlord over three files of three types (Excel, JSON, CSV), notes as an email, a PDF and a Word file | 27/27 |
 | `format1_double_entry` | CSV | The ledger as an accounts export in double entry (client account and bank per transaction); some refs written without leading zeros | 27/27 |
 | `crm_reapit` | CSV | Reapit layout: names in parts, a link file for joint tenants, the deposit inside the tenancy, credit/debit plus an amount | 22/22 |
 | `crm_reapit_reshaped` | CSV | Reapit re-cut: contact joined to its tenancy link, properties and landlords split by columns | 21/22 |

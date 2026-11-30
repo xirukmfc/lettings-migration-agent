@@ -160,6 +160,7 @@ def test_history_row_is_appended(tmp_path):
 def test_documents_match_by_file_name_in_any_folder():
     assert evaluate.same_doc("docs/handover_email.txt", "notes/handover_email.txt")
     assert not evaluate.same_doc("docs/landlord_notes.txt", "notes/handover_email.txt")
+    assert evaluate.same_doc("notes/handover_email.eml", "notes/handover_email.txt")   # format1_mixed
 
 
 def test_reliability_summary_shows_unsteady_items():

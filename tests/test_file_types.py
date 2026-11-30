@@ -3,6 +3,7 @@ The generator writes the same formats in those file types; nothing is lost on th
 
 import json
 import re
+from pathlib import Path
 from datetime import datetime
 
 import pytest
@@ -24,7 +25,7 @@ def ds():
 @pytest.fixture(scope="module")
 def out(tmp_path_factory):
     out = tmp_path_factory.mktemp("types")
-    for f in ("format1_xlsx", "crm_reapit_json", "crm_street_xlsx"):
+    for f in ("format1_xlsx", "crm_reapit_json", "crm_street_xlsx", "format1_mixed"):
         assert generate(["--format", f, "--out", str(out)]) == 0
     return out
 
@@ -101,6 +102,48 @@ def test_json_is_nested_and_typed_as_an_api_writes_it(out):
     assert set(page) >= {"_embedded", "pageNumber", "totalCount"}
     assert isinstance(rec["rent"], (int, float)) and isinstance(rec["deposit"], dict) and rec["isPeriodic"] is False
     assert "depositProtection" in rec and "registrationNumber" in rec["depositProtection"]
+
+
+# --- every file type in one folder (format1_mixed) -------------------------------------
+
+def test_mixed_folder_holds_every_file_type_and_reads_back_cell_for_cell(out, ds):
+    fmt = load_format("format1_mixed")
+    folder = out / "format1_mixed" / "handover_A"
+    con, files = loaded(folder)
+    names = file_names(fmt)
+    by_name = {f.name: f for f in files}
+    made = tables(ds, fmt, "A")
+    assert {Path(names[t.name]).suffix for t in made} == {".csv", ".tsv", ".xlsx", ".json"}
+    for t in made:
+        f = by_name[names[t.name]]
+        assert f.kind == "table", f.name
+        kind = Path(f.name).suffix
+        got = rows_of(con, f.file_id)
+        assert len(got) == len(t.rows)
+        for want, have in zip(t.rows, got):
+            expect = [as_read(c, date_formats(fmt), True) for c in want] if kind == ".xlsx" else want
+            assert [have.get(h, "") for h in t.headers] == expect, f.name
+
+
+def test_mixed_notes_are_an_email_a_pdf_and_a_word_file_with_the_same_text(out, ds):
+    folder = out / "format1_mixed" / "handover_A"
+    con, files = loaded(folder)
+    docs = {Path(f.name).name: f for f in files if f.kind == "doc"}
+    assert set(docs) == {"handover_email.eml", "landlord_notes.pdf", "property_notes.docx"}
+    for name, text in ds.notes.items():
+        f = next(d for n, d in docs.items() if Path(n).stem == Path(name).stem)
+        (read,) = con.execute("SELECT text FROM raw_docs WHERE run_id = 'r' AND file_id = ?", (f.file_id,)).fetchone()
+        flat = " ".join(read.split())
+        for line in text.splitlines():
+            if line.strip() and not line.startswith("Date:"):   # the .eml date gains seconds and a zone
+                assert " ".join(line.split()) in flat, (name, line)
+
+
+def test_every_type_a_format_names_is_a_file_it_writes(ds):
+    for name in ("format1_mixed",):
+        fmt = load_format(name)
+        assert set(fmt["options"].get("file_types", {})) <= set(file_names(fmt)), name
+        assert set(fmt["options"].get("note_types", {})) <= set(ds.notes), name
 
 
 # --- shapes other systems write ---------------------------------------------------------

@@ -114,3 +114,78 @@ def json_text(t: Table, nest: str = "_", envelope: str = "_embedded") -> str:
             "totalPageCount": 1, "totalCount": len(records)}
     text = json.dumps(page, indent=1, ensure_ascii=False)
     return re.sub(r'"\\u0001num:(-?[0-9.]+)"', r"\1", text) + "\n"
+
+
+# --- documents: a note written as an email, a PDF or a Word file (format1_mixed) ----------------
+
+def eml_bytes(text: str) -> bytes:
+    """A note that starts with mail headers ("From: ...", a blank line, the body) as a real .eml.
+    A Date without seconds or zone gets ":00 +0000" so it is a valid RFC 5322 date."""
+    from email.message import EmailMessage
+    head, _, body = text.partition("\n\n")
+    msg = EmailMessage()
+    for line in head.splitlines():
+        key, _, value = line.partition(":")
+        value = value.strip()
+        if key.strip() == "Date":
+            value = re.sub(r"(\d\d:\d\d)$", r"\1:00 +0000", value)
+        msg[key.strip()] = value
+    msg.set_content(body.strip() + "\n")
+    return msg.as_bytes()
+
+
+def docx_bytes(text: str) -> bytes:
+    """A Word .docx with one paragraph per line of the text."""
+    w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    paras = "".join(f'<w:p><w:r><w:t xml:space="preserve">{escape(line)}</w:t></w:r></w:p>'
+                    for line in text.splitlines())
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml",
+                   '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                   '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                   '<Default Extension="xml" ContentType="application/xml"/>'
+                   '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+        z.writestr("_rels/.rels",
+                   '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                   '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+        z.writestr("word/document.xml",
+                   f'<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="{w}"><w:body>{paras}</w:body></w:document>')
+    return buf.getvalue()
+
+
+def _pdf_string(s: str) -> str:
+    out = []
+    for b in s.encode("cp1252", errors="replace"):   # WinAnsi: keeps £ and dashes
+        c = chr(b)
+        out.append("\\" + c if c in "\\()" else c if 32 <= b < 127 else f"\\{b:03o}")
+    return "(" + "".join(out) + ")"
+
+
+def pdf_bytes(text: str, width: int = 100) -> bytes:
+    """A one-page PDF of the text in Helvetica, long lines wrapped at `width` characters."""
+    lines = []
+    for line in text.splitlines():
+        while len(line) > width:
+            cut = line.rfind(" ", 0, width)
+            cut = cut if cut > 0 else width
+            lines.append(line[:cut])
+            line = line[cut:].lstrip()
+        lines.append(line)
+    stream = "BT /F1 9 Tf 12 TL 50 790 Td\n" + "".join(f"{_pdf_string(s)} Tj T*\n" for s in lines) + "ET"
+    objs = ["<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+            f"<< /Length {len(stream.encode('latin-1'))} >>\nstream\n{stream}\nendstream"]
+    out, offsets = "%PDF-1.4\n", []
+    for n, o in enumerate(objs, start=1):
+        offsets.append(len(out.encode("latin-1")))
+        out += f"{n} 0 obj\n{o}\nendobj\n"
+    xref = len(out.encode("latin-1"))
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n" + "".join(f"{o:010d} 00000 n \n" for o in offsets)
+    out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+    return out.encode("latin-1")
+
+
+NOTE_WRITERS = {"txt": lambda text: text.encode("utf-8"), "eml": eml_bytes, "pdf": pdf_bytes, "docx": docx_bytes}
